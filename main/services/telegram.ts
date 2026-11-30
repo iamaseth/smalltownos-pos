@@ -10,7 +10,7 @@ export interface TelegramStatus { tokenConfigured: boolean; enabled: boolean; co
 
 const DEFAULT_SCHEDULE: TelegramSchedule = { weeklyDay: 1, weeklyTime: '08:00', dailyFallbackTime: '10:00', pdf: true, csv: true };
 const DEFAULT_REPORTS: TelegramReportType[] = ['daily', 'weekly'];
-const VALID_REPORTS = new Set<TelegramReportType>(['daily', 'shift', 'weekly', 'low_stock', 'purchasing']);
+const VALID_REPORTS = new Set<TelegramReportType>(['daily', 'shift', 'weekly', 'low_stock', 'purchasing', 'monthly_items']);
 const LINK_CODE_MINUTES = 15;
 const MAX_ATTEMPTS = 4;
 const RETRY_MINUTES = [1, 5, 15];
@@ -317,7 +317,7 @@ export function enqueueReport(reportType: TelegramReportType, params: Record<str
   return queued;
 }
 
-function buildReport(db: Db, reportType: string, params: Record<string, unknown>): TelegramReport {
+function buildReport(db: Db, reportType: string, params: Record<string, unknown>): TelegramReport | Promise<TelegramReport> {
   const reports = require('./telegram-reports') as typeof import('./telegram-reports');
   const schedule = getSchedule(db);
   const options = { pdf: schedule.pdf, csv: schedule.csv };
@@ -328,6 +328,7 @@ function buildReport(db: Db, reportType: string, params: Record<string, unknown>
     case 'low_stock': return reports.buildLowStockAlert(db, (params.names as string[]) ?? []);
     case 'purchasing': return reports.buildPurchasingReport(db, String(params.startDate), String(params.endDate), options);
     case 'period': return reports.buildPeriodReport(db, String(params.startDate), String(params.endDate), options);
+    case 'monthly_items': return reports.buildMonthlyItemsReport(db, String(params.startDate), String(params.endDate));
     case 'test': return { title: 'Test message', attachments: [], html: '<b>Test message</b>\nTelegram reports are connected to the POS.' };
     case 'alert': return { title: String(params.title || 'POS alert'), attachments: [], html: `<b>${escapeAlertHtml(String(params.title || 'POS alert'))}</b>\n${escapeAlertHtml(String(params.text || ''))}` };
     case 'printout': return buildPrintout(params);
@@ -379,7 +380,7 @@ export function processQueue(db: Db = getDatabase()): Promise<void> {
       try {
         const key = `${delivery.report_type}|${delivery.params}`;
         let report = cache.get(key);
-        if (!report) { report = buildReport(db, delivery.report_type, JSON.parse(delivery.params || '{}')); cache.set(key, report); }
+        if (!report) { report = await buildReport(db, delivery.report_type, JSON.parse(delivery.params || '{}')); cache.set(key, report); }
         await sendReport(delivery.chat_id, report);
         db.prepare(`UPDATE telegram_deliveries SET status = 'sent', attempts = attempts + 1, sent_at = ?, last_error = NULL, title = ? WHERE id = ?`).run(now(), report.title, delivery.id);
       } catch (error) {
@@ -451,6 +452,21 @@ export async function sendReportNow(startDate: string, endDate: string, recipien
   };
 }
 
+/** BackStreet: send the Item Sales Report for any dates now, to everyone ticked for "Monthly items". */
+export async function sendItemSalesNow(startDate: string, endDate: string, db: Db = getDatabase()) {
+  if (!isEnabled(db) || !botToken()) throw Object.assign(new Error('Telegram is not connected'), { statusCode: 400 });
+  const targets = listRecipients(db).filter((r) => r.is_active && r.reports.includes('monthly_items'));
+  if (!targets.length) throw Object.assign(new Error('Nobody gets "Monthly items" yet. Tick it for someone in Settings → Telegram.'), { statusCode: 400 });
+  const insert = db.prepare(`INSERT INTO telegram_deliveries (recipient_id, chat_id, report_type, dedupe_key, title, params, status, created_at, next_attempt_at) VALUES (?, ?, 'monthly_items', ?, ?, ?, 'pending', ?, ?)`);
+  const timestamp = now();
+  const batch = `manual|monthly_items|${startDate}|${endDate}|${Date.now()}|${randomInt(1e9)}`;
+  const params = JSON.stringify({ startDate, endDate });
+  const ids = targets.map((t) => Number(insert.run(t.id, t.chat_id, `${batch}|${t.chat_id}`, `Item Sales Report ${startDate} ${endDate}`, params, timestamp, timestamp).lastInsertRowid));
+  await processQueue(db);
+  const rows = db.prepare(`SELECT status FROM telegram_deliveries WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) as { status: string }[];
+  return { sent: rows.filter((r) => r.status === 'sent').length, pending: rows.filter((r) => r.status === 'pending').length, failed: rows.filter((r) => r.status === 'failed').length };
+}
+
 /** X/Z/daily printouts as monospace blocks, laid out exactly like the 80 mm paper copy. */
 function buildPrintout(params: Record<string, unknown>): TelegramReport {
   const text = require('../../shared/print/shift-report-text') as typeof import('../../shared/print/shift-report-text');
@@ -506,6 +522,8 @@ export function notifyTelegram(event: 'day_close' | 'shift_open' | 'shift_close'
   }
 }
 
+const MONTHLY_ITEMS_TIME = '07:00';
+
 function shiftIso(date: string, days: number): string {
   const d = new Date(`${date}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
@@ -530,6 +548,15 @@ export function runScheduledChecks(db: Db = getDatabase(), now: Date = new Date(
     const lastWeekStart = shiftIso(thisMonday, -7);
     enqueueReport('weekly', { weekStart: lastWeekStart }, `weekly|${lastWeekStart}`, `Weekly report ${lastWeekStart}`, db);
     enqueueReport('purchasing', { startDate: lastWeekStart, endDate: shiftIso(lastWeekStart, 6) }, `purchasing|${lastWeekStart}`, `Purchasing ${lastWeekStart}`, db);
+  }
+
+  // BackStreet: last month's Item Sales Report for the accountant, on the 1st after the last
+  // business day has closed (07:00). Days 1-3 only, so a late start still sends it once.
+  if (Number(local.date.slice(8, 10)) <= 3 && local.time >= MONTHLY_ITEMS_TIME) {
+    const firstThisMonth = `${local.date.slice(0, 7)}-01`;
+    const lastMonthEnd = shiftIso(firstThisMonth, -1);
+    const lastMonthStart = `${lastMonthEnd.slice(0, 7)}-01`;
+    enqueueReport('monthly_items', { startDate: lastMonthStart, endDate: lastMonthEnd }, `monthly_items|${lastMonthStart.slice(0, 7)}`, `Item Sales Report ${lastMonthStart.slice(0, 7)}`, db);
   }
 
   const low = (require('./supplies') as typeof import('./supplies')).listSupplies(db, { lowStockOnly: true });

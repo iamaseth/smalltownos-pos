@@ -3020,6 +3020,7 @@
     "report_weekly": "Wöchentlich",
     "report_low_stock": "Niedriger Bestand",
     "report_purchasing": "Einkauf",
+    "report_monthly_items": "Monatliche Artikel",
     "schedule": "Zeitplan",
     "dailyNote": "Die Tageszusammenfassung wird gesendet, wenn die Kasse den Tag abschließt. Ohne Abschluss geht sie am nächsten Morgen zur Ersatzzeit raus.",
     "dailyBackup": "Tägliche Ersatzzeit",

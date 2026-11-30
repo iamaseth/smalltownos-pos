@@ -3020,6 +3020,7 @@
     "report_weekly": "주간",
     "report_low_stock": "재고 부족",
     "report_purchasing": "구매",
+    "report_monthly_items": "월별 품목",
     "schedule": "일정",
     "dailyNote": "일일 요약은 캐셔가 하루를 마감하면 전송됩니다. 마감하지 않으면 다음 날 아침 예비 시간에 전송됩니다.",
     "dailyBackup": "일일 예비 시간",

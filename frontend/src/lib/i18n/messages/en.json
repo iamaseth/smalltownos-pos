@@ -3020,6 +3020,7 @@
     "report_weekly": "Weekly",
     "report_low_stock": "Low stock",
     "report_purchasing": "Purchasing",
+    "report_monthly_items": "Monthly items",
     "schedule": "Schedule",
     "dailyNote": "The daily summary is sent when the cashier closes the day. If the day is not closed, it is sent the next morning at the backup time.",
     "dailyBackup": "Daily backup time",

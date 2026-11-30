@@ -3020,6 +3020,7 @@
     "report_weekly": "Semanal",
     "report_low_stock": "Estoque baixo",
     "report_purchasing": "Compras",
+    "report_monthly_items": "Itens mensais",
     "schedule": "Agendamento",
     "dailyNote": "O resumo diário é enviado quando o caixa fecha o dia. Se o dia não for fechado, é enviado na manhã seguinte no horário reserva.",
     "dailyBackup": "Horário reserva diário",

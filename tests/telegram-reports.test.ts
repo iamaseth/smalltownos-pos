@@ -203,6 +203,38 @@ async function main() {
     res = await request(app).put('/api/telegram/schedule').set('Authorization', owner).send({ weeklyTime: '25:00' });
     assertEqualOrThrow(res.status, 400, 'invalid times are refused');
 
+    console.log('\n7b. Monthly Item Sales Report for the accountant');
+    db.prepare(`UPDATE telegram_recipients SET reports = ?`).run(JSON.stringify(['daily', 'monthly_items']));
+    const monthStart = (d: string) => `${d.slice(0, 7)}-01`;
+    const shift = (d: string, n: number) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+    const firstOfMonth = monthStart(shift(monthStart(businessDate), 40));
+    calls.length = 0;
+    telegram.runScheduledChecks(db, new Date(`${firstOfMonth}T06:30:00+07:00`));
+    await telegram.processQueue();
+    assertOrThrow(!calls.some((c) => c.body.includes('Item Sales Report')), 'not before 7:00 on the 1st (the last business day ends at 6:00)');
+    telegram.runScheduledChecks(db, new Date(`${firstOfMonth}T07:30:00+07:00`));
+    await telegram.processQueue();
+    const lastMonth = monthStart(shift(firstOfMonth, -1));
+    assertOrThrow(calls.some((c) => c.method === 'sendMessage' && c.body.includes('Item Sales Report')), 'last month\'s report is sent on the 1st after 7:00');
+    assertOrThrow(calls.some((c) => c.method === 'sendDocument' && c.body.includes('spreadsheetml') && c.body.includes('Item_Sales_Report_')), 'with the Excel file attached');
+    assertEqualOrThrow((db.prepare(`SELECT params FROM telegram_deliveries WHERE report_type = 'monthly_items' ORDER BY id LIMIT 1`).get() as { params: string }).params,
+      JSON.stringify({ startDate: lastMonth, endDate: shift(firstOfMonth, -1) }), 'it covers the whole previous month');
+    calls.length = 0;
+    telegram.runScheduledChecks(db, new Date(`${shift(firstOfMonth, 1)}T09:00:00+07:00`));
+    await telegram.processQueue();
+    assertOrThrow(!calls.some((c) => c.body.includes('Item Sales Report')), 'sent only once per month');
+    const before = (db.prepare(`SELECT COUNT(*) n FROM telegram_deliveries WHERE report_type = 'monthly_items'`).get() as { n: number }).n;
+    telegram.runScheduledChecks(db, new Date(`${shift(firstOfMonth, 5)}T09:00:00+07:00`));
+    assertEqualOrThrow((db.prepare(`SELECT COUNT(*) n FROM telegram_deliveries WHERE report_type = 'monthly_items'`).get() as { n: number }).n, before, 'nothing queued after the 3rd');
+    calls.length = 0;
+    const now1 = await telegram.sendItemSalesNow(lastMonth, shift(firstOfMonth, -1));
+    assertOrThrow(now1.sent >= 1 && calls.some((c) => c.method === 'sendDocument'), 'Send to Telegram now from the Accountant tab works');
+    db.prepare(`UPDATE telegram_recipients SET reports = ?`).run(JSON.stringify(['daily']));
+    let refused = '';
+    try { await telegram.sendItemSalesNow(lastMonth, shift(firstOfMonth, -1)); } catch (e) { refused = (e as Error).message; }
+    assertOrThrow(refused.includes('Monthly items'), 'with nobody ticked, it explains where to tick');
+    db.prepare(`UPDATE telegram_recipients SET reports = ?`).run(JSON.stringify(['daily', 'shift', 'weekly', 'low_stock', 'purchasing']));
+
     console.log('\n8. Send a report now from the Reports page');
     assertEqualOrThrow(telegram.onDemandKind('2026-11-16', '2026-11-16'), 'daily', 'one day sends the daily summary');
     assertEqualOrThrow(telegram.onDemandKind('2026-11-09', '2026-11-15'), 'weekly', 'a Monday-Sunday week sends the weekly report');

@@ -3020,6 +3020,7 @@
     "report_weekly": "Hằng tuần",
     "report_low_stock": "Sắp hết hàng",
     "report_purchasing": "Mua hàng",
+    "report_monthly_items": "Mặt hàng hàng tháng",
     "schedule": "Lịch gửi",
     "dailyNote": "Tóm tắt ngày được gửi khi thu ngân chốt ngày. Nếu chưa chốt, báo cáo sẽ gửi vào sáng hôm sau theo giờ dự phòng.",
     "dailyBackup": "Giờ dự phòng hằng ngày",
