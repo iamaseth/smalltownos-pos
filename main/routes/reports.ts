@@ -15,6 +15,7 @@ import { getCurrencyFractionDigits } from '../countries';
 import { buildDailySalesExportDataset } from '../services/daily-sales-export';
 import { buildCashierReport, buildDailyReport, buildOrderDetail, buildShiftReport } from '../services/shift-report';
 import { sendPrintoutNow } from '../services/telegram';
+import { buildItemSalesReport, itemSalesCsv, itemSalesFilename, itemSalesXlsx } from '../services/item-sales-report';
 import {
   dailySalesExportFilename,
   serializeDailySalesExportCsv,
@@ -811,6 +812,29 @@ router.get('/daily-sales/export', requirePermission('reports.daily-sales.export'
     }
     console.error('[API] Daily sales export error:', error);
     res.status(statusCode || 500).json({ error: statusCode ? message : 'Internal server error' });
+  }
+});
+
+// BackStreet: Item Sales Report for the accountant (category, item, quantity per day, discounts,
+// cost and sales), as Excel (opens in Google Sheets) or CSV, or as JSON for the screen.
+router.get('/item-sales', requirePermission('reports.daily-sales.export'), async (req: Request, res: Response) => {
+  try {
+    const report = buildItemSalesReport(String(req.query.from ?? ''), String(req.query.to ?? ''));
+    const format = req.query.format;
+    if (format !== 'xlsx' && format !== 'csv') return res.json(report);
+    const outlet = getSettingValue('business_name') || '';
+    res.setHeader('Content-Disposition', `attachment; filename="${itemSalesFilename(report, format)}"`);
+    if (format === 'csv') {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      return res.send(itemSalesCsv(report, outlet));
+    }
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    return res.send(await itemSalesXlsx(report, outlet));
+  } catch (error: unknown) {
+    const statusCode = (error as { statusCode?: number })?.statusCode;
+    if (statusCode === 400) return res.status(400).json({ error: (error as Error).message });
+    console.error('[API] Item sales report error:', error);
+    res.status(500).json({ error: 'Internal server error' });
   }
 });
 
