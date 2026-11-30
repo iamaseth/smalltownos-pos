@@ -25,7 +25,7 @@ const { buildShiftReport } = require('../main/services/shift-report');
 const { expectedByCurrency } = require('../main/routes/cash-handover');
 const { defaultPermissionIdsForRole } = require('../shared/permissions');
 const { lineCostsUsd } = require('../main/services/purchasing');
-const { guessCurrency, parseAmountMinor, guessExpenseType, namesLookAlike } = require('../shared/purchasing');
+const { guessCurrency, parseAmountMinor, guessExpenseType, namesLookAlike, parseSpokenLine, splitSpoken } = require('../shared/purchasing');
 
 function seedRoleUser(db: any, id: string, role: string): Record<string, string> {
   db.prepare(`INSERT OR IGNORE INTO users (id, name, email, password, role, is_active, created_at, updated_at) VALUES (?, ?, ?, 'x', ?, 1, ?, ?)`)
@@ -211,6 +211,28 @@ async function main(): Promise<void> {
       { supply: { unit_cost: 0 }, baseQty: 3, price: null, currency: null },
     ], { amount: 800, currency: 'USD' }, 4000);
     assertOrThrow(split[0] === 2 && split[1] === 6, 'with no cost known, the bill is shared by amount');
+
+    console.log('\n─── spoken or typed lines ───');
+    const spokenBeef = parseSpokenLine('beef 2 kg 40,000');
+    assertOrThrow(spokenBeef.name === 'beef' && spokenBeef.quantity === 2 && spokenBeef.unit === 'kg' && spokenBeef.priceMinor === 40000 && spokenBeef.currency === 'KHR', '"beef 2 kg 40,000" → beef, 2 kg, 40,000 riel');
+    const iceLine = parseSpokenLine('ice 2 bags $2');
+    assertOrThrow(iceLine.quantity === 2 && iceLine.unit === 'each' && iceLine.unitWord === 'bags' && iceLine.priceMinor === 200 && iceLine.currency === 'USD', '"ice 2 bags $2" → 2 bags, $2');
+    const chicken = parseSpokenLine('chicken five kilo');
+    assertOrThrow(chicken.name === 'chicken' && chicken.quantity === 5 && chicken.unit === 'kg' && chicken.priceMinor === null, 'number words: "five kilo" → 5 kg');
+    assertEqualOrThrow(parseSpokenLine('beef two kilo forty thousand').priceMinor, 40000, '"forty thousand" → 40,000 riel');
+    assertEqualOrThrow(parseSpokenLine('uh').name, '', 'filler only → nothing to add');
+    const wifi = parseSpokenLine('wifi USB adapter, 15 dollars');
+    assertOrThrow(wifi.name === 'wifi USB adapter' && wifi.priceMinor === 1500 && wifi.currency === 'USD' && wifi.quantity === null, 'Other: name and $15');
+    assertEqualOrThrow(parseSpokenLine('Coca-Cola 2 cases').unit, 'pack', 'cases are packs');
+    assertEqualOrThrow(splitSpoken('beef 2 kg 40,000 ... lime 50 pieces 5,000 ... ice 2 dollars').length, 3, 'pauses split the lines');
+    assertEqualOrThrow(splitSpoken('chicken five kilo, uh, fish three').length, 3, 'commas split the lines but not 40,000');
+
+    console.log('\n─── list for the phone ───');
+    const listed = (await api(baseUrl, '/api/purchasing/orders?status=received', { headers: K })).data.orders.find((o: any) => o.number === 'P-0001');
+    assertOrThrow(listed.created_by_role === 'chef' && /Cambodian beef 3 kg/.test(listed.items_summary) && listed.usual_vendor_name === 'Chhay Market', 'list shows who (Kitchen), the items and the usual vendor');
+    const saved = await api(baseUrl, '/api/purchasing/orders', { method: 'POST', headers: K, body: { lines: [{ supply_id: eggs.id, quantity: 12 }] } });
+    const orderedNotSent = await api(baseUrl, `/api/purchasing/orders/${saved.data.order.id}/ordered`, { method: 'POST', headers: K, body: {} });
+    assertOrThrow(orderedNotSent.data.order.status === 'ordered' && orderedNotSent.data.order.sent_at === null, 'Save order → Ordered, not sent yet');
 
     console.log('\n─── nothing else changed ───');
     const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'purchase_%' ORDER BY name`).all().map((t: any) => t.name);

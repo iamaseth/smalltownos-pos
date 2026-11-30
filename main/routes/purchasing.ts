@@ -73,7 +73,10 @@ function handle(fn: (req: Request, res: Response) => void) {
 
 router.get('/me', anyPurchasing, handle((req, res) => {
   const me = userId(req);
+  const person = getDatabase().prepare('SELECT name, role FROM users WHERE id = ?').get(me) as { name: string; role: string } | undefined;
   res.json({
+    name: person?.name ?? null,
+    role: person?.role ?? null,
     can_order: hasPermission(me, 'purchasing.order'),
     can_receive: hasPermission(me, 'purchasing.receive'),
     can_manage_vendors: hasPermission(me, 'purchasing.vendors.manage'),

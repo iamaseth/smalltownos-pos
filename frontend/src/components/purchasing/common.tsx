@@ -1,13 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import axios from 'axios';
-import { Camera, Check, ChevronLeft, Plus, Search, X } from 'lucide-react';
+import { Camera, Check, ChevronLeft, Minus, Plus, Search, Send } from 'lucide-react';
 import api from '@/lib/api';
-import { guessCurrency, parseAmountMinor, type PurchaseCurrency } from '@shared/purchasing';
+import { guessCurrency, namesLookAlike, parseAmountMinor, type PurchaseCurrency } from '@shared/purchasing';
 
-/* ── types shared by the purchasing screens ───────────────────────────── */
+/* ── types ────────────────────────────────────────────────────────────── */
 
 export interface Item {
   id: string; name: string; name_km: string | null; base_unit: string; pack_size: number | null; pack_label: string | null;
@@ -18,148 +18,196 @@ export interface Vendor { id: string; name: string; phone: string | null; telegr
 export interface OrderLine {
   id: number; supply_id: string | null; description: string; quantity: number | null; unit: string | null;
   price_minor: number | null; price_currency: PurchaseCurrency | null; received_quantity: number | null; expense_type: string | null;
-  vendor_answer: string | null; vendor_quantity: number | null; base_unit: string | null; needs_review: number; usual_vendor_name: string | null;
+  vendor_answer: string | null; vendor_quantity: number | null; base_unit: string | null; needs_review: number;
+  usual_vendor_id: string | null; usual_vendor_name: string | null;
 }
 export interface Order {
   id: number; number: string; kind: 'order' | 'market' | 'other'; status: 'draft' | 'ordered' | 'confirmed' | 'received' | 'cancelled';
   vendor_id: string | null; vendor_name: string | null; note: string | null; sent_via: string | null; sent_at: string | null; received_at: string | null;
-  total_usd_cents: number; total_khr_riel: number; paid_with: 'till' | 'other' | null; created_at: string; created_by_name: string | null;
-  lines: OrderLine[];
+  total_usd_cents: number; total_khr_riel: number; paid_with: 'till' | 'other' | null; created_at: string;
+  created_by_name: string | null; created_by_role: string | null; lines: OrderLine[];
 }
 export interface TillState { allowed: boolean; reason: string | null }
-export interface Me { can_order: boolean; can_receive: boolean; can_manage_vendors: boolean; till: TillState }
-
-export const UNITS = ['each', 'kg', 'g', 'l', 'ml'] as const;
+export interface Me { name: string | null; role: string | null; can_order: boolean; can_receive: boolean; can_manage_vendors: boolean; till: TillState }
 
 export function errorText(error: unknown, fallback: string): string {
   if (axios.isAxiosError(error) && typeof error.response?.data?.error === 'string') return error.response.data.error;
   return fallback;
 }
 
+const ROLE_LABEL: Record<string, string> = { chef: 'Kitchen', bartender: 'Bar', manager: 'Manager', owner: 'Owner', cashier: 'Cashier', server: 'Waiter' };
+export const roleLabel = (role: string | null | undefined) => (role ? ROLE_LABEL[role] ?? role : '');
+export const whoText = (name: string | null | undefined, role: string | null | undefined) => [roleLabel(role), name].filter(Boolean).join(' · ');
+
+const asDate = (s: string) => new Date(`${s.replace(' ', 'T')}Z`);
+export const timeText = (s: string | null) => (s ? asDate(s).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '');
+export const nowText = () => new Date().toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
 /* ── money ────────────────────────────────────────────────────────────── */
 
 export function money(minor: number, currency: PurchaseCurrency): string {
   return currency === 'USD' ? `$${(minor / 100).toFixed(2)}` : `${Math.round(minor).toLocaleString('en-US')}៛`;
 }
-
 export function totalsText(usd: number, khr: number): string {
   const parts = [];
-  if (usd) parts.push(money(usd, 'USD'));
   if (khr) parts.push(money(khr, 'KHR'));
+  if (usd) parts.push(money(usd, 'USD'));
   return parts.length ? parts.join(' + ') : '—';
 }
+export type MoneyValue = { text: string; currency: PurchaseCurrency; manual: boolean };
+export const emptyMoney = (): MoneyValue => ({ text: '', currency: 'USD', manual: false });
+export const moneyFrom = (minor: number | null, currency: PurchaseCurrency | null): MoneyValue => (minor === null || !currency
+  ? emptyMoney()
+  : { text: currency === 'USD' ? (minor / 100).toFixed(2) : String(minor), currency, manual: true });
+export const moneyMinor = (v: MoneyValue): number | null => (v.text.trim() ? parseAmountMinor(v.text, v.currency) : null);
 
-/** Text box for an amount. Riel or dollars is picked from what is typed (≥ 1,000 or "riel" → ៛) and can be switched. */
-export function MoneyInput({ value, onChange, placeholder = 'Price (optional)' }: {
-  value: { text: string; currency: PurchaseCurrency; manual: boolean };
-  onChange: (next: { text: string; currency: PurchaseCurrency; manual: boolean }) => void;
-  placeholder?: string;
-}) {
+export function MoneyInput({ value, onChange, placeholder = 'Price (optional)', big }: { value: MoneyValue; onChange: (v: MoneyValue) => void; placeholder?: string; big?: boolean }) {
   return (
-    <div className="flex items-stretch gap-1">
-      <input
-        inputMode="decimal"
-        className="h-12 w-full min-w-0 rounded-lg border px-3 text-base"
-        placeholder={placeholder}
-        value={value.text}
+    <div className="flex items-stretch gap-2">
+      <input inputMode="decimal" placeholder={placeholder} value={value.text}
+        className={`w-full min-w-0 rounded-xl border bg-white px-3 ${big ? 'h-14 text-2xl font-bold' : 'h-12 text-base'}`}
         onChange={(e) => {
           const text = e.target.value;
           onChange({ text, manual: value.manual, currency: value.manual ? value.currency : (text.trim() ? guessCurrency(text) : value.currency) });
-        }}
-      />
-      <button
-        type="button"
-        className="h-12 w-14 shrink-0 rounded-lg border text-lg font-semibold"
-        onClick={() => onChange({ ...value, manual: true, currency: value.currency === 'USD' ? 'KHR' : 'USD' })}
-        aria-label="Switch riel or dollars"
-      >
+        }} />
+      <button type="button" aria-label="Switch riel or dollars"
+        className={`shrink-0 rounded-xl bg-neutral-900 font-bold text-white ${big ? 'h-14 w-16 text-2xl' : 'h-12 w-14 text-xl'}`}
+        onClick={() => onChange({ ...value, manual: true, currency: value.currency === 'USD' ? 'KHR' : 'USD' })}>
         {value.currency === 'USD' ? '$' : '៛'}
       </button>
     </div>
   );
 }
 
-export type MoneyValue = { text: string; currency: PurchaseCurrency; manual: boolean };
-export const emptyMoney = (): MoneyValue => ({ text: '', currency: 'USD', manual: false });
-export const moneyMinor = (v: MoneyValue): number | null => (v.text.trim() ? parseAmountMinor(v.text, v.currency) : null);
+/* ── phone layout ─────────────────────────────────────────────────────── */
 
-/* ── layout bits ──────────────────────────────────────────────────────── */
-
-export function Screen({ title, onBack, children }: { title: string; onBack?: () => void; children: React.ReactNode }) {
+export function Phone({ title, sub, onBack, right, footer, children }: {
+  title: string; sub?: string; onBack?: () => void; right?: React.ReactNode; footer?: React.ReactNode; children: React.ReactNode;
+}) {
   return (
-    <div className="mx-auto w-full max-w-xl space-y-4 p-3 pb-28 sm:p-4">
-      <div className="flex items-center gap-2">
+    <div className="mx-auto flex min-h-[100dvh] w-full max-w-md flex-col bg-[#f4f4f2] text-neutral-900">
+      <header className="sticky top-0 z-10 flex items-center gap-2 border-b bg-white px-4 py-3">
         {onBack && (
-          <button type="button" onClick={onBack} className="flex h-11 w-11 items-center justify-center rounded-lg border" aria-label="Back">
+          <button type="button" onClick={onBack} aria-label="Back" className="-ml-2 flex h-10 w-10 items-center justify-center rounded-full active:bg-neutral-100">
             <ChevronLeft className="size-6" />
           </button>
         )}
-        <h1 className="text-2xl font-bold">{title}</h1>
-      </div>
-      {children}
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-xl font-bold leading-tight">{title}</h1>
+          {sub && <p className="truncate text-xs text-neutral-500">{sub}</p>}
+        </div>
+        {right}
+      </header>
+      <main className={`flex-1 space-y-3 p-4 ${footer ? 'pb-28' : 'pb-8'}`}>{children}</main>
+      {footer && (
+        <div className="fixed inset-x-0 bottom-0 z-10">
+          <div className="mx-auto w-full max-w-md border-t bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{footer}</div>
+        </div>
+      )}
     </div>
   );
 }
 
-export function BigButton({ children, onClick, tone = 'default', disabled }: {
-  children: React.ReactNode; onClick: () => void; tone?: 'default' | 'primary' | 'green'; disabled?: boolean;
+export const Label = ({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) => (
+  <div className="flex items-center justify-between px-1 pt-1">
+    <p className="text-xs font-bold uppercase tracking-wide text-neutral-500">{children}</p>
+    {right && <span className="text-xs text-neutral-500">{right}</span>}
+  </div>
+);
+export const Card = ({ children, tone = 'plain', className = '' }: { children: React.ReactNode; tone?: 'plain' | 'green' | 'yellow' | 'purple' | 'red' | 'orange'; className?: string }) => {
+  const tones = {
+    plain: 'bg-white', green: 'border border-emerald-300 bg-white', yellow: 'border border-amber-300 bg-amber-50',
+    purple: 'border border-violet-300 bg-violet-50', red: 'border border-rose-300 bg-rose-50', orange: 'border border-orange-300 bg-orange-50',
+  };
+  return <div className={`rounded-2xl p-3 ${tones[tone]} ${className}`}>{children}</div>;
+};
+
+export function Btn({ children, onClick, tone = 'white', disabled, className = '' }: {
+  children: React.ReactNode; onClick?: () => void; tone?: 'white' | 'black' | 'green' | 'blue' | 'ghost'; disabled?: boolean; className?: string;
 }) {
   const tones = {
-    default: 'border bg-background',
-    primary: 'bg-primary text-primary-foreground',
-    green: 'bg-emerald-600 text-white',
+    white: 'border bg-white text-neutral-900', black: 'bg-neutral-900 text-white', green: 'bg-emerald-700 text-white',
+    blue: 'bg-sky-500 text-white', ghost: 'text-neutral-700 underline',
   };
   return (
     <button type="button" disabled={disabled} onClick={onClick}
-      className={`flex min-h-14 w-full items-center justify-center gap-2 rounded-xl px-4 text-lg font-semibold disabled:opacity-50 ${tones[tone]}`}>
+      className={`flex min-h-12 items-center justify-center gap-2 rounded-xl px-3 text-base font-semibold active:scale-[0.99] disabled:opacity-40 ${tones[tone]} ${className}`}>
       {children}
     </button>
   );
 }
 
-export function Choice<T extends string>({ options, value, onChange }: { options: Array<{ value: T; label: string; disabled?: boolean; hint?: string | null }>; value: T; onChange: (v: T) => void }) {
+export function Segment<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: Array<{ value: T; label: string }> }) {
   return (
-    <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
+    <div className="flex rounded-xl bg-neutral-200 p-1">
       {options.map((o) => (
-        <button key={o.value} type="button" disabled={o.disabled} onClick={() => onChange(o.value)}
-          className={`min-h-12 rounded-lg border px-2 py-2 text-base font-medium disabled:opacity-50 ${value === o.value ? 'border-primary bg-primary text-primary-foreground' : 'bg-background'}`}>
+        <button key={o.value} type="button" onClick={() => onChange(o.value)}
+          className={`min-h-11 flex-1 rounded-lg text-base font-semibold ${value === o.value ? 'bg-neutral-900 text-white shadow' : 'text-neutral-700'}`}>
           {o.label}
-          {o.hint && <span className="block text-xs font-normal opacity-80">{o.hint}</span>}
         </button>
       ))}
     </div>
   );
 }
 
-export function Field({ label, children }: { label: string; children: React.ReactNode }) {
+export function Pills<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: Array<{ value: T; label: string }> }) {
   return (
-    <label className="block space-y-1">
-      <span className="text-sm font-medium text-muted-foreground">{label}</span>
-      {children}
-    </label>
+    <div className="flex flex-wrap gap-2">
+      {options.map((o) => (
+        <button key={o.value} type="button" onClick={() => onChange(o.value)}
+          className={`min-h-10 rounded-full px-4 text-sm font-semibold ${value === o.value ? 'bg-neutral-900 text-white' : 'border bg-white'}`}>
+          {o.label}
+        </button>
+      ))}
+    </div>
   );
 }
 
-export const inputClass = 'h-12 w-full rounded-lg border px-3 text-base';
+export const inputClass = 'h-12 w-full rounded-xl border bg-white px-3 text-base';
+
+export function stepFor(unit: string): number { return unit === 'g' || unit === 'ml' ? 100 : unit === 'kg' || unit === 'l' ? 0.5 : 1; }
+
+export function Stepper({ value, unit, onChange }: { value: string; unit: string; onChange: (v: string) => void }) {
+  const step = stepFor(unit);
+  const n = Number(value) || 0;
+  const set = (v: number) => onChange(String(Math.max(0, Math.round(v * 1000) / 1000)));
+  return (
+    <div className="flex items-center gap-1">
+      <button type="button" aria-label="Less" onClick={() => set(n - step)} className="flex h-11 w-11 items-center justify-center rounded-xl border bg-white"><Minus className="size-4" /></button>
+      <label className="flex h-11 min-w-[4.5rem] items-center justify-center gap-1 text-base font-bold">
+        <input inputMode="decimal" value={value} onChange={(e) => onChange(e.target.value)} className="w-10 bg-transparent text-right outline-none" aria-label="Amount" />
+        <span className="text-sm font-semibold">{unit === 'each' ? '' : unit}</span>
+      </label>
+      <button type="button" aria-label="More" onClick={() => set(n + step)} className="flex h-11 w-11 items-center justify-center rounded-xl border bg-white"><Plus className="size-4" /></button>
+    </div>
+  );
+}
+
+/** Units staff can count an item in: its own family (kg/g, l/ml or each), plus packs when it has a pack size. */
+export function unitsFor(baseUnit: string, hasPack: boolean): string[] {
+  const family = baseUnit === 'kg' || baseUnit === 'g' ? ['kg', 'g'] : baseUnit === 'l' || baseUnit === 'ml' ? ['l', 'ml'] : ['each'];
+  return hasPack ? [...family, 'pack'] : family;
+}
+export function fitUnit(said: string | null, baseUnit: string, hasPack: boolean): string {
+  const allowed = unitsFor(baseUnit, hasPack);
+  return said && allowed.includes(said) ? said : allowed[0];
+}
 
 /* ── paid with ────────────────────────────────────────────────────────── */
 
-export function PaidWith({ value, onChange, till }: { value: 'till' | 'other'; onChange: (v: 'till' | 'other') => void; till: TillState | null }) {
+export function PaidWith({ value, onChange, till }: { value: 'till' | 'other'; onChange: (v: 'till' | 'other') => void; till: TillState }) {
   return (
-    <Field label="Paid with">
-      <Choice
-        value={value}
-        onChange={onChange}
-        options={[
-          { value: 'till', label: 'Cash from till', disabled: !till?.allowed, hint: till?.allowed ? null : till?.reason ?? null },
-          { value: 'other', label: 'Other (bank / owner card)' },
-        ]}
-      />
-    </Field>
+    <div className="space-y-1">
+      <div className="grid grid-cols-2 gap-2">
+        <Btn tone={value === 'till' ? 'black' : 'white'} disabled={!till.allowed} onClick={() => onChange('till')}>Cash from till</Btn>
+        <Btn tone={value === 'other' ? 'black' : 'white'} onClick={() => onChange('other')} className="text-sm">Other (bank / owner card)</Btn>
+      </div>
+      {!till.allowed && <p className="px-1 text-xs text-neutral-500">Cash from till is off: {till.reason}</p>}
+    </div>
   );
 }
 
-/* ── photo ────────────────────────────────────────────────────────────── */
+/* ── photos ───────────────────────────────────────────────────────────── */
 
 function shrink(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -171,9 +219,9 @@ function shrink(file: File): Promise<string> {
       canvas.width = Math.round(img.width * scale);
       canvas.height = Math.round(img.height * scale);
       const ctx = canvas.getContext('2d');
-      if (!ctx) { URL.revokeObjectURL(url); reject(new Error('no canvas')); return; }
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       URL.revokeObjectURL(url);
+      if (!ctx) { reject(new Error('no canvas')); return; }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       resolve(canvas.toDataURL('image/jpeg', 0.8));
     };
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad image')); };
@@ -182,19 +230,19 @@ function shrink(file: File): Promise<string> {
 }
 
 export interface Photo { media_id: number; kind: 'items' | 'receipt'; preview: string }
+export interface PhotoSlot { kind: 'items' | 'receipt'; label: string; icon?: 'camera' | 'telegram'; camera?: boolean }
 
-export function PhotoButtons({ photos, onChange, labels = { items: 'Photo of items', receipt: 'Photo of receipt' } }: {
-  photos: Photo[]; onChange: (next: Photo[]) => void; labels?: { items: string; receipt: string };
-}) {
-  const [busy, setBusy] = useState<'items' | 'receipt' | null>(null);
-  const inputs = { items: useRef<HTMLInputElement>(null), receipt: useRef<HTMLInputElement>(null) };
-  const take = async (kind: 'items' | 'receipt', file: File | undefined) => {
+/** Dashed photo boxes. A slot with camera=false picks from the gallery (e.g. a bill sent in the Telegram group). */
+export function PhotoBoxes({ photos, onChange, slots }: { photos: Photo[]; onChange: (next: Photo[]) => void; slots: PhotoSlot[] }) {
+  const [busy, setBusy] = useState<number | null>(null);
+  const inputs = useRef<Array<HTMLInputElement | null>>([]);
+  const take = async (index: number, file: File | undefined) => {
     if (!file) return;
-    setBusy(kind);
+    setBusy(index);
     try {
       const data = await shrink(file);
       const res = await api.post('/purchasing/photos', { data });
-      onChange([...photos, { media_id: res.data.media.id, kind, preview: data }]);
+      onChange([...photos, { media_id: res.data.media.id, kind: slots[index].kind, preview: data }]);
     } catch (error) {
       toast.error(errorText(error, 'Photo did not upload. Try again.'));
     } finally {
@@ -203,14 +251,15 @@ export function PhotoButtons({ photos, onChange, labels = { items: 'Photo of ite
   };
   return (
     <div className="space-y-2">
-      <div className="grid grid-cols-2 gap-2">
-        {(['items', 'receipt'] as const).map((kind) => (
-          <div key={kind}>
-            <input ref={inputs[kind]} type="file" accept="image/*" capture="environment" className="hidden"
-              onChange={(e) => { void take(kind, e.target.files?.[0]); e.target.value = ''; }} />
-            <button type="button" disabled={busy !== null} onClick={() => inputs[kind].current?.click()}
-              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-lg border px-2 text-base disabled:opacity-50">
-              <Camera className="size-5" /> {busy === kind ? 'Uploading…' : labels[kind]}
+      <div className={`grid gap-2 ${slots.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+        {slots.map((slot, i) => (
+          <div key={slot.label}>
+            <input ref={(el) => { inputs.current[i] = el; }} type="file" accept="image/*" {...(slot.camera === false ? {} : { capture: 'environment' as const })} className="hidden"
+              onChange={(e) => { void take(i, e.target.files?.[0]); e.target.value = ''; }} />
+            <button type="button" disabled={busy !== null} onClick={() => inputs.current[i]?.click()}
+              className="flex min-h-20 w-full flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed border-neutral-300 bg-white px-2 text-sm font-semibold disabled:opacity-50">
+              {slot.icon === 'telegram' ? <Send className="size-5" /> : <Camera className="size-5" />}
+              {busy === i ? 'Uploading…' : slot.label}
             </button>
           </div>
         ))}
@@ -218,13 +267,10 @@ export function PhotoButtons({ photos, onChange, labels = { items: 'Photo of ite
       {photos.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {photos.map((p, i) => (
-            <div key={p.media_id} className="relative">
-              <img src={p.preview} alt={p.kind === 'receipt' ? 'Receipt' : 'Items'} className="h-20 w-20 rounded-lg border object-cover" />
-              <button type="button" aria-label="Remove photo" onClick={() => onChange(photos.filter((_, k) => k !== i))}
-                className="absolute -right-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-white">
-                <X className="size-4" />
-              </button>
-            </div>
+            <button key={p.media_id} type="button" onClick={() => onChange(photos.filter((_, k) => k !== i))} className="relative" aria-label="Remove photo">
+              <img src={p.preview} alt={p.kind === 'receipt' ? 'Receipt' : 'Items'} className="h-16 w-16 rounded-xl border object-cover" />
+              <span className="absolute -right-1 -top-1 rounded-full bg-black/70 px-1.5 text-xs text-white">×</span>
+            </button>
           ))}
         </div>
       )}
@@ -232,207 +278,193 @@ export function PhotoButtons({ photos, onChange, labels = { items: 'Photo of ite
   );
 }
 
-/* ── item search ──────────────────────────────────────────────────────── */
+/* ── item search (for fixing a line or adding by hand) ────────────────── */
 
-export type Picked = { kind: 'item'; item: Item } | { kind: 'new'; name: string; unit: string };
-
-export function lineName(p: Picked): string { return p.kind === 'item' ? p.item.name : p.name; }
-
-/** Units staff can count an item in: its own family (kg/g, l/ml or each), plus packs when it has a pack size. */
-export function unitsFor(baseUnit: string, hasPack: boolean): string[] {
-  const family = baseUnit === 'kg' || baseUnit === 'g' ? ['kg', 'g'] : baseUnit === 'l' || baseUnit === 'ml' ? ['l', 'ml'] : ['each'];
-  return hasPack ? [...family, 'pack'] : family;
-}
-
-export function lineUnits(p: Picked): string[] {
-  return p.kind === 'new' ? [p.unit] : unitsFor(p.item.base_unit, Boolean(p.item.pack_size));
-}
-
-/** Search the ingredients. When several match, the one picked is remembered for that word. */
-export function ItemSearch({ onPick, autoFocus }: { onPick: (picked: Picked) => void; autoFocus?: boolean }) {
+export function ItemSearch({ onPick, placeholder = 'Search ingredients…', autoFocus }: { onPick: (item: Item) => void; placeholder?: string; autoFocus?: boolean }) {
   const [q, setQ] = useState('');
   const [results, setResults] = useState<Item[]>([]);
-  const [newUnit, setNewUnit] = useState<string>('each');
-  const [adding, setAdding] = useState(false);
-
   useEffect(() => {
     const word = q.trim();
     if (!word) return;
     const timer = window.setTimeout(() => {
-      api.get('/purchasing/items', { params: { q: word } })
-        .then(({ data }) => setResults(data.items || []))
-        .catch(() => setResults([]));
+      api.get('/purchasing/items', { params: { q: word } }).then(({ data }) => setResults(data.items || [])).catch(() => setResults([]));
     }, 200);
     return () => window.clearTimeout(timer);
   }, [q]);
-
-  const pick = (item: Item) => {
-    if (q.trim() && results.length > 1) void api.post('/purchasing/words', { word: q.trim(), supply_id: item.id }).catch(() => {});
-    onPick({ kind: 'item', item });
-    setQ('');
-    setResults([]);
-  };
-
+  const shown = q.trim() ? results : [];
   return (
-    <div className="space-y-2 rounded-xl border p-2">
-      <div className="flex items-center gap-2">
-        <Search className="ml-1 size-5 text-muted-foreground" />
-        <input autoFocus={autoFocus} className="h-12 w-full rounded-lg px-2 text-base outline-none" placeholder="Type an item (beef, eggs…)"
-          value={q} onChange={(e) => { setQ(e.target.value); setAdding(false); }} />
+    <div className="space-y-1">
+      <div className="flex items-center gap-2 rounded-xl border bg-white px-3">
+        <Search className="size-4 text-neutral-400" />
+        <input autoFocus={autoFocus} value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder} className="h-12 w-full bg-transparent text-base outline-none" />
       </div>
-      {(q.trim() ? results : []).map((item) => (
-        <button key={item.id} type="button" onClick={() => pick(item)} className="flex min-h-12 w-full items-center justify-between rounded-lg bg-muted/50 px-3 py-2 text-left">
-          <span>
-            <span className="block text-base font-medium">{item.name}</span>
-            <span className="block text-xs text-muted-foreground">
-              {item.base_unit}{item.usual_vendor_name ? ` · Usually: ${item.usual_vendor_name}` : ''}{item.needs_review ? ' · new, needs review' : ''}
-            </span>
-          </span>
+      {shown.map((item) => (
+        <button key={item.id} type="button" onClick={() => { if (shown.length > 1) void api.post('/purchasing/words', { word: q.trim(), supply_id: item.id }).catch(() => {}); onPick(item); setQ(''); }}
+          className="flex min-h-12 w-full items-center justify-between rounded-xl bg-white px-3 py-2 text-left">
+          <span><span className="block font-semibold">{item.name}</span><span className="block text-xs text-neutral-500">{item.base_unit}{item.usual_vendor_name ? ` · usually ${item.usual_vendor_name}` : ''}</span></span>
           <Plus className="size-5" />
         </button>
       ))}
-      {q.trim() && !adding && (
-        <button type="button" onClick={() => setAdding(true)} className="w-full rounded-lg border border-dashed px-3 py-3 text-left text-base">
-          Not in the list? Add “{q.trim()}” as a new item
-        </button>
-      )}
-      {q.trim() && adding && (
-        <div className="space-y-2 rounded-lg border border-dashed p-2">
-          <p className="text-sm">New item “{q.trim()}”. A manager checks it later. Counted in:</p>
-          <Choice value={newUnit} onChange={setNewUnit} options={UNITS.map((u) => ({ value: u, label: u }))} />
-          <BigButton tone="primary" onClick={() => { onPick({ kind: 'new', name: q.trim(), unit: newUnit }); setQ(''); setAdding(false); }}>
-            <Check className="size-5" /> Add new item
-          </BigButton>
-        </div>
-      )}
     </div>
   );
 }
 
-/* ── vendor picker ────────────────────────────────────────────────────── */
+/* ── vendors ──────────────────────────────────────────────────────────── */
 
-export function VendorPicker({ canAdd, onPick, onCancel }: { canAdd: boolean; onPick: (v: Vendor) => void; onCancel: () => void }) {
+export function VendorPicker({ onPick, onNew, onCancel, canAdd }: { onPick: (v: Vendor) => void; onNew: (name: string) => void; onCancel: () => void; canAdd: boolean }) {
   const [q, setQ] = useState('');
   const [vendors, setVendors] = useState<Vendor[]>([]);
-  const [adding, setAdding] = useState(false);
-
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      api.get('/purchasing/vendors', { params: { q: q.trim() || undefined } })
-        .then(({ data }) => setVendors(data.vendors || []))
-        .catch(() => setVendors([]));
+      api.get('/purchasing/vendors', { params: { q: q.trim() || undefined } }).then(({ data }) => setVendors(data.vendors || [])).catch(() => setVendors([]));
     }, 150);
     return () => window.clearTimeout(timer);
   }, [q]);
-
-  if (adding) return <NewVendorForm initialName={q.trim()} onSaved={onPick} onCancel={() => setAdding(false)} />;
-
   return (
-    <div className="space-y-2 rounded-xl border p-2">
-      <div className="flex items-center gap-2">
-        <input className={inputClass} placeholder="Search vendor" value={q} onChange={(e) => setQ(e.target.value)} />
-        <button type="button" onClick={onCancel} className="h-12 shrink-0 rounded-lg border px-3">Cancel</button>
+    <Card className="space-y-2">
+      <div className="flex gap-2">
+        <input autoFocus className={inputClass} placeholder="Search vendor" value={q} onChange={(e) => setQ(e.target.value)} />
+        <Btn onClick={onCancel}>Cancel</Btn>
       </div>
       <div className="max-h-72 space-y-1 overflow-y-auto">
         {vendors.map((v) => (
-          <button key={v.id} type="button" onClick={() => onPick(v)} className="flex min-h-12 w-full items-center justify-between rounded-lg bg-muted/50 px-3 py-2 text-left">
-            <span>
-              <span className="block text-base font-medium">{v.name}</span>
-              <span className="block text-xs text-muted-foreground">{[v.phone, v.telegram, v.address].filter(Boolean).join(' · ')}</span>
-            </span>
+          <button key={v.id} type="button" onClick={() => onPick(v)} className="block min-h-12 w-full rounded-xl bg-neutral-100 px-3 py-2 text-left">
+            <span className="block font-semibold">{v.name}</span>
+            <span className="block text-xs text-neutral-500">{[v.phone, v.contact_name].filter(Boolean).join(' · ')}</span>
           </button>
         ))}
-        {vendors.length === 0 && <p className="px-2 py-3 text-sm text-muted-foreground">No vendor found.</p>}
+        {vendors.length === 0 && <p className="px-1 py-2 text-sm text-neutral-500">No vendor found.</p>}
       </div>
-      {canAdd && <BigButton onClick={() => setAdding(true)}><Plus className="size-5" /> New vendor</BigButton>}
-    </div>
+      {canAdd && <Btn tone="black" className="w-full" onClick={() => onNew(q.trim())}><Plus className="size-5" /> New vendor</Btn>}
+    </Card>
   );
 }
 
-export function NewVendorForm({ initialName = '', onSaved, onCancel }: { initialName?: string; onSaved: (v: Vendor) => void; onCancel: () => void }) {
-  const [form, setForm] = useState({ name: initialName, phone: '', telegram: '', contact_name: '', address: '', send_via: 'telegram' });
-  const [similar, setSimilar] = useState<Vendor[] | null>(null);
+/** New vendor, as in the mockup: warns about a similar name, lists what it sells (from this delivery, by search, or a whole group). */
+export function NewVendorScreen({ initialName = '', fromDelivery = [], onSaved, onBack }: {
+  initialName?: string; fromDelivery?: Array<{ id: string; name: string }>; onSaved: (v: Vendor) => void; onBack: () => void;
+}) {
+  const [form, setForm] = useState({ name: initialName, phone: '', telegram: '', contact_name: '', send_via: 'telegram' });
+  const [all, setAll] = useState<Vendor[]>([]);
+  const [groups, setGroups] = useState<Array<{ name: string; item_count: number }>>([]);
+  const [extra, setExtra] = useState<Item[]>([]);
+  const [chosenGroups, setChosenGroups] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    api.get('/purchasing/vendors').then(({ data }) => setAll(data.vendors || [])).catch(() => setAll([]));
+    api.get('/purchasing/categories').then(({ data }) => setGroups(data.categories || [])).catch(() => setGroups([]));
+  }, []);
+  const similar = useMemo(() => (form.name.trim().length >= 3 ? all.filter((v) => namesLookAlike(v.name, form.name)).slice(0, 2) : []), [all, form.name]);
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: e.target.value });
 
-  const save = async (confirmNew: boolean) => {
+  const save = async () => {
     if (!form.name.trim()) { toast.error('Type the vendor name'); return; }
     setSaving(true);
     try {
-      const res = await api.post('/purchasing/vendors', { ...form, confirm_new: confirmNew });
+      const res = await api.post('/purchasing/vendors', { ...form, confirm_new: true });
+      const vendor: Vendor = res.data.vendor;
+      const ids = [...fromDelivery.map((i) => i.id), ...extra.map((i) => i.id)];
+      if (ids.length) await api.post(`/purchasing/vendors/${vendor.id}/items`, { supply_ids: ids });
+      for (const g of chosenGroups) await api.post(`/purchasing/vendors/${vendor.id}/items`, { category: g });
       toast.success('Vendor saved');
-      onSaved(res.data.vendor);
+      onSaved(vendor);
     } catch (error) {
-      const data = axios.isAxiosError(error) ? error.response?.data : null;
-      if (data?.code === 'vendor_exists' || data?.code === 'vendor_similar') setSimilar(data.matches || []);
-      else toast.error(errorText(error, 'Could not save the vendor'));
+      toast.error(errorText(error, 'Could not save the vendor'));
     } finally {
       setSaving(false);
     }
   };
 
-  if (similar) {
-    return (
-      <div className="space-y-3 rounded-xl border p-3">
-        <p className="text-base font-medium">Is it one of these?</p>
-        {similar.map((v) => (
-          <BigButton key={v.id} onClick={async () => {
-            const res = await api.get('/purchasing/vendors', { params: { q: v.name } });
-            onSaved((res.data.vendors as Vendor[]).find((x) => x.id === v.id) ?? { ...v, phone: null, telegram: null, contact_name: null, address: null, send_via: null });
-          }}>Use “{v.name}”</BigButton>
-        ))}
-        <button type="button" disabled={saving} className="w-full py-2 text-sm underline" onClick={() => { setSimilar(null); void save(true); }}>
-          No, “{form.name}” is a different vendor
-        </button>
-      </div>
-    );
-  }
-
+  const sells = [...fromDelivery, ...extra];
   return (
-    <div className="space-y-3 rounded-xl border p-3">
-      <p className="text-lg font-semibold">New vendor</p>
-      <Field label="Name"><input className={inputClass} value={form.name} onChange={set('name')} /></Field>
-      <Field label="Phone"><input className={inputClass} inputMode="tel" value={form.phone} onChange={set('phone')} /></Field>
-      <Field label="Telegram (optional)"><input className={inputClass} placeholder="@name or phone" value={form.telegram} onChange={set('telegram')} /></Field>
-      <Field label="Contact person or place (optional)"><input className={inputClass} value={form.contact_name} onChange={set('contact_name')} /></Field>
-      <Field label="Send orders by">
-        <Choice value={form.send_via} onChange={(v) => setForm({ ...form, send_via: v })} options={[{ value: 'telegram', label: 'Telegram' }, { value: 'sms', label: 'SMS' }]} />
-      </Field>
-      <div className="grid grid-cols-2 gap-2">
-        <BigButton onClick={onCancel}>Cancel</BigButton>
-        <BigButton tone="primary" disabled={saving} onClick={() => void save(false)}>Save</BigButton>
+    <Phone title="New vendor" sub="Added once. Next time it fills in by itself." onBack={onBack}
+      footer={<Btn tone="black" className="w-full" disabled={saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save vendor'}</Btn>}>
+      <label className="block space-y-1"><span className="text-sm font-semibold">Name</span><input className={inputClass} value={form.name} onChange={set('name')} /></label>
+      {similar.map((v) => (
+        <Card key={v.id} tone="yellow" className="text-sm">
+          Already have “{v.name}”{v.contact_name ? ` (${v.contact_name})` : ''}? <button type="button" className="font-semibold text-blue-700 underline" onClick={() => onSaved(v)}>Use that one</button>
+        </Card>
+      ))}
+      <label className="block space-y-1"><span className="text-sm font-semibold">Phone</span><input className={inputClass} inputMode="tel" placeholder="012 345 678" value={form.phone} onChange={set('phone')} /></label>
+      <label className="block space-y-1"><span className="text-sm font-semibold">Telegram (optional)</span><input className={inputClass} placeholder="@username or same as phone" value={form.telegram} onChange={set('telegram')} /></label>
+      <label className="block space-y-1"><span className="text-sm font-semibold">Contact person · where</span><input className={inputClass} placeholder="Ms. Sokha, Psar Leu market" value={form.contact_name} onChange={set('contact_name')} /></label>
+      <div className="space-y-1">
+        <span className="text-sm font-semibold">Send orders by</span>
+        <Pills value={form.send_via} onChange={(v) => setForm({ ...form, send_via: v })} options={[{ value: 'telegram', label: 'Telegram' }, { value: 'sms', label: 'SMS' }]} />
       </div>
-    </div>
+      <Label right={`${sells.length} item${sells.length === 1 ? '' : 's'} so far`}>Sells</Label>
+      {fromDelivery.length > 0 && (
+        <Card><p className="text-xs font-semibold text-emerald-700">From this delivery (added automatically)</p><p className="text-sm">{fromDelivery.map((i) => i.name).join(' · ')}</p></Card>
+      )}
+      {extra.length > 0 && <Card><p className="text-sm">{extra.map((i) => i.name).join(' · ')}</p></Card>}
+      <p className="px-1 text-sm font-semibold">Add more items</p>
+      <ItemSearch onPick={(item) => setExtra(extra.some((x) => x.id === item.id) ? extra : [...extra, item])} />
+      {groups.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-neutral-500">Or a whole group:</span>
+          {groups.map((g) => {
+            const on = chosenGroups.includes(g.name);
+            return (
+              <button key={g.name} type="button" onClick={() => setChosenGroups(on ? chosenGroups.filter((x) => x !== g.name) : [...chosenGroups, g.name])}
+                className={`min-h-10 rounded-full px-3 text-sm font-semibold ${on ? 'bg-neutral-900 text-white' : 'border bg-white'}`}>
+                {on ? '✓' : '+'} {g.name} ({g.item_count})
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <p className="px-1 text-xs text-neutral-500">No need to list everything now. Each delivery adds its items to this vendor, so the list grows by itself. A big vendor’s price list can be imported later.</p>
+    </Phone>
   );
 }
 
 /* ── review ───────────────────────────────────────────────────────────── */
 
-export function Review({ title, rows, totals, tillNote, onEdit, onConfirm, confirmLabel, saving }: {
-  title: string; rows: Array<{ label: string; value: string }>; totals?: string; tillNote?: string | null;
-  onEdit: () => void; onConfirm: () => void; confirmLabel: string; saving: boolean;
+export function ReviewScreen({ sub, from, fromSub, sectionTitle, rows, usd, khr, paid, photos, extraRows, onEdit, onConfirm, saving, confirmLabel = 'Confirm · save' }: {
+  sub: string; from: string; fromSub: string; sectionTitle: string; rows: Array<{ label: string; value: string; tone?: 'red' }>;
+  usd: number; khr: number; paid: 'till' | 'other' | null; photos: Photo[]; extraRows?: Array<{ label: string; value: string }>;
+  onEdit: () => void; onConfirm: () => void; saving: boolean; confirmLabel?: string;
 }) {
   return (
-    <Screen title="Review" onBack={onEdit}>
-      <div className="space-y-2 rounded-xl border p-3">
-        <p className="text-lg font-semibold">{title}</p>
+    <Phone title="Review" sub={sub} onBack={onEdit}
+      footer={(
+        <div className="grid grid-cols-[1fr_2fr] gap-2">
+          <Btn onClick={onEdit}>Edit</Btn>
+          <Btn tone="green" disabled={saving} onClick={onConfirm}><Check className="size-5" /> {saving ? 'Saving…' : confirmLabel}</Btn>
+        </div>
+      )}>
+      <Card>
+        <p className="text-xs font-bold uppercase tracking-wide text-neutral-500">From</p>
+        <p className="text-lg font-bold">{from}</p>
+        <p className="text-xs text-neutral-500">{fromSub}</p>
+      </Card>
+      <Card className="divide-y">
+        <p className="pb-2 text-xs font-bold uppercase tracking-wide text-neutral-500">{sectionTitle}</p>
         {rows.map((r, i) => (
-          <div key={i} className="flex justify-between gap-3 border-b py-2 text-base last:border-b-0">
-            <span>{r.label}</span><span className="text-right font-medium">{r.value}</span>
+          <div key={i} className="flex justify-between gap-3 py-2 text-base">
+            <span className="font-medium">{r.label}</span><span className={`text-right font-semibold ${r.tone === 'red' ? 'text-rose-700' : ''}`}>{r.value}</span>
           </div>
         ))}
-        {totals && <div className="flex justify-between pt-2 text-lg font-bold"><span>Total</span><span>{totals}</span></div>}
-      </div>
-      {tillNote && <div className="rounded-xl border border-amber-400 bg-amber-50 p-3 text-base text-amber-950">{tillNote}</div>}
-      <div className="grid grid-cols-2 gap-2">
-        <BigButton onClick={onEdit}>Edit</BigButton>
-        <BigButton tone="green" disabled={saving} onClick={onConfirm}><Check className="size-5" /> {saving ? 'Saving…' : confirmLabel}</BigButton>
-      </div>
-    </Screen>
+        {extraRows?.map((r, i) => (
+          <div key={`x${i}`} className="flex justify-between gap-3 py-2 text-sm text-neutral-600"><span>{r.label}</span><span className="text-right">{r.value}</span></div>
+        ))}
+      </Card>
+      {(usd > 0 || khr > 0) && (
+        <Card tone="orange">
+          <div className="flex items-baseline justify-between"><span className="font-semibold">Total paid</span><span className="text-2xl font-bold">{totalsText(usd, khr)}</span></div>
+          {paid === 'till' ? (
+            <>
+              <p className="mt-1 text-sm font-semibold text-orange-900">Cash from till: recorded as spent on today’s shift.</p>
+              <p className="text-xs text-orange-900">The cashier’s closing count will expect {totalsText(usd, khr).replace(' + ', ' and ')} less.</p>
+            </>
+          ) : paid === 'other' ? <p className="mt-1 text-sm text-orange-900">Paid another way (bank / owner card). The till is not changed.</p> : null}
+        </Card>
+      )}
+      <Card className="flex items-center gap-3">
+        {photos[0] ? <img src={photos[0].preview} alt="" className="h-14 w-14 rounded-xl object-cover" /> : <span className="flex h-14 w-14 items-center justify-center rounded-xl bg-neutral-200 text-xs text-neutral-500">photo</span>}
+        <span className="text-sm font-semibold">{photos.length === 0 ? 'No photo' : photos.length === 1 ? `Photo of the ${photos[0].kind === 'receipt' ? 'receipt' : 'items'} attached` : `${photos.length} photos attached`}</span>
+      </Card>
+    </Phone>
   );
-}
-
-export function tillNote(paid: 'till' | 'other', usd: number, khr: number): string | null {
-  if (paid !== 'till') return null;
-  return `Cash from till: the closing count will expect ${totalsText(usd, khr)} less.`;
 }

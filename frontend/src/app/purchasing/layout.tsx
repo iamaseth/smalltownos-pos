@@ -1,0 +1,17 @@
+import type { Metadata, Viewport } from 'next';
+
+export const metadata: Metadata = {
+  title: 'Purchasing · BackStreet',
+  manifest: '/purchasing.webmanifest',
+  appleWebApp: { capable: true, statusBarStyle: 'default', title: 'Purchasing' },
+};
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  themeColor: '#1c1917',
+};
+
+export default function PurchasingLayout({ children }: { children: React.ReactNode }) {
+  return <div className="min-h-[100dvh] bg-[#e9e9e6]">{children}</div>;
+}

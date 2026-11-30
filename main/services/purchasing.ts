@@ -235,13 +235,14 @@ function insertLines(db: Db, orderId: number, lines: unknown, actorUserId: strin
 export interface PurchaseOrderView extends Omit<PurchaseOrderRow, 'photos_json'> {
   photos: Array<{ media_id: number; kind: PhotoKind }>;
   created_by_name: string | null;
+  created_by_role: string | null;
   lines: Array<PurchaseLineRow & { base_unit: string | null; needs_review: number; usual_vendor_id: string | null; usual_vendor_name: string | null }>;
 }
 
 export function getPurchaseOrder(db: Db, id: number): PurchaseOrderView {
   const order = db.prepare(`
-    SELECT o.*, u.name AS created_by_name FROM purchase_orders o LEFT JOIN users u ON u.id = o.created_by WHERE o.id = ?
-  `).get(id) as (PurchaseOrderRow & { created_by_name: string | null }) | undefined;
+    SELECT o.*, u.name AS created_by_name, u.role AS created_by_role FROM purchase_orders o LEFT JOIN users u ON u.id = o.created_by WHERE o.id = ?
+  `).get(id) as (PurchaseOrderRow & { created_by_name: string | null; created_by_role: string | null }) | undefined;
   if (!order) throw new PurchasingError(404, 'Order not found');
   const lines = db.prepare(`
     SELECT l.*, s.base_unit, COALESCE(s.needs_review, 0) AS needs_review, s.vendor_id AS usual_vendor_id, v.name AS usual_vendor_name
@@ -267,8 +268,14 @@ export function listPurchaseOrders(db: Db, filters: { status?: unknown; kind?: u
   const limit = Math.min(Math.max(Number(filters.limit) || 100, 1), 500);
   return db.prepare(`
     SELECT o.id, o.number, o.kind, o.status, o.vendor_id, o.vendor_name, o.note, o.sent_via, o.sent_at, o.received_at,
-      o.total_usd_cents, o.total_khr_riel, o.paid_with, o.created_at, u.name AS created_by_name,
-      (SELECT COUNT(*) FROM purchase_order_lines l WHERE l.order_id = o.id) AS line_count
+      o.total_usd_cents, o.total_khr_riel, o.paid_with, o.created_at, u.name AS created_by_name, u.role AS created_by_role,
+      (SELECT COUNT(*) FROM purchase_order_lines l WHERE l.order_id = o.id) AS line_count,
+      (SELECT GROUP_CONCAT(x.item, ' · ') FROM (
+        SELECT l.description || CASE WHEN l.quantity IS NULL THEN '' ELSE ' ' || printf('%g', l.quantity) END
+          || CASE WHEN l.unit IS NULL OR l.unit = 'each' THEN '' ELSE ' ' || l.unit END AS item
+        FROM purchase_order_lines l WHERE l.order_id = o.id ORDER BY l.sort_order, l.id LIMIT 6) x) AS items_summary,
+      (SELECT v.name FROM purchase_order_lines l JOIN supplies s ON s.id = l.supply_id JOIN vendors v ON v.id = s.vendor_id AND v.deleted_at IS NULL
+        WHERE l.order_id = o.id ORDER BY l.sort_order, l.id LIMIT 1) AS usual_vendor_name
     FROM purchase_orders o LEFT JOIN users u ON u.id = o.created_by
     ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
     ORDER BY o.id DESC LIMIT ?
@@ -316,15 +323,21 @@ export function updatePurchaseOrder(db: Db, id: number, input: { vendor_id?: unk
   return getPurchaseOrder(db, id);
 }
 
+/** Saves the order as Ordered. With sent_via it also records that it was sent (Telegram, SMS or another way). */
 export function markOrdered(db: Db, id: number, sentVia: unknown): PurchaseOrderView {
+  const noVia = sentVia === undefined || sentVia === null || sentVia === '';
   const via = sentVia === 'telegram' || sentVia === 'sms' || sentVia === 'other' ? sentVia : null;
-  if (!via) throw new PurchasingError(400, 'sent_via must be telegram, sms or other');
+  if (!noVia && !via) throw new PurchasingError(400, 'sent_via must be telegram, sms or other');
   withTxn(() => {
     const order = loadOrder(db, id);
     if (order.kind !== 'order' || !['draft', 'ordered', 'confirmed'].includes(order.status)) throw new PurchasingError(409, 'This order can no longer be sent');
     const at = now();
-    db.prepare(`UPDATE purchase_orders SET status = CASE WHEN status = 'draft' THEN 'ordered' ELSE status END, sent_via = ?, sent_at = ?, updated_at = ? WHERE id = ?`)
-      .run(via, at, at, id);
+    if (via) {
+      db.prepare(`UPDATE purchase_orders SET status = CASE WHEN status = 'draft' THEN 'ordered' ELSE status END, sent_via = ?, sent_at = ?, updated_at = ? WHERE id = ?`)
+        .run(via, at, at, id);
+    } else {
+      db.prepare(`UPDATE purchase_orders SET status = CASE WHEN status = 'draft' THEN 'ordered' ELSE status END, updated_at = ? WHERE id = ?`).run(at, id);
+    }
   });
   return getPurchaseOrder(db, id);
 }

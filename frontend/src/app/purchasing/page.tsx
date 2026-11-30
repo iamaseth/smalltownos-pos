@@ -1,0 +1,96 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import toast from 'react-hot-toast';
+import { ShoppingBag, ShoppingCart, Truck } from 'lucide-react';
+import api from '@/lib/api';
+import { Card, Label, Phone, errorText, timeText, whoText, type Me, type Order } from '@/components/purchasing/common';
+import { MarketOther } from '@/components/purchasing/MarketOther';
+import { OrderForm, OrdersScreen, ReceiveForm, type OrderSummary } from '@/components/purchasing/Orders';
+
+type View =
+  | { name: 'home' }
+  | { name: 'market' }
+  | { name: 'order'; edit: Order | null }
+  | { name: 'orders' }
+  | { name: 'receive'; id: number };
+
+function Tile({ tone, icon, title, sub, onClick }: { tone: string; icon: React.ReactNode; title: string; sub: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className={`flex min-h-28 w-full items-center gap-4 rounded-2xl px-5 py-5 text-left text-white shadow-sm active:scale-[0.99] ${tone}`}>
+      <span className="shrink-0">{icon}</span>
+      <span>
+        <span className="block text-2xl font-bold leading-tight">{title}</span>
+        <span className="block text-sm text-white/85">{sub}</span>
+      </span>
+    </button>
+  );
+}
+
+export default function PurchasingApp() {
+  const [me, setMe] = useState<Me | null>(null);
+  const [denied, setDenied] = useState(false);
+  const [view, setView] = useState<View>({ name: 'home' });
+  const [waiting, setWaiting] = useState<OrderSummary[]>([]);
+
+  const loadHome = useCallback(() => {
+    api.get('/purchasing/me').then(({ data }) => setMe(data)).catch(() => setDenied(true));
+    api.get('/purchasing/orders', { params: { status: 'ordered,confirmed', limit: 30 } })
+      .then(({ data }) => setWaiting(data.orders || []))
+      .catch(() => setWaiting([]));
+  }, []);
+  useEffect(() => { if (view.name === 'home') loadHome(); }, [view, loadHome]);
+  useEffect(() => { window.scrollTo(0, 0); }, [view]);
+
+  const home = () => setView({ name: 'home' });
+  const edit = (id: number) => {
+    api.get(`/purchasing/orders/${id}`).then(({ data }) => setView({ name: 'order', edit: data.order }))
+      .catch((error) => toast.error(errorText(error, 'Could not open the draft')));
+  };
+
+  if (denied) {
+    return (
+      <Phone title="Purchasing">
+        <Card><p>You don’t have access to Purchasing. Ask a manager to turn it on for you.</p></Card>
+        <Link href="/dashboard" className="block text-center text-sm underline">Back to the POS</Link>
+      </Phone>
+    );
+  }
+  if (!me) return <Phone title="Purchasing"><p className="text-neutral-500">Loading…</p></Phone>;
+
+  if (view.name === 'market') return <MarketOther me={me} onDone={home} onBack={home} />;
+  if (view.name === 'order') return <OrderForm me={me} initial={view.edit} onSaved={() => setView({ name: 'orders' })} onBack={home} />;
+  if (view.name === 'orders') return <OrdersScreen me={me} onNew={() => setView({ name: 'order', edit: null })} onReceive={(id) => setView({ name: 'receive', id })} onEdit={edit} onBack={home} />;
+  if (view.name === 'receive') return <ReceiveForm id={view.id} me={me} onDone={home} onBack={home} />;
+
+  return (
+    <Phone title="Purchasing" sub={whoText(me.name, me.role)}
+      right={<Link href="/dashboard" className="rounded-full border px-3 py-1.5 text-xs font-semibold">POS</Link>}>
+      {me.can_receive && (
+        <Tile tone="bg-[#c2410c]" icon={<ShoppingBag className="size-9" />} title="Market / Other" sub="Wet market items, or other things (wifi, repairs)" onClick={() => setView({ name: 'market' })} />
+      )}
+      {me.can_order && (
+        <Tile tone="bg-neutral-900" icon={<ShoppingCart className="size-9" />} title="Order" sub="Speak or tap what we need" onClick={() => setView({ name: 'order', edit: null })} />
+      )}
+      {me.can_receive && (
+        <Tile tone="bg-[#166534]" icon={<Truck className="size-9" />} title="Receive"
+          sub={waiting.length === 0 ? 'Nothing waiting' : `${waiting.length} deliver${waiting.length === 1 ? 'y' : 'ies'} waiting`}
+          onClick={() => setView({ name: 'orders' })} />
+      )}
+
+      <Label>Waiting to arrive</Label>
+      {waiting.length === 0 && <p className="px-1 text-sm text-neutral-500">No orders waiting.</p>}
+      {waiting.map((o) => (
+        <Card key={o.id} className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-bold">{o.vendor_name ?? o.usual_vendor_name ?? whoText(o.created_by_name, o.created_by_role)} · #{o.number}</p>
+            <p className="truncate text-xs text-neutral-500">{o.items_summary} · {o.status === 'confirmed' ? 'confirmed' : o.sent_at ? `sent ${timeText(o.sent_at)}` : 'not sent yet'}</p>
+          </div>
+          {me.can_receive && <button type="button" onClick={() => setView({ name: 'receive', id: o.id })} className="shrink-0 text-sm font-bold text-emerald-800">Receive ›</button>}
+        </Card>
+      ))}
+      <button type="button" onClick={() => setView({ name: 'orders' })} className="block w-full py-3 text-center text-sm font-semibold text-blue-700 underline">All orders and drafts ›</button>
+    </Phone>
+  );
+}
