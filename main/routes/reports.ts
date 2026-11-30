@@ -15,6 +15,7 @@ import { getCurrencyFractionDigits } from '../countries';
 import { buildDailySalesExportDataset } from '../services/daily-sales-export';
 import { buildCashierReport, buildDailyReport, buildOrderDetail, buildShiftReport } from '../services/shift-report';
 import { sendItemSalesNow, sendPrintoutNow } from '../services/telegram';
+import { buildUsageReport } from '../services/usage-report';
 import { buildItemSalesReport, itemSalesCsv, itemSalesFilename, itemSalesXlsx, validateItemSalesRange } from '../services/item-sales-report';
 import {
   dailySalesExportFilename,
@@ -1286,6 +1287,23 @@ router.get('/cogs', requirePermission('reports.financial.view'), (req: Request, 
     console.error('[API] Internal error:', error);
     const { statusCode, message } = error as { statusCode?: number; message?: string };
     res.status(statusCode || 500).json({ error: statusCode ? message : 'Internal server error' });
+  }
+});
+
+const MAX_USAGE_DAYS = 92;
+
+router.get('/usage', requirePermission('reports.financial.view'), (req: Request, res: Response) => {
+  try {
+    const today = reportToday();
+    let from = reportDate(req.query.from, today);
+    let to = reportDate(req.query.to, today);
+    if (from > to) [from, to] = [to, from];
+    const days = Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000) + 1;
+    if (days > MAX_USAGE_DAYS) return res.status(400).json({ error: `Pick at most ${MAX_USAGE_DAYS} days` });
+    res.json(buildUsageReport(getDatabase(), { fromIso: reportDayBounds(from)[0], toIso: reportDayBounds(to)[1], from, to, days }));
+  } catch (error) {
+    console.error('[API] Internal error:', error);
+    res.status(500).json({ error: 'Internal server error' });
   }
 });
 
