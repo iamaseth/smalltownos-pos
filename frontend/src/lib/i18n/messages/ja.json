@@ -3020,6 +3020,7 @@
     "report_weekly": "週次",
     "report_low_stock": "在庫不足",
     "report_purchasing": "仕入れ",
+    "report_monthly_items": "月次商品",
     "schedule": "スケジュール",
     "dailyNote": "日次サマリーはレジ担当が1日を締めたときに送信されます。締めがない場合は翌朝の予備時刻に送信されます。",
     "dailyBackup": "日次の予備時刻",

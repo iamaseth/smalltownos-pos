@@ -3020,6 +3020,7 @@
     "report_weekly": "Semanal",
     "report_low_stock": "Stock bajo",
     "report_purchasing": "Compras",
+    "report_monthly_items": "Artículos mensuales",
     "schedule": "Programación",
     "dailyNote": "El resumen diario se envía cuando el cajero cierra el día. Si no se cierra, se envía a la mañana siguiente a la hora de respaldo.",
     "dailyBackup": "Hora de respaldo diaria",

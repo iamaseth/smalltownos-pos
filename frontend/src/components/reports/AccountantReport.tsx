@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Download, FileSpreadsheet } from 'lucide-react';
+import { Download, FileSpreadsheet, Send } from 'lucide-react';
 import api from '@/lib/api';
 
 /**
@@ -22,7 +22,8 @@ const monthName = (from: string) => new Date(`${from}T12:00:00`).toLocaleDateStr
 
 export function AccountantReport() {
   const [[from, to], setRange] = useState<[string, string]>(() => monthRange(-1));
-  const [busy, setBusy] = useState<'xlsx' | 'csv' | null>(null);
+  const [busy, setBusy] = useState<'xlsx' | 'csv' | 'tg' | null>(null);
+  const [sent, setSent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const download = async (format: 'xlsx' | 'csv') => {
@@ -47,6 +48,20 @@ export function AccountantReport() {
         try { message = JSON.parse(await data.text()).error || message; } catch { /* keep the default */ }
       }
       setError(message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const sendTelegram = async () => {
+    setBusy('tg');
+    setError(null);
+    setSent(null);
+    try {
+      const { data } = await api.post('/reports/item-sales/telegram', { from, to });
+      setSent(data.failed ? `Sent to ${data.sent}, failed for ${data.failed}` : data.pending ? `Sending to ${data.pending + data.sent}…` : `Sent to ${data.sent} on Telegram`);
+    } catch (caught) {
+      setError((caught as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not send to Telegram');
     } finally {
       setBusy(null);
     }
@@ -99,9 +114,14 @@ export function AccountantReport() {
             className="flex h-12 items-center gap-2 rounded-xl border-2 border-border bg-card px-5 text-base font-bold text-foreground hover:bg-muted disabled:opacity-50">
             <Download className="h-5 w-5" aria-hidden />{busy === 'csv' ? 'Making…' : 'Download CSV'}
           </button>
+          <button type="button" disabled={!valid || busy !== null} onClick={sendTelegram}
+            className="flex h-12 items-center gap-2 rounded-xl border-2 border-sky-600 bg-card px-5 text-base font-bold text-sky-700 hover:bg-muted disabled:opacity-50 dark:text-sky-300">
+            <Send className="h-5 w-5" aria-hidden />{busy === 'tg' ? 'Sending…' : 'Send to Telegram'}
+          </button>
         </div>
+        {sent && <p className="text-base font-semibold text-green-800 dark:text-green-300" role="status">{sent}</p>}
         {error && <p className="text-base font-semibold text-red-700 dark:text-red-300" role="alert">{error}</p>}
-        <p className="text-sm text-muted-foreground">Excel opens in Google Sheets (File → Import). Up to 62 days per report.</p>
+        <p className="text-sm text-muted-foreground">Excel opens in Google Sheets (File → Import). Up to 62 days per report. Every 1st of the month at 7:00 am, last month&apos;s report is sent automatically to everyone ticked for “Monthly items” in Settings → Telegram.</p>
       </div>
     </div>
   );

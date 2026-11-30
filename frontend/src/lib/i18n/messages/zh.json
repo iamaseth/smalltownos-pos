@@ -3020,6 +3020,7 @@
     "report_weekly": "每周",
     "report_low_stock": "库存不足",
     "report_purchasing": "采购",
+    "report_monthly_items": "每月商品",
     "schedule": "发送计划",
     "dailyNote": "收银员结束当天营业时发送每日汇总。如果当天未结账，将在第二天早上的备用时间发送。",
     "dailyBackup": "每日备用时间",

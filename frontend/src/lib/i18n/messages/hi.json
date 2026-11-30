@@ -3020,6 +3020,7 @@
     "report_weekly": "साप्ताहिक",
     "report_low_stock": "कम स्टॉक",
     "report_purchasing": "खरीद",
+    "report_monthly_items": "मासिक आइटम",
     "schedule": "शेड्यूल",
     "dailyNote": "कैशियर के दिन बंद करने पर दैनिक सारांश भेजा जाता है। दिन बंद न हो तो अगली सुबह बैकअप समय पर भेजा जाता है।",
     "dailyBackup": "दैनिक बैकअप समय",

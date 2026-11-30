@@ -12,7 +12,7 @@ import { toCsvRow } from '../lib/csv';
 
 type Db = ReturnType<typeof getDatabase>;
 
-export const TELEGRAM_REPORT_TYPES = ['daily', 'shift', 'weekly', 'low_stock', 'purchasing'] as const;
+export const TELEGRAM_REPORT_TYPES = ['daily', 'shift', 'weekly', 'low_stock', 'purchasing', 'monthly_items'] as const;
 export type TelegramReportType = typeof TELEGRAM_REPORT_TYPES[number];
 
 export interface TelegramAttachment { filename: string; contentType: string; data: Buffer }
@@ -364,4 +364,37 @@ export function buildPurchasingReport(db: Db, startDate: string, endDate: string
     });
   }
   return { title, html, attachments };
+}
+
+/** BackStreet: last month's Item Sales Report for the accountant, as an Excel file plus a short summary. */
+export async function buildMonthlyItemsReport(db: Db, startDate: string, endDate: string): Promise<TelegramReport> {
+  const { buildItemSalesReport, itemSalesFilename, itemSalesXlsx } = require('./item-sales-report') as typeof import('./item-sales-report');
+  const { money } = moneyFormatter(db);
+  const report = buildItemSalesReport(startDate, endDate, db);
+  const name = businessName(db);
+  const sameMonth = startDate.slice(0, 7) === endDate.slice(0, 7) && startDate.endsWith('-01');
+  const label = sameMonth
+    ? new Date(`${startDate}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    : `${prettyDate(startDate)} - ${prettyDate(endDate)}`;
+  const title = `Item Sales Report ${label}`;
+  const t = report.totals;
+  const topCategories = [...report.categories].sort((a, b) => b.totalSales - a.totalSales).slice(0, 6)
+    .map((c) => `${c.name.slice(0, 22).padEnd(22)} ${money(c.totalSales)}`);
+  const html = [
+    `<b>${escapeHtml(name)} - ${escapeHtml(title)}</b>`,
+    pre([
+      `Total sales     ${money(t.totalSales)}`,
+      `Discounts       ${money(t.discount)}`,
+      `Bill discounts  ${money(t.billDiscount)}`,
+      `Charged         ${money(t.price)}`,
+    ]),
+    topCategories.length ? `<b>Top categories</b>\n${pre(topCategories)}` : '',
+    'Excel file attached (opens in Google Sheets).',
+  ].filter((part) => part !== '').join('\n');
+  const data = await itemSalesXlsx(report, name === 'POS' ? '' : name);
+  return {
+    title,
+    html,
+    attachments: [{ filename: itemSalesFilename(report, 'xlsx'), contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', data }],
+  };
 }

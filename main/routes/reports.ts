@@ -14,8 +14,8 @@ import { computeDayAggregates, paymentMethodBreakdown } from './cash-closures';
 import { getCurrencyFractionDigits } from '../countries';
 import { buildDailySalesExportDataset } from '../services/daily-sales-export';
 import { buildCashierReport, buildDailyReport, buildOrderDetail, buildShiftReport } from '../services/shift-report';
-import { sendPrintoutNow } from '../services/telegram';
-import { buildItemSalesReport, itemSalesCsv, itemSalesFilename, itemSalesXlsx } from '../services/item-sales-report';
+import { sendItemSalesNow, sendPrintoutNow } from '../services/telegram';
+import { buildItemSalesReport, itemSalesCsv, itemSalesFilename, itemSalesXlsx, validateItemSalesRange } from '../services/item-sales-report';
 import {
   dailySalesExportFilename,
   serializeDailySalesExportCsv,
@@ -834,6 +834,18 @@ router.get('/item-sales', requirePermission('reports.daily-sales.export'), async
     const statusCode = (error as { statusCode?: number })?.statusCode;
     if (statusCode === 400) return res.status(400).json({ error: (error as Error).message });
     console.error('[API] Item sales report error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+router.post('/item-sales/telegram', requirePermission('reports.daily-sales.export'), async (req: Request, res: Response) => {
+  try {
+    const { from, to } = validateItemSalesRange(req.body?.from, req.body?.to);
+    res.json(await sendItemSalesNow(from, to));
+  } catch (error: unknown) {
+    const statusCode = (error as { statusCode?: number })?.statusCode;
+    if (statusCode === 400) return res.status(400).json({ error: (error as Error).message });
+    console.error('[API] Item sales Telegram error:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

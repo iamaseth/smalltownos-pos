@@ -3020,6 +3020,7 @@
     "report_weekly": "每週",
     "report_low_stock": "庫存不足",
     "report_purchasing": "採購",
+    "report_monthly_items": "每月商品",
     "schedule": "傳送排程",
     "dailyNote": "收銀員結束當日營業時傳送每日摘要。若當日未結帳，將於隔天早上的備用時間傳送。",
     "dailyBackup": "每日備用時間",

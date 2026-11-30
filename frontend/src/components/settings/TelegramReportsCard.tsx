@@ -10,7 +10,7 @@ import { useConfirm } from '@/hooks/use-confirm';
 import api from '@/lib/api';
 import { parseDbTimestamp } from '@/lib/utils';
 
-const REPORTS = ['daily', 'shift', 'weekly', 'low_stock', 'purchasing'] as const;
+const REPORTS = ['daily', 'shift', 'weekly', 'low_stock', 'purchasing', 'monthly_items'] as const;
 type ReportType = typeof REPORTS[number];
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
 
