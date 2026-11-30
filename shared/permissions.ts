@@ -98,6 +98,9 @@ export const PERMISSION_DEFINITIONS = [
   { id: 'inventory.view', area: 'inventory', defaultRoles: OWNER_MANAGER, configurable: true, risk: 'standard' },
   { id: 'inventory.manage', area: 'inventory', defaultRoles: OWNER_MANAGER, configurable: true, risk: 'sensitive' },
   { id: 'supplies.manage', area: 'inventory', defaultRoles: OWNER_MANAGER, configurable: true, risk: 'sensitive' },
+  { id: 'purchasing.order', area: 'inventory', defaultRoles: KITCHEN, configurable: true, risk: 'standard' },
+  { id: 'purchasing.receive', area: 'inventory', defaultRoles: OWNER_MANAGER, configurable: true, risk: 'sensitive' },
+  { id: 'purchasing.vendors.manage', area: 'inventory', defaultRoles: OWNER_MANAGER, configurable: true, risk: 'standard' },
 
   { id: 'kitchen.use', area: 'kitchen', defaultRoles: KITCHEN, configurable: true, risk: 'standard' },
   { id: 'kitchen.status.update', area: 'kitchen', defaultRoles: KITCHEN, configurable: true, risk: 'standard' },

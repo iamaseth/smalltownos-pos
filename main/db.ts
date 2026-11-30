@@ -6106,6 +6106,87 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       }
     },
   },
+  {
+    version: 112,
+    name: 'add_purchasing',
+    up: () => {
+      const vendorColumns = getColumns(db, 'vendors');
+      if (!vendorColumns.includes('telegram')) db.exec(`ALTER TABLE vendors ADD COLUMN telegram TEXT DEFAULT NULL`);
+      if (!vendorColumns.includes('send_via')) db.exec(`ALTER TABLE vendors ADD COLUMN send_via TEXT DEFAULT NULL`);
+      const supplyColumns = getColumns(db, 'supplies');
+      if (!supplyColumns.includes('category')) db.exec(`ALTER TABLE supplies ADD COLUMN category TEXT DEFAULT NULL`);
+      if (!supplyColumns.includes('needs_review')) db.exec(`ALTER TABLE supplies ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0`);
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS purchase_orders (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          number TEXT NOT NULL UNIQUE,
+          kind TEXT NOT NULL CHECK (kind IN ('order', 'market', 'other')),
+          status TEXT NOT NULL CHECK (status IN ('draft', 'ordered', 'confirmed', 'received', 'cancelled')),
+          vendor_id TEXT REFERENCES vendors(id),
+          vendor_name TEXT,
+          note TEXT,
+          created_by TEXT NOT NULL,
+          sent_via TEXT CHECK (sent_via IS NULL OR sent_via IN ('telegram', 'sms', 'other')),
+          sent_at TEXT,
+          received_at TEXT,
+          received_by TEXT,
+          cancelled_at TEXT,
+          cancelled_by TEXT,
+          bill_total_minor INTEGER,
+          bill_currency TEXT CHECK (bill_currency IS NULL OR bill_currency IN ('USD', 'KHR')),
+          total_usd_cents INTEGER NOT NULL DEFAULT 0,
+          total_khr_riel INTEGER NOT NULL DEFAULT 0,
+          paid_with TEXT CHECK (paid_with IS NULL OR paid_with IN ('till', 'other')),
+          paid_to TEXT,
+          cash_movement_id INTEGER,
+          delivery_id TEXT,
+          photos_json TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_purchase_orders_status ON purchase_orders(status, created_at);
+        CREATE INDEX IF NOT EXISTS idx_purchase_orders_vendor ON purchase_orders(vendor_id);
+        CREATE TABLE IF NOT EXISTS purchase_order_lines (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
+          supply_id TEXT REFERENCES supplies(id),
+          description TEXT NOT NULL,
+          quantity REAL,
+          unit TEXT,
+          price_minor INTEGER,
+          price_currency TEXT CHECK (price_currency IS NULL OR price_currency IN ('USD', 'KHR')),
+          vendor_answer TEXT CHECK (vendor_answer IS NULL OR vendor_answer IN ('have', 'changed', 'unavailable')),
+          vendor_quantity REAL,
+          received_quantity REAL,
+          expense_type TEXT,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_purchase_order_lines_order ON purchase_order_lines(order_id, sort_order);
+        CREATE TABLE IF NOT EXISTS purchase_vendor_links (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
+          token_hash TEXT NOT NULL UNIQUE,
+          expires_at TEXT NOT NULL,
+          opened_at TEXT,
+          confirmed_at TEXT,
+          vendor_note TEXT,
+          revoked_at TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_purchase_vendor_links_order ON purchase_vendor_links(order_id);
+        CREATE TABLE IF NOT EXISTS purchase_word_memory (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          word TEXT NOT NULL,
+          user_id TEXT NOT NULL DEFAULT '',
+          supply_id TEXT NOT NULL REFERENCES supplies(id),
+          uses INTEGER NOT NULL DEFAULT 1,
+          updated_at TEXT NOT NULL,
+          UNIQUE (word, user_id)
+        );
+      `);
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {

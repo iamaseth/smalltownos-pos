@@ -708,8 +708,12 @@ export function receiveDelivery(
       if (line.packs !== undefined && line.packs !== null) {
         const packs = normalizeQuantity(line.packs, 'packs');
         if (packs <= 0) throw new SupplyServiceError(400, 'packs must be greater than zero');
-        if (!supply.pack_size) throw new SupplyServiceError(400, `${supply.name} has no pack size set`);
-        baseQuantity = roundQuantity(packs * Number(supply.pack_size));
+        const vendorPack = vendorId === null ? undefined : db.prepare(
+          'SELECT pack_size FROM supply_vendors WHERE supply_id = ? AND vendor_id = ? AND pack_size > 0',
+        ).get(supply.id, vendorId) as { pack_size: number } | undefined;
+        const packSize = vendorPack?.pack_size ?? supply.pack_size;
+        if (!packSize) throw new SupplyServiceError(400, `${supply.name} has no pack size set`);
+        baseQuantity = roundQuantity(packs * Number(packSize));
         if (line.packPrice !== undefined && line.packPrice !== null) {
           const packPrice = normalizeQuantity(line.packPrice, 'pack_price');
           if (packPrice < 0) throw new SupplyServiceError(400, 'pack_price must be non-negative');
