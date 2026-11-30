@@ -15,6 +15,7 @@ import { tenantCan } from '@/lib/permissions';
 import { DayReports, type DayView } from '@/components/reports/DayReports';
 import { SimpleReports } from '@/components/reports/SimpleReports';
 import { RegisterStatus } from '@/components/reports/RegisterStatus';
+import { AccountantReport } from '@/components/reports/AccountantReport';
 
 type PosKey = keyof AppConfig['Messages']['pos'];
 type Preset = 'today' | 'yesterday' | 'thisWeek' | 'lastWeek' | 'thisMonth' | 'lastMonth' | 'custom';
@@ -387,7 +388,8 @@ function FullReports() {
 export default function ReportsPage() {
   const currentTenant = useAuthStore((s) => s.currentTenant);
   const canFull = tenantCan(currentTenant, 'reports.view');
-  const [view, setView] = useState<'simple' | 'full'>('simple');
+  const [view, setView] = useState<'simple' | 'full' | 'accountant'>('simple');
+  const canAccountant = tenantCan(currentTenant, 'reports.daily-sales.export');
   // Full reports keep the shift bar on top; the simple view has shifts, Open/Close and Close day in its own shift row.
   const register = tenantCan(currentTenant, 'cash.shifts.view')
     ? <div className="mx-auto w-full max-w-7xl px-4 pt-4 sm:px-6 print:hidden"><RegisterStatus /></div>
@@ -398,15 +400,15 @@ export default function ReportsPage() {
   return (
     <div>
       <div className="mx-auto flex w-full max-w-7xl gap-2 px-4 pt-4 sm:px-6 print:hidden" role="tablist" aria-label="Report view">
-        {([['simple', 'Reports'], ['full', 'Full reports']] as const).map(([key, label]) => (
+        {([['simple', 'Reports'], ['full', 'Full reports'], ...(canAccountant ? [['accountant', 'Accountant'] as const] : [])] as const).map(([key, label]) => (
           <button key={key} type="button" role="tab" aria-selected={view === key} onClick={() => setView(key)}
             className={`h-11 rounded-xl border-2 px-5 text-base font-bold ${view === key ? 'border-foreground bg-foreground text-background' : 'border-border bg-card text-foreground hover:bg-muted'}`}>{label}</button>
         ))}
       </div>
       {view === 'full' && register}
-      {view === 'simple'
-        ? <div className="mx-auto w-full max-w-7xl p-4 sm:p-6"><SimpleReports canTelegram={tenantCan(currentTenant, 'cash.shifts.view')} /></div>
-        : <FullReports />}
+      {view === 'simple' && <div className="mx-auto w-full max-w-7xl p-4 sm:p-6"><SimpleReports canTelegram={tenantCan(currentTenant, 'cash.shifts.view')} /></div>}
+      {view === 'full' && <FullReports />}
+      {view === 'accountant' && canAccountant && <div className="mx-auto w-full max-w-7xl p-4 sm:p-6"><AccountantReport /></div>}
     </div>
   );
 }
