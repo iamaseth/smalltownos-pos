@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   ShoppingCart,
+  ShoppingBasket,
   ClipboardList,
   Package,
   Grid3X3,
@@ -76,6 +77,7 @@ const ALL_NAV_ITEMS: NavItem[] = [
   { href: '/whatsapp', labelKey: 'whatsapp', icon: MessageCircle, permission: 'whatsapp.use', businessTypes: null },
   { href: '/products', labelKey: 'products', icon: Package, permission: 'catalog.manage', businessTypes: null },
   { href: '/inventory', labelKey: 'inventory', icon: Boxes, permission: 'inventory.view', businessTypes: null },
+  { href: '/purchasing', labelKey: 'inventory', label: 'Purchasing', icon: ShoppingBasket, permission: 'purchasing.order', businessTypes: null },
   { href: '/tables', labelKey: 'tables', icon: Grid3X3, permission: 'tables.manage', businessTypes: ['restaurant'] },
   { href: '/settings?tab=kds', labelKey: 'kds', icon: ChefHat, permission: 'kitchen.stations.manage', businessTypes: ['restaurant'] },
   { href: '/customers', labelKey: 'customers', icon: Users, permission: 'customers.view', businessTypes: null },
@@ -113,6 +115,8 @@ export default function AppSidebar() {
     if (item.href === '/whatsapp' && !whatsappEnabled) return false;
     const permitted = item.href === '/staff'
       ? tenantCan(currentTenant, 'staff.view') || tenantCan(currentTenant, 'authorization.manage')
+      : item.href === '/purchasing'
+        ? (['purchasing.order', 'purchasing.receive', 'purchasing.vendors.manage'] as const).some((permission) => tenantCan(currentTenant, permission))
       : item.href === '/settings'
         ? [
             'settings.view', 'settings.manage', 'tax-packs.view-test', 'tax-configuration.manage',
