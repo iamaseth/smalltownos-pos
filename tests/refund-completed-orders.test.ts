@@ -77,7 +77,7 @@ async function main() {
 
     const managerAttempt = await api(baseUrl, '/api/refunds', {
       method: 'POST',
-      body: { bill_id: lateBill.bill.id, amount: lateBill.bill.paid_amount, method: 'cash', override_pin: '1234', manager_id: managerId },
+      body: { reason: 'Test refund reason', bill_id: lateBill.bill.id, amount: lateBill.bill.paid_amount, method: 'cash', override_pin: '1234', manager_id: managerId },
       headers: managerAuth,
     });
     assertEqual(managerAttempt.status, 403, 'a manager PIN cannot approve a refund once the 1-hour window has passed');
@@ -90,7 +90,7 @@ async function main() {
     // ── Same bill, owner PIN: accepted, and recorded in the order audit log ──
     const ownerApproval = await api(baseUrl, '/api/refunds', {
       method: 'POST',
-      body: { bill_id: lateBill.bill.id, amount: lateBill.bill.paid_amount, method: 'cash', override_pin: '9999', approver_id: ownerId },
+      body: { reason: 'Test refund reason', bill_id: lateBill.bill.id, amount: lateBill.bill.paid_amount, method: 'cash', override_pin: '9999', approver_id: ownerId },
       headers: managerAuth,
     });
     assertEqual(ownerApproval.status, 201, 'an owner PIN can approve a refund after the 1-hour window, same business day');
@@ -111,7 +111,7 @@ async function main() {
     db.prepare("UPDATE orders SET created_at = '2025-06-13 12:00:00' WHERE id = ?").run(priorDayBill.order.id);
     const priorDayAttempt = await api(baseUrl, '/api/refunds', {
       method: 'POST',
-      body: { bill_id: priorDayBill.bill.id, amount: priorDayBill.bill.paid_amount, method: 'cash', override_pin: '9999', manager_id: ownerId },
+      body: { reason: 'Test refund reason', bill_id: priorDayBill.bill.id, amount: priorDayBill.bill.paid_amount, method: 'cash', override_pin: '9999', manager_id: ownerId },
       headers: ownerAuth,
     });
     assertEqual(priorDayAttempt.status, 409, 'even an owner PIN cannot refund an order from a prior business day');
@@ -123,7 +123,7 @@ async function main() {
     db.prepare("UPDATE orders SET created_at = '2025-06-15 10:30:00' WHERE id = ?").run(itemBill.order.id);
     const completedItemRefund = await api(baseUrl, '/api/refunds', {
       method: 'POST',
-      body: { bill_id: itemBill.bill.id, order_item_id: itemRow.id, method: 'cash', override_pin: '9999', manager_id: ownerId },
+      body: { reason: 'Test refund reason', bill_id: itemBill.bill.id, order_item_id: itemRow.id, method: 'cash', override_pin: '9999', manager_id: ownerId },
       headers: ownerAuth,
     });
     assertEqual(completedItemRefund.status, 201, 'a completed item is refundable once the order is past the in-progress window');
@@ -135,7 +135,7 @@ async function main() {
     db.prepare('UPDATE bills SET customer_id = ? WHERE id = ?').run('cust-refund-co', creditBill.bill.id);
     const storeCreditRefund = await api(baseUrl, '/api/refunds', {
       method: 'POST',
-      body: { bill_id: creditBill.bill.id, amount: creditBill.bill.paid_amount, method: 'wallet', override_pin: '9999', manager_id: ownerId },
+      body: { reason: 'Test refund reason', bill_id: creditBill.bill.id, amount: creditBill.bill.paid_amount, method: 'wallet', override_pin: '9999', manager_id: ownerId },
       headers: ownerAuth,
     });
     assertEqual(storeCreditRefund.status, 201, 'a store-credit refund is accepted for a bill with a customer');
@@ -153,7 +153,7 @@ async function main() {
     const noCustomerBill = await newPaidBill('prod-refund-co');
     const noCustomerCreditRefund = await api(baseUrl, '/api/refunds', {
       method: 'POST',
-      body: { bill_id: noCustomerBill.bill.id, amount: noCustomerBill.bill.paid_amount, method: 'wallet', override_pin: '9999', manager_id: ownerId },
+      body: { reason: 'Test refund reason', bill_id: noCustomerBill.bill.id, amount: noCustomerBill.bill.paid_amount, method: 'wallet', override_pin: '9999', manager_id: ownerId },
       headers: ownerAuth,
     });
     assertEqual(noCustomerCreditRefund.status, 400, 'a store-credit refund without a bill customer is rejected');
@@ -164,7 +164,7 @@ async function main() {
     db.prepare('UPDATE bills SET customer_id = ? WHERE id = ?').run('cust-refund-co', loyaltyDisabledBill.bill.id);
     const disabledCreditRefund = await api(baseUrl, '/api/refunds', {
       method: 'POST',
-      body: { bill_id: loyaltyDisabledBill.bill.id, amount: loyaltyDisabledBill.bill.paid_amount, method: 'wallet', override_pin: '9999', manager_id: ownerId },
+      body: { reason: 'Test refund reason', bill_id: loyaltyDisabledBill.bill.id, amount: loyaltyDisabledBill.bill.paid_amount, method: 'wallet', override_pin: '9999', manager_id: ownerId },
       headers: ownerAuth,
     });
     assertEqual(disabledCreditRefund.status, 400, 'a store-credit refund is rejected when loyalty is disabled');
