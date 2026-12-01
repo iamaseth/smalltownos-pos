@@ -152,7 +152,7 @@ export function OrderForm({ me, initial, onSaved, onBack }: { me: Me; initial?: 
     parsed: { name: l.description, quantity: l.quantity, unit: l.unit, unitWord: null, priceMinor: null, currency: null },
     item: { id: l.supply_id as string, name: l.description, name_km: null, base_unit: l.base_unit ?? 'each', pack_size: l.unit === 'pack' ? 1 : null, pack_label: null, category: null, stock_quantity: 0, unit_cost: null, needs_review: l.needs_review, usual_vendor_id: l.usual_vendor_id, usual_vendor_name: l.usual_vendor_name },
     choices: [], quantity: String(l.quantity ?? ''), unit: l.unit ?? l.base_unit ?? 'each', price: emptyMoney(),
-  })));
+  })), { ai: Boolean(me.ai) });
   const [note, setNote] = useState(initial?.note ?? '');
   const [review, setReview] = useState(false);
   const [saving, setSaving] = useState(false);

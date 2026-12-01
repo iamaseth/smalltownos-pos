@@ -80,7 +80,7 @@ export function MarketOther({ me, onDone, onBack }: { me: Me; onDone: () => void
   const [vendor, setVendor] = useState<Vendor | null>(null);
   const [pickingVendor, setPickingVendor] = useState(false);
   const [openKey, setOpenKey] = useState<number | null>(null);
-  const market = useHeard(true);
+  const market = useHeard(true, [], { ai: Boolean(me.ai), withPrice: true });
   const [asking, setAsking] = useState(false);
 
   const [description, setDescription] = useState('');

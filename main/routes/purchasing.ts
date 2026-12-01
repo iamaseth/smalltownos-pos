@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { getDatabase } from '../db';
 import { hasPermission, requireAnyPermission, requirePermission } from '../services/authorization';
 import { storeCashPhoto } from './cash-handover';
+import { PurchasingAiError, purchasingAiReady, understandSpoken } from '../services/purchasing-ai';
 import {
   PurchasingError,
   addVendorItems,
@@ -81,9 +82,20 @@ router.get('/me', anyPurchasing, handle((req, res) => {
     can_order: hasPermission(me, 'purchasing.order'),
     can_receive: hasPermission(me, 'purchasing.receive'),
     can_manage_vendors: hasPermission(me, 'purchasing.vendors.manage'),
+    ai: purchasingAiReady(),
     till: till(req),
   });
 }));
+
+/** What was said → lines matched to the inventory, by AI. Saves nothing. */
+router.post('/understand', anyPurchasing, (req: Request, res: Response) => {
+  understandSpoken(getDatabase(), { text: req.body?.text, withPrice: req.body?.with_price === true, userId: userId(req) })
+    .then((result) => res.json(result))
+    .catch((error) => {
+      if (error instanceof PurchasingAiError) res.status(error.statusCode).json({ error: error.message });
+      else { console.error('[purchasing] understand failed', error); res.status(500).json({ error: 'Internal server error' }); }
+    });
+});
 
 /* ── orders ───────────────────────────────────────────────────────────── */
 

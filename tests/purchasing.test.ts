@@ -25,6 +25,7 @@ const { buildShiftReport } = require('../main/services/shift-report');
 const { expectedByCurrency } = require('../main/routes/cash-handover');
 const { defaultPermissionIdsForRole } = require('../shared/permissions');
 const { lineCostsUsd } = require('../main/services/purchasing');
+const { understandSpoken, buildPrompt } = require('../main/services/purchasing-ai');
 const { guessCurrency, parseAmountMinor, guessExpenseType, namesLookAlike, parseSpokenLine, splitSpoken } = require('../shared/purchasing');
 
 function seedRoleUser(db: any, id: string, role: string): Record<string, string> {
@@ -288,6 +289,49 @@ async function main(): Promise<void> {
     assertOrThrow(!kitchenOnly.data.items.some((i: any) => i.supply_id === beer.id), 'kitchen filter hides bar items');
     assertOrThrow(stock(db, beef.id) === sBeforeStock[0] && stock(db, eggs.id) === sBeforeStock[1], 'suggestions never change stock');
     assertEqualOrThrow((await api(baseUrl, '/api/purchasing/suggestions', { headers: C })).status, 403, 'cashier cannot see suggestions');
+
+    console.log('\n─── AI reads what was said ───');
+    delete process.env.GOOGLE_AI_API_KEY;
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing/me', { headers: K })).data.ai, false, 'no key → phone uses the rules');
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing/understand', { method: 'POST', headers: K, body: { text: 'beef' } })).status, 503, 'no key → 503, phone falls back');
+    process.env.GOOGLE_AI_API_KEY = 'test-key';
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing/me', { headers: K })).data.ai, true, 'key set → phone uses AI');
+    const shrimp = createSupply(db, { name: 'Shrimp', nameKm: 'បង្គា', baseUnit: 'kg', stockQuantity: 0, actorUserId: ownerId });
+    const chickenMeat = createSupply(db, { name: 'Chicken meat', baseUnit: 'kg', stockQuantity: 0, actorUserId: ownerId });
+    let sentPrompt = '';
+    const fakeAi = (answer: unknown) => (async (_url: string, init: any) => {
+      sentPrompt = JSON.parse(init.body).contents[0].parts[0].text;
+      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] }) };
+    }) as any;
+    const numberOf = (id: string) => {
+      const listing = sentPrompt.split('Inventory (number | English | Khmer | unit):\n')[1].split('\n\n')[0].split('\n');
+      return listing.findIndex((l: string) => l.includes(db.prepare('SELECT name FROM supplies WHERE id = ?').get(id).name)) + 1;
+    };
+    // first call only to learn the numbers the prompt gave each item
+    await understandSpoken(db, { text: 'x', userId: 'chef-1' }, fakeAi({ lines: [] }));
+    const nChicken = numberOf(chickenMeat.id); const nShrimp = numberOf(shrimp.id); const nBeef = numberOf(beef.id);
+    const aiOut = await understandSpoken(db, { text: 'I need chicken beef and shrimp two kilo each', userId: 'chef-1' }, fakeAi({ lines: [
+      { said: 'chicken', name: 'chicken', item: nChicken, quantity: 2, unit: 'kg' },
+      { said: 'beef', name: 'beef', item: 0, choices: [nBeef, 9999], quantity: 2, unit: 'kilo' },
+      { said: 'shrimp', name: 'shrimp', item: nShrimp, quantity: 2, unit: 'kg', price: 5, currency: 'USD' },
+      { said: 'lemongrass', name: 'Lemongrass', item: 0, choices: [] },
+      { said: 'uh', name: '', item: 0 },
+    ] }));
+    assertEqualOrThrow(aiOut.lines.length, 4, 'chicken, beef, shrimp and a new item; empty filler line dropped');
+    assertOrThrow(aiOut.lines[0].item.id === chickenMeat.id && aiOut.lines[0].quantity === 2 && aiOut.lines[0].unit === 'kg', 'chicken matched, 2 kg');
+    assertOrThrow(aiOut.lines[1].item.id === beef.id && aiOut.lines[1].unit === 'kg', 'one real choice → matched; unknown number dropped; "kilo" → kg');
+    assertEqualOrThrow(aiOut.lines[2].price_minor, null, 'prices ignored on an order');
+    assertOrThrow(aiOut.lines[3].item === null && aiOut.lines[3].name === 'Lemongrass', 'not in inventory → new item by name');
+    assertOrThrow(sentPrompt.includes('បង្គា') && sentPrompt.includes('Ignore prices.'), 'prompt carries Khmer names and the order rule');
+    const aiMarket = await understandSpoken(db, { text: 'shrimp 2 kilo 40000 riel', withPrice: true, userId: 'chef-1' }, fakeAi({ lines: [
+      { said: 'shrimp', name: 'shrimp', item: nShrimp, quantity: 2, unit: 'kg', price: 40000, currency: 'KHR' },
+    ] }));
+    assertOrThrow(aiMarket.lines[0].price_minor === 40000 && aiMarket.lines[0].currency === 'KHR', 'market: 40,000 riel kept');
+    assertOrThrow(buildPrompt('x', [], [{ word: 'beef', name: 'Cambodian beef' }], false).includes('"beef" → Cambodian beef'), 'remembered words go to the AI');
+    let aiFailed = false;
+    try { await understandSpoken(db, { text: 'beef', userId: 'chef-1' }, (async () => ({ ok: false, status: 500 })) as any); } catch { aiFailed = true; }
+    assertOrThrow(aiFailed, 'AI error → error, phone falls back to the rules');
+    delete process.env.GOOGLE_AI_API_KEY;
 
     console.log('\n─── nothing else changed ───');
     const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'purchase_%' ORDER BY name`).all().map((t: any) => t.name);

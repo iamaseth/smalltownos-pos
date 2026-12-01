@@ -109,7 +109,7 @@ export function MicCard({ prompt, example, onText, single, onAdded }: { prompt: 
   const ticked = pieces.filter((p) => p.on && p.text.trim());
   const sendTicked = () => {
     if (listening) rec.current?.stop();
-    for (const p of ticked) onText(p.text);
+    if (ticked.length) onText(ticked.map((p) => p.text).join('\n'));
     setPieces((list) => list.filter((p) => !p.on));
     setEditing(null);
     onAdded?.();
@@ -204,7 +204,8 @@ const matchTo = (h: Heard, item: Item): Partial<Heard> => ({
 });
 
 /** Turns spoken or typed lines into items: matched, "which one?", new, or ignored filler. Choices are remembered for the word. */
-export function useHeard(split = true, initial: Heard[] = []) {
+export function useHeard(split = true, initial: Heard[] = [], options: { ai?: boolean; withPrice?: boolean } = {}) {
+  const { ai = false, withPrice = false } = options;
   const [heard, setHeard] = useState<Heard[]>(initial);
   const nextKey = useRef(initial.length + 1);
 
@@ -213,7 +214,7 @@ export function useHeard(split = true, initial: Heard[] = []) {
   }, []);
 
   const addTextRef = useRef<(text: string) => void>(() => {});
-  const addText = useCallback((text: string) => {
+  const addByRules = useCallback((text: string) => {
     const raw = split ? splitSpoken(text) : [text.trim()].filter(Boolean);
     const pieces: string[] = [];
     for (const part of raw) {
@@ -251,7 +252,42 @@ export function useHeard(split = true, initial: Heard[] = []) {
         .catch(() => patch(key, { state: 'new' }));
     }
   }, [patch, split]);
-  useEffect(() => { addTextRef.current = addText; }, [addText]);
+
+  /** With AI set up on the server, it reads the whole sentence; the rules above are the fallback. */
+  const addText = useCallback((text: string) => {
+    const said = text.trim();
+    if (!said) return;
+    if (!ai) { addByRules(said); return; }
+    const waitKey = nextKey.current++;
+    const empty: ParsedLine = { name: said, quantity: null, unit: null, unitWord: null, priceMinor: null, currency: null };
+    setHeard((list) => [...list, { key: waitKey, said, parsed: empty, state: 'looking', item: null, choices: [], quantity: '', unit: 'each', price: emptyMoney() }]);
+    api.post('/purchasing/understand', { text: said, with_price: withPrice })
+      .then(({ data }) => {
+        const lines: Array<{ said: string; name: string; item: Item | null; choices: Item[]; quantity: number | null; unit: string | null; price_minor: number | null; currency: 'USD' | 'KHR' | null }> = data.lines || [];
+        setHeard((list) => list.filter((h) => h.key !== waitKey));
+        if (lines.length === 0) { addByRules(said); return; }
+        for (const line of lines) {
+          const parsed: ParsedLine = { name: line.name, quantity: line.quantity, unit: line.unit, unitWord: null, priceMinor: line.price_minor, currency: line.currency };
+          const key = nextKey.current++;
+          const base: Heard = {
+            key, said: line.said || line.name, parsed, state: 'looking', item: null, choices: [],
+            quantity: line.quantity === null ? '' : String(line.quantity), unit: newUnitOf(parsed), price: priceOf(parsed),
+          };
+          if (line.item) {
+            setHeard((list) => [...list, { ...base, ...matchTo(base, line.item as Item) }]);
+          } else if (line.choices.length > 0) {
+            setHeard((list) => [...list, { ...base, state: 'which', choices: line.choices }]);
+          } else {
+            setHeard((list) => [...list, { ...base, state: 'new' }]);
+          }
+        }
+      })
+      .catch(() => {
+        setHeard((list) => list.filter((h) => h.key !== waitKey));
+        addByRules(said);
+      });
+  }, [ai, withPrice, addByRules]);
+  useEffect(() => { addTextRef.current = addByRules; }, [addByRules]);
 
   const choose = useCallback((h: Heard, item: Item) => {
     void api.post('/purchasing/words', { word: h.parsed.name, supply_id: item.id }).catch(() => {});
