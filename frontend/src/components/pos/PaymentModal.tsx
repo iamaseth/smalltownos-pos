@@ -826,7 +826,8 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
             {(() => {
               const canDiscountHere = !bill.split_group_id && discountMode !== 'none' && !String(bill.discount_reason || '').startsWith('Coupon ');
               const canFreeHere = !bill.split_group_id && !(Number(bill.paid_amount) > 0) && !(Number(bill.discount_amount) > 0);
-              if (!canDiscountHere && !canFreeHere) return null;
+              const hasAppliedCoupon = String(bill.discount_reason || '').startsWith('Coupon ');
+              if (!canDiscountHere && !canFreeHere && !hasAppliedCoupon) return null;
               return (
                 <div className="flex gap-2">
                   {!bill.split_group_id && (
