@@ -163,6 +163,7 @@ async function main() {
         order_item_id: jpyOrderItem.id,
         amount: 1500,
         method: 'cash',
+        reason: 'Incorrect item entered',
         override_pin: '1234',
         approver_id: managerId,
       },
