@@ -15,6 +15,14 @@ export interface ReportAdjustmentRow {
   kind: 'void' | 'comp' | 'removed'; at: string; product: string; qty: number; amountCents: number; label: string;
   requestedBy: string; approvedBy: string | null; channel: string | null; reason: string | null; reasonLabel: string; note: string | null;
 }
+export interface ReportVoidRow {
+  kind: 'item' | 'order'; at: string; label: string; product: string; qty: number; amountCents: number;
+  requestedBy: string; approvedBy: string | null; reason: string | null; note: string | null;
+}
+export interface ReportRefundRow {
+  at: string; label: string; billNumber: string; product: string; amountCents: number; method: string;
+  reason: string | null; requestedBy: string; approvedBy: string | null;
+}
 /** One discount given: who asked, whose PIN approved it (or the coupon), and whether they approved their own sale. */
 export interface ReportDiscountRow {
   kind: 'bill' | 'order' | 'item' | 'coupon'; at: string; label: string; what: string; amountCents: number;

@@ -6,7 +6,7 @@
  */
 import {
   usd, khr, formatStamp,
-  type DailyReportData, type ReportAdjustmentRow, type ReportDayCash, type ReportDiscountRow, type ReportOrderRow, type ReportPaymentRow, type ReportQtyRow, type ShiftReportData,
+  type DailyReportData, type ReportAdjustmentRow, type ReportDayCash, type ReportDiscountRow, type ReportOrderRow, type ReportPaymentRow, type ReportQtyRow, type ReportRefundRow, type ReportVoidRow, type ShiftReportData,
 } from './shift-report-text';
 
 /** title: business name · heading: report name · sub: who/when · big: headline money · result: boxed cash result. */
@@ -241,7 +241,7 @@ export function paymentsRows(businessName: string, scope: string, payments: Repo
 
 /** Deleted (voids) or Free (comps): each item with time, table, who asked and who approved. */
 export function adjustmentRows(businessName: string, scope: string, kind: 'deleted' | 'free', rows: ReportAdjustmentRow[], tz: string, printedAt: string): ReceiptRow[] {
-  const out = listHeader(businessName, kind === 'deleted' ? 'DELETED (VOIDS)' : 'FREE (COMPS)', scope);
+  const out = listHeader(businessName, kind === 'deleted' ? 'DELETED ITEMS' : 'FREE (COMPS)', scope);
   if (!rows.length) out.push(row('line', kind === 'deleted' ? 'Nothing deleted' : 'Nothing free'));
   rows.forEach((r) => {
     out.push(row('line', `${time(r.at, tz)} ${r.label} ${r.qty > 1 ? `${r.qty}x ` : ''}${r.product}`, usd(r.amountCents)));
@@ -253,9 +253,33 @@ export function adjustmentRows(businessName: string, scope: string, kind: 'delet
   return out;
 }
 
+export function voidRows(businessName: string, scope: string, rows: ReportVoidRow[], tz: string, printedAt: string): ReceiptRow[] {
+  const out = listHeader(businessName, 'VOIDS', scope);
+  if (!rows.length) out.push(row('line', 'No voids'));
+  rows.forEach((r) => {
+    out.push(row('line', `${time(r.at, tz)} ${r.label} ${r.qty > 1 ? `${r.qty}x ` : ''}${r.product}`, usd(r.amountCents)));
+    out.push(row('note', `${r.kind === 'order' ? 'Order void' : 'Item void'} · by ${r.requestedBy || '—'}${r.approvedBy ? ` · approved ${r.approvedBy}` : ''}${r.reason ? ` · ${r.reason}` : ''}${r.note ? ` · ${r.note}` : ''}`));
+  });
+  out.push(rule(), row('line', plural(rows.length, 'void')), row('big', 'TOTAL', usd(rows.reduce((n, r) => n + r.amountCents, 0))));
+  out.push(row('footer', `Printed ${printedAt}`));
+  return out;
+}
+
+export function refundRows(businessName: string, scope: string, rows: ReportRefundRow[], tz: string, printedAt: string): ReceiptRow[] {
+  const out = listHeader(businessName, 'REFUNDS', scope);
+  if (!rows.length) out.push(row('line', 'No refunds'));
+  rows.forEach((r) => {
+    out.push(row('line', `${time(r.at, tz)} ${r.label} ${r.product} · ${r.billNumber}`, usd(r.amountCents)));
+    out.push(row('note', `${r.method} · by ${r.requestedBy || '—'}${r.approvedBy ? ` · approved ${r.approvedBy}` : ''}${r.reason ? ` · ${r.reason}` : ''}`));
+  });
+  out.push(rule(), row('line', plural(rows.length, 'refund')), row('big', 'REFUNDED', usd(rows.reduce((n, r) => n + r.amountCents, 0))));
+  out.push(row('footer', `Printed ${printedAt}`));
+  return out;
+}
+
 /** Splits adjustments into the Deleted and Free lists (removed-before-send items count as deleted). */
 export function splitAdjustments(rows: ReportAdjustmentRow[]): { deleted: ReportAdjustmentRow[]; free: ReportAdjustmentRow[] } {
-  return { deleted: rows.filter((r) => r.kind !== 'comp'), free: rows.filter((r) => r.kind === 'comp') };
+  return { deleted: rows.filter((r) => r.kind === 'removed'), free: rows.filter((r) => r.kind === 'comp') };
 }
 
 function fit(w: number, left: string, right = ''): string {

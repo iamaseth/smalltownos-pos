@@ -5,8 +5,8 @@ import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { CalendarCheck, CalendarDays, ChevronLeft, ChevronRight, Lock, LockOpen, Moon, Printer, Search, Send, Sun, TriangleAlert } from 'lucide-react';
 import api from '@/lib/api';
-import { usd, khr, type ReportAdjustmentRow, type ReportDiscountRow, type ReportOrderRow, type ReportPaymentRow, type ReportQtyRow, type ReportSales } from '@print/shift-report-text';
-import { adjustmentRows, discountRows, itemsSoldRows, paymentsRows, splitAdjustments, ticketsRows, type ReceiptRow } from '@print/cashier-receipt';
+import { usd, khr, type ReportAdjustmentRow, type ReportDiscountRow, type ReportOrderRow, type ReportPaymentRow, type ReportQtyRow, type ReportRefundRow, type ReportSales, type ReportVoidRow } from '@print/shift-report-text';
+import { adjustmentRows, discountRows, itemsSoldRows, paymentsRows, refundRows, splitAdjustments, ticketsRows, voidRows, type ReceiptRow } from '@print/cashier-receipt';
 import { printReceiptRows, printReportReceipt, sendReportTelegram } from '@/lib/printer/shift-report-print';
 import { OrderList } from './OrderList';
 import { CashCloseModal } from '@/components/dashboard/CashCloseModal';
@@ -17,7 +17,7 @@ import { useAuthStore } from '@/store/auth';
 import { clock } from './DayReports';
 
 type Period = 'today' | 'week' | 'month';
-type Tab = 'summary' | 'items' | 'tickets' | 'payments' | 'deleted' | 'free' | 'discounts';
+type Tab = 'summary' | 'items' | 'tickets' | 'payments' | 'voids' | 'refunds' | 'deleted' | 'free' | 'discounts';
 
 interface Shift { id: number; cashier: string; openedAt: string; closedAt: string | null; open: boolean; part: 'day' | 'night'; varianceUsdCents?: number | null; varianceKhrRiel?: number | null }
 interface CashierReport {
@@ -30,6 +30,8 @@ interface CashierReport {
   tickets: ReportOrderRow[];
   unpaid: { count: number; totalCents: number; labels: string[] };
   adjustments?: ReportAdjustmentRow[];
+  voids?: ReportVoidRow[];
+  refunds?: ReportRefundRow[];
   discounts?: ReportDiscountRow[];
   cash: { openingUsdCents: number; expectedUsdCents: number; countedUsdCents: number | null; differenceUsdCents: number | null; openingKhrRiel: number; expectedKhrRiel: number; countedKhrRiel: number | null; differenceKhrRiel: number | null; shiftsCounted: number; shiftsTotal: number };
 }
@@ -75,7 +77,7 @@ const PART = {
 const ALL = { color: '#3B6D11', soft: '#EAF3DE', ink: '#27500A' };
 const TABS: { key: Tab; label: string }[] = [
   { key: 'summary', label: 'Summary' }, { key: 'items', label: 'Items sold' }, { key: 'tickets', label: 'Tickets' }, { key: 'payments', label: 'Payments' },
-  { key: 'deleted', label: 'Deleted' }, { key: 'free', label: 'Free' }, { key: 'discounts', label: 'Discounts' },
+  { key: 'voids', label: 'Voids' }, { key: 'refunds', label: 'Refunds' }, { key: 'deleted', label: 'Deleted' }, { key: 'free', label: 'Free' }, { key: 'discounts', label: 'Discounts' },
 ];
 
 const card = 'rounded-2xl bg-muted/60 p-4';
@@ -158,6 +160,8 @@ export function SimpleReports({ canTelegram }: { canTelegram: boolean }) {
       if (tab === 'items') rows = itemsSoldRows(biz, scope, items, stamp);
       else if (tab === 'tickets') rows = ticketsRows(biz, scope, data.tickets, tz, stamp);
       else if (tab === 'payments') rows = paymentsRows(biz, scope, data.payments, stamp);
+      else if (tab === 'voids') rows = voidRows(biz, scope, data.voids ?? [], tz, stamp);
+      else if (tab === 'refunds') rows = refundRows(biz, scope, data.refunds ?? [], tz, stamp);
       else if (tab === 'deleted') rows = adjustmentRows(biz, scope, 'deleted', adjustments.deleted, tz, stamp);
       else if (tab === 'free') rows = adjustmentRows(biz, scope, 'free', adjustments.free, tz, stamp);
       else if (tab === 'discounts') rows = discountRows(biz, scope, data.discounts ?? [], tz, stamp);
@@ -328,7 +332,7 @@ export function SimpleReports({ canTelegram }: { canTelegram: boolean }) {
           </div>
 
           <div className="flex gap-1 overflow-x-auto border-b-2 border-border" role="tablist">
-            {TABS.map((t) => (
+            {TABS.filter((t) => t.key !== 'refunds' || tenantCan(currentTenant, 'refunds.view')).map((t) => (
               <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
                 className={`-mb-0.5 whitespace-nowrap border-b-4 px-5 py-2.5 text-base font-bold ${tab === t.key ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>{t.label}</button>
             ))}
@@ -351,7 +355,7 @@ export function SimpleReports({ canTelegram }: { canTelegram: boolean }) {
                 )}
                 <div className="flex justify-between gap-3 py-2.5 text-sm text-muted-foreground">
                   <span>Refunds · Discounts · Voids</span>
-                  <span className="tabular-nums">{usd(data.sales.refundCents)} · {usd(data.sales.discountCents)} · {data.sales.voidCount}</span>
+                  <span className="tabular-nums">{usd(data.sales.refundCents)} · {usd(data.sales.discountCents)} · {(data.voids ?? []).length}</span>
                 </div>
               </div>
               {data.days.length > 0 && (
@@ -403,6 +407,52 @@ export function SimpleReports({ canTelegram }: { canTelegram: boolean }) {
             </div>
           )}
 
+          {tab === 'voids' && (
+            <div className="max-w-2xl" data-testid="report-voids">
+              {(data.voids ?? []).map((v, i) => (
+                <div key={`${v.at}-${i}`} className="border-b border-border py-2.5">
+                  <div className="flex justify-between gap-3 text-base">
+                    <span><span className="tabular-nums text-muted-foreground">{clock(v.at, tz)}</span> · <b>{v.label}</b> · {v.qty > 1 ? `${v.qty}× ` : ''}{v.product}</span>
+                    <span className="font-bold tabular-nums">{usd(v.amountCents)}</span>
+                  </div>
+                  <div className="text-sm text-muted-foreground">
+                    {v.kind === 'order' ? 'Whole order void' : 'Item void'} · by {v.requestedBy || '—'}{v.approvedBy ? ` · approved by ${v.approvedBy}` : ''}{v.reason ? ` · ${v.reason}` : ''}{v.note ? ` · ${v.note}` : ''}
+                  </div>
+                </div>
+              ))}
+              {(data.voids ?? []).length === 0 && <p className="py-6 text-center text-muted-foreground">No voids</p>}
+              {(data.voids ?? []).length > 0 && (
+                <div className={`${rowCls} text-lg font-black`}>
+                  <span>Total voided</span>
+                  <span className="tabular-nums">{usd((data.voids ?? []).reduce((n, v) => n + v.amountCents, 0))}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'refunds' && (
+            <div className="max-w-2xl" data-testid="report-refunds">
+              {(data.refunds ?? []).map((r, i) => (
+                <div key={`${r.billNumber}-${r.at}-${i}`} className="border-b border-border py-2.5">
+                  <div className="flex justify-between gap-3 text-base">
+                    <span><span className="tabular-nums text-muted-foreground">{clock(r.at, tz)}</span> · <b>{r.label}</b> · {r.product} · {r.billNumber}</span>
+                    <span className="font-bold tabular-nums">{usd(r.amountCents)}</span>
+                  </div>
+                  <div className="text-sm text-muted-foreground">
+                    {r.method} · by {r.requestedBy || '—'}{r.approvedBy ? ` · approved by ${r.approvedBy}` : ''}{r.reason ? ` · ${r.reason}` : ''}
+                  </div>
+                </div>
+              ))}
+              {(data.refunds ?? []).length === 0 && <p className="py-6 text-center text-muted-foreground">No refunds</p>}
+              {(data.refunds ?? []).length > 0 && (
+                <div className={`${rowCls} text-lg font-black`}>
+                  <span>Total refunded</span>
+                  <span className="tabular-nums">{usd((data.refunds ?? []).reduce((n, r) => n + r.amountCents, 0))}</span>
+                </div>
+              )}
+            </div>
+          )}
+
           {(tab === 'deleted' || tab === 'free') && (
             <div className="max-w-2xl">
               {(tab === 'deleted' ? adjustments.deleted : adjustments.free).map((a, i) => (
@@ -417,7 +467,7 @@ export function SimpleReports({ canTelegram }: { canTelegram: boolean }) {
                 </div>
               ))}
               {(tab === 'deleted' ? adjustments.deleted : adjustments.free).length === 0 && (
-                <p className="py-6 text-center text-muted-foreground">{tab === 'deleted' ? 'Nothing deleted' : 'Nothing given free'}</p>
+                <p className="py-6 text-center text-muted-foreground">{tab === 'deleted' ? 'No removed items' : 'Nothing given free'}</p>
               )}
               {(tab === 'deleted' ? adjustments.deleted : adjustments.free).length > 0 && (
                 <div className={`${rowCls} text-lg font-black`}>
