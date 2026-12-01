@@ -11,7 +11,7 @@ import type { Bill, Order } from '@/lib/types';
  * Free on one item in Orders still offers the full list.
  */
 const COMP_REASONS: [string, string][] = [
-  ['entertainer', 'Artist'], ['event', 'Event'], ['owner_comp', 'Owner'], ['complaint', 'Complaint'], ['other', 'Other'],
+  ['entertainer', 'Artist'], ['event', 'Event'], ['owner_comp', 'Owner'], ['manager_meal', 'Manager (meal)'], ['complaint', 'Complaint'], ['other', 'Other'],
 ];
 const REMOVED = ['cancelled', 'voided', 'void_adjustment', 'refunded'];
 
@@ -98,12 +98,13 @@ export default function FreeBillPanel({ bill, offerFree, onClosed, startOpen = f
     );
   }
   return (
-    <div data-testid="free-bill-panel" className="space-y-2 rounded-2xl border-2 border-amber-500 bg-amber-950/40 p-3 text-white">
+    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 p-4">
+      <div role="dialog" aria-modal="true" aria-labelledby="free-bill-title" data-testid="free-bill-panel" className="max-h-[90dvh] w-full max-w-xl space-y-2 overflow-y-auto rounded-2xl border-2 border-amber-500 bg-neutral-950 p-4 text-white shadow-2xl">
       <div className="flex items-center justify-between">
-        <p className="flex items-center gap-2 text-base font-black"><Gift size={18} /> Free bill</p>
+        <p id="free-bill-title" className="flex items-center gap-2 text-lg font-black"><Gift size={18} /> Free bill · $0</p>
         <button type="button" aria-label="Close" onClick={() => { setOpen(false); setPin(''); onCancel?.(); }} className="rounded-lg p-1.5 hover:bg-neutral-800"><X size={16} /></button>
       </div>
-      <p className="text-sm text-amber-100">{zero ? 'Pay $0. Pick why. Manager PIN.' : 'Pick why. Manager PIN.'}</p>
+      <p className="text-sm text-amber-100">{zero ? 'This bill is already $0. Choose a reason and enter the manager PIN to close it.' : 'Choose a reason. The bill will be reduced to $0 after manager approval.'}</p>
       <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
         {COMP_REASONS.map(([key, label]) => (
           <button key={key} type="button" aria-pressed={reason === key} onClick={() => setReason(key)}
@@ -125,8 +126,9 @@ export default function FreeBillPanel({ bill, offerFree, onClosed, startOpen = f
       {pinInput}
       <button type="button" disabled={busy || !reason || !pin || (reason === 'other' && !note.trim())} onClick={() => void makeFree()}
         className="min-h-14 w-full rounded-2xl bg-amber-500 text-xl font-black text-black hover:bg-amber-400 disabled:opacity-50">
-        {busy ? '…' : !reason ? 'Pick why' : reason === 'other' && !note.trim() ? 'Write why' : !pin ? 'Type PIN' : zero ? 'Close bill' : 'Free + close'}
+        {busy ? '…' : !reason ? 'Pick why' : reason === 'other' && !note.trim() ? 'Write why' : !pin ? 'Type PIN' : zero ? 'Close $0 bill' : 'Make $0 + close'}
       </button>
+      </div>
     </div>
   );
 }
