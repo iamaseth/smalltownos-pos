@@ -28,7 +28,7 @@ ok(/!clear && !reason\.trim\(\)/.test(dialog) && dialog.includes("'Add the reaso
 ok(!dialog.includes('Reason (optional)'), 'the reason box no longer says optional');
 ok(/discount_reason: input\.value > 0 \? input\.reason/.test(table.slice(table.indexOf('/items/${discountTarget.item.id}/discount'))), 'item discounts send their reason too');
 ok(panel.indexOf("api.post('/bills/generate'") > panel.indexOf('/comp`') && panel.indexOf("api.post('/bills/generate'") < panel.indexOf('await closeFree('), 'Free makes the bill before closing it (the table popup has none yet)');
-ok(panel.includes('if (zero && !startOpen) return null;') && panel.includes("'Close $0 bill'"), 'an already-$0 table can be closed with Free');
+ok(!panel.includes('if (zero && !startOpen) return null;') && panel.includes("'Preview $0 bill'") && panel.includes('Complete $0 bill'), 'an already-$0 bill stays in the preview flow until the cashier confirms');
 ok(/action: 'item_discount_applied', details: \{[^}]*discount_reason/.test(orders), 'the item discount reason is saved in the order history');
 
 const payDisc = pay.indexOf("style={toneStyle('discount')}");
