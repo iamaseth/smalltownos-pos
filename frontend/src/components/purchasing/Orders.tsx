@@ -141,7 +141,7 @@ export function OrderForm({ me, initial, onSaved, onBack }: { me: Me; initial?: 
       {waiting.filter((h) => h.state === 'which').slice(0, 1).map((h) => (
         <Card key={h.key} tone="yellow" className="space-y-2">
           <p className="font-semibold text-amber-900">Which {h.parsed.name}?</p>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid max-h-72 grid-cols-3 gap-2 overflow-y-auto">
             {h.choices.map((c) => <Btn key={c.id} className="text-sm leading-tight" onClick={() => voice.choose(h, c)}>{c.name}</Btn>)}
           </div>
           <button type="button" className="text-xs underline" onClick={() => voice.patch(h.key, { state: 'new', choices: [] })}>None of these: add “{heardName(h)}” as new</button>
@@ -151,7 +151,7 @@ export function OrderForm({ me, initial, onSaved, onBack }: { me: Me; initial?: 
       <Label>Order · {lines.length} item{lines.length === 1 ? '' : 's'}</Label>
       <Card className="divide-y p-0">
         {lines.length === 0 && <p className="p-3 text-sm text-neutral-500">Nothing yet. Say it, or add by name below.</p>}
-        {lines.map((h) => <OrderLineRow key={h.key} h={h} onChange={(c) => voice.patch(h.key, c)} onRemove={() => voice.remove(h.key)} />)}
+        {lines.map((h) => <OrderLineRow key={h.key} h={h} onChange={(c) => voice.patch(h.key, c)} onRemove={() => voice.remove(h.key)} onOtherKinds={() => voice.patch(h.key, { state: 'which', choices: h.item ? [h.item, ...h.choices] : h.choices })} />)}
       </Card>
       <ItemSearch placeholder="Or add an item by name…" onPick={voice.addItem} />
       <p className="px-1 text-xs text-neutral-500">No vendor needed now. Buy the usual way; add the vendor when it arrives.</p>
@@ -160,7 +160,7 @@ export function OrderForm({ me, initial, onSaved, onBack }: { me: Me; initial?: 
   );
 }
 
-function OrderLineRow({ h, onChange, onRemove }: { h: Heard; onChange: (c: Partial<Heard>) => void; onRemove: () => void }) {
+function OrderLineRow({ h, onChange, onRemove, onOtherKinds }: { h: Heard; onChange: (c: Partial<Heard>) => void; onRemove: () => void; onOtherKinds: () => void }) {
   const units = h.item ? unitsFor(h.item.base_unit, Boolean(h.item.pack_size)) : ['each', 'kg', 'g', 'l', 'ml'];
   return (
     <div className="flex items-center gap-2 p-3">
@@ -169,6 +169,9 @@ function OrderLineRow({ h, onChange, onRemove }: { h: Heard; onChange: (c: Parti
         {h.state === 'new'
           ? <p className="text-xs font-semibold text-violet-700">NEW item · manager tidies later</p>
           : h.item?.usual_vendor_name ? <p className="text-xs text-emerald-700">Usually: {h.item.usual_vendor_name}</p> : <p className="text-xs text-neutral-500">No vendor yet</p>}
+        {h.state === 'matched' && h.choices.length > 0 && (
+          <button type="button" onClick={onOtherKinds} className="text-xs font-semibold text-blue-700 underline">Other kinds of {h.parsed.name} ({h.choices.length}) ›</button>
+        )}
         {units.length > 1 && (
           <div className="mt-1 flex gap-1">
             {units.map((u) => <button key={u} type="button" onClick={() => onChange({ unit: u })} className={`rounded-full px-2 py-0.5 text-xs ${h.unit === u ? 'bg-neutral-900 text-white' : 'border'}`}>{u}</button>)}

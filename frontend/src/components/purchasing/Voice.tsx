@@ -128,9 +128,11 @@ export function useHeard(split = true, initial: Heard[] = []) {
         .then(({ data }) => {
           const items: Item[] = data.items || [];
           const remembered: Item | null = data.remembered || null;
-          if (remembered) patch(key, matchTo(base, remembered));
-          else if (items.length === 1) patch(key, matchTo(base, items[0]));
-          else if (items.length > 1) patch(key, { state: 'which', choices: items.slice(0, 4) });
+          const partial = Boolean(data.partial);
+          // A remembered pick is filled in, with the other kinds kept one tap away.
+          if (remembered) patch(key, { ...matchTo(base, remembered), choices: items.filter((i) => i.id !== remembered.id) });
+          else if (items.length === 1 && !partial) patch(key, matchTo(base, items[0]));
+          else if (items.length > 0) patch(key, { state: 'which', choices: items });
           else patch(key, { state: 'new' });
         })
         .catch(() => patch(key, { state: 'new' }));

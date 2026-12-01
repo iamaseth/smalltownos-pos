@@ -633,30 +633,49 @@ export function rememberWord(db: Db, word: unknown, supplyId: unknown, userId: s
   });
 }
 
-export function searchPurchasableItems(db: Db, query: unknown, userId: string, limit = 20) {
+/**
+ * Finds ingredients for what was said or typed. Every word must match (in any order, in the English or Khmer
+ * name). If nothing has every word, items with some of the words are offered instead (partial), so
+ * "hamburger beef" still shows the beef. A word someone picked before comes back as `remembered`.
+ */
+export function searchPurchasableItems(db: Db, query: unknown, userId: string, limit = 30) {
   const q = typeof query === 'string' ? query.normalize('NFC').trim().slice(0, 80) : '';
   const select = `
     SELECT s.id, s.name, s.name_km, s.base_unit, s.pack_size, s.pack_label, s.category, s.stock_quantity, s.unit_cost,
       COALESCE(s.needs_review, 0) AS needs_review, s.vendor_id AS usual_vendor_id, v.name AS usual_vendor_name
     FROM supplies s LEFT JOIN vendors v ON v.id = s.vendor_id AND v.deleted_at IS NULL
     WHERE s.deleted_at IS NULL AND s.is_active = 1`;
-  if (!q) return { remembered: null, items: db.prepare(`${select} ORDER BY s.name COLLATE NOCASE LIMIT ?`).all(limit) };
+  if (!q) return { remembered: null, partial: false, items: db.prepare(`${select} ORDER BY s.name COLLATE NOCASE LIMIT ?`).all(limit) };
   const key = normalizeName(q);
   const memory = db.prepare(`
     SELECT supply_id FROM purchase_word_memory WHERE word = ? AND user_id IN (?, '') ORDER BY user_id = '' , uses DESC LIMIT 1
   `).get(key, userId) as { supply_id: string } | undefined;
-  const like = `%${q}%`;
-  const items = db.prepare(`${select} AND (s.name LIKE ? OR s.name_km LIKE ? OR s.product_number LIKE ?) ORDER BY s.name COLLATE NOCASE LIMIT ?`)
-    .all(like, like, like, limit) as Array<{ id: string }>;
+
+  const words = [...new Set(q.toLowerCase().split(/\s+/).filter((w) => w.length >= 2))].slice(0, 6);
+  if (words.length === 0) words.push(q.toLowerCase());
+  const one = '(s.name LIKE ? OR s.name_km LIKE ? OR s.product_number LIKE ?)';
+  const likes = (w: string) => [`%${w}%`, `%${w}%`, `%${w}%`];
+  const phrase = `%${q}%`;
+  let partial = false;
+  let items = db.prepare(`${select} AND ${words.map(() => one).join(' AND ')}
+    ORDER BY (s.name LIKE ? OR s.name_km LIKE ?) DESC, s.name COLLATE NOCASE LIMIT ?`)
+    .all(...words.flatMap(likes), phrase, phrase, limit) as Array<{ id: string }>;
+  if (items.length === 0 && words.length > 1) {
+    partial = true;
+    const score = words.map(() => `(CASE WHEN ${one} THEN 1 ELSE 0 END)`).join(' + ');
+    items = db.prepare(`${select} AND (${words.map(() => one).join(' OR ')})
+      ORDER BY (${score}) DESC, s.name COLLATE NOCASE LIMIT ?`)
+      .all(...words.flatMap(likes), ...words.flatMap(likes), limit) as Array<{ id: string }>;
+  }
   let remembered: unknown = null;
   if (memory) {
     remembered = db.prepare(`${select} AND s.id = ?`).get(memory.supply_id) ?? null;
     if (remembered) {
       const rest = items.filter((i) => i.id !== memory.supply_id);
-      return { remembered, items: [remembered, ...rest].slice(0, limit) };
+      return { remembered, partial, items: [remembered, ...rest].slice(0, limit) };
     }
   }
-  return { remembered, items };
+  return { remembered, partial, items };
 }
 
 /* ── vendors and categories ───────────────────────────────────────────── */

@@ -185,6 +185,14 @@ async function main(): Promise<void> {
     const forManager = await api(baseUrl, '/api/purchasing/items?q=BEEF', { headers: M });
     assertEqualOrThrow(forManager.data.items[0].id, beef.id, 'everyone gets the shared memory first');
 
+    const beefMince = createSupply(db, { name: 'Beef mince', baseUnit: 'kg', actorUserId: ownerId });
+    const anyOrder = await api(baseUrl, '/api/purchasing/items?q=' + encodeURIComponent('beef cambodian'), { headers: M });
+    assertOrThrow(anyOrder.data.items.length === 1 && anyOrder.data.items[0].id === beef.id && !anyOrder.data.partial, 'words in any order: "beef cambodian"');
+    const hamburger = await api(baseUrl, '/api/purchasing/items?q=' + encodeURIComponent('hamburger beef'), { headers: M });
+    assertOrThrow(hamburger.data.partial === true && hamburger.data.items.some((i: any) => i.id === beefMince.id) && hamburger.data.items.some((i: any) => i.id === beef.id), '"hamburger beef" offers all the beef');
+    const remembersBut = await api(baseUrl, '/api/purchasing/items?q=beef', { headers: M });
+    assertOrThrow(remembersBut.data.remembered.id === beef.id && remembersBut.data.items.some((i: any) => i.id === beefMince.id), 'a remembered word still lists the other choices');
+
     console.log('\n─── categories ───');
     await api(baseUrl, `/api/purchasing/items/${eggs.id}/category`, { method: 'PUT', headers: M, body: { category: 'Dairy & eggs' } });
     await api(baseUrl, `/api/purchasing/items/${beer.id}/category`, { method: 'PUT', headers: M, body: { category: 'Drinks' } });

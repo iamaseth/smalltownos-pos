@@ -30,7 +30,7 @@ export function HeardCard({ h, open, onOpen, onChoose, onPatch, onRemove, showPr
       <Card tone="yellow" className="space-y-2">
         <div className="flex justify-between font-semibold"><span>“{h.parsed.name}” · {unitText(h.quantity, h.unit)}</span>{showPrice && <span>{priceText}</span>}</div>
         <p className="text-sm font-semibold text-amber-800">You have {h.choices.length} kinds of {h.parsed.name}. Which one?</p>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid max-h-72 grid-cols-3 gap-2 overflow-y-auto">
           {h.choices.map((c) => <Btn key={c.id} className="min-h-12 text-sm leading-tight" onClick={() => onChoose(c)}>{c.name}</Btn>)}
         </div>
         <button type="button" className="text-xs underline" onClick={() => onPatch({ state: 'new', choices: [] })}>None of these: add “{heardName(h)}” as new</button>
@@ -47,6 +47,14 @@ export function HeardCard({ h, open, onOpen, onChoose, onPatch, onRemove, showPr
         </span>
         {showPrice && <span className="font-semibold">{priceText || <span className="text-sm font-normal text-neutral-400">add price</span>}</span>}
       </button>
+      {!isNew && h.choices.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1 text-xs">
+          <span className="text-neutral-500">Remembered. Other kinds:</span>
+          {h.choices.slice(0, 8).map((c) => (
+            <button key={c.id} type="button" onClick={() => onChoose(c)} className="rounded-full border bg-white px-2 py-1 font-semibold">{c.name}</button>
+          ))}
+        </div>
+      )}
       {open && (
         <div className="space-y-2 border-t pt-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
