@@ -41,7 +41,7 @@ export default function RegisterLockScreen({ error, busy = false, onUnlock, onSi
   };
   const changePin = (next: string) => {
     if (waiting) return;
-    const value = next.replace(/\\D/g, '').slice(0, 4);
+    const value = next.replace(/\D/g, '').slice(0, 4);
     setPin(value);
     if (value.length === 4) void submit(value);
   };
