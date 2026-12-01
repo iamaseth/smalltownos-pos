@@ -45,6 +45,7 @@ export default function FreeBillPanel({ bill, offerFree, onClosed, startOpen = f
   const [note, setNote] = useState('');
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState(false);
 
   const closeFree = async (closeReason: string) => {
     const { data } = await api.post(`/cash-handover/open-tickets/${bill.order_id}/close-free`, { pin, reason: closeReason });
@@ -52,7 +53,7 @@ export default function FreeBillPanel({ bill, offerFree, onClosed, startOpen = f
     onClosed();
   };
 
-  const makeFree = async () => {
+  const finishFree = async () => {
     if (!reason) { toast.error('Choose a reason'); return; }
     // Words are only for "Other"; nothing else typed earlier is ever sent.
     const why = reason === 'other' ? note.trim() : '';
@@ -72,6 +73,13 @@ export default function FreeBillPanel({ bill, offerFree, onClosed, startOpen = f
       setPin('');
       toast.error(errorText(error, 'Could not make the bill free'));
     } finally { setBusy(false); }
+  };
+
+  const showPreview = () => {
+    if (!reason) { toast.error('Choose a reason'); return; }
+    if (reason === 'other' && !note.trim()) { toast.error('Write why'); return; }
+    if (!pin) { toast.error('Enter manager PIN'); return; }
+    setPreview(true);
   };
 
   const pinInput = (
@@ -102,32 +110,51 @@ export default function FreeBillPanel({ bill, offerFree, onClosed, startOpen = f
       <div role="dialog" aria-modal="true" aria-labelledby="free-bill-title" data-testid="free-bill-panel" className="max-h-[90dvh] w-full max-w-xl space-y-2 overflow-y-auto rounded-2xl border-2 border-amber-500 bg-neutral-950 p-4 text-white shadow-2xl">
       <div className="flex items-center justify-between">
         <p id="free-bill-title" className="flex items-center gap-2 text-lg font-black"><Gift size={18} /> Free bill · $0</p>
-        <button type="button" aria-label="Close" onClick={() => { setOpen(false); setPin(''); onCancel?.(); }} className="rounded-lg p-1.5 hover:bg-neutral-800"><X size={16} /></button>
+        <button type="button" aria-label="Close" onClick={() => { setOpen(false); setPin(''); setPreview(false); onCancel?.(); }} className="rounded-lg p-1.5 hover:bg-neutral-800"><X size={16} /></button>
       </div>
-      <p className="text-sm text-amber-100">{zero ? 'This bill is already $0. Choose a reason and enter the manager PIN to close it.' : 'Choose a reason. The bill will be reduced to $0 after manager approval.'}</p>
-      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-        {COMP_REASONS.map(([key, label]) => (
-          <button key={key} type="button" aria-pressed={reason === key} onClick={() => setReason(key)}
-            className={`min-h-16 rounded-lg border-2 px-2 text-xl font-bold ${reason === key ? 'border-amber-400 bg-amber-500 text-black' : 'border-neutral-600 hover:bg-neutral-800'}`}>
-            {label}
+      {preview ? (
+        <div className="space-y-3" data-testid="free-bill-preview">
+          <p className="text-sm text-amber-100">Review this bill before it is saved. Nothing has been changed yet.</p>
+          <div className="rounded-xl border border-neutral-700 bg-neutral-900 p-4">
+            <div className="flex justify-between text-lg"><span>Current total</span><strong>${Number(bill.total || 0).toFixed(2)}</strong></div>
+            <div className="mt-2 flex justify-between text-2xl font-black text-amber-300"><span>Amount to collect</span><strong>$0.00</strong></div>
+          </div>
+          <p className="text-sm">Reason: <strong>{COMP_REASONS.find(([key]) => key === reason)?.[1] ?? reason}{reason === 'other' && note.trim() ? `: ${note.trim()}` : ''}</strong></p>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" disabled={busy} onClick={() => setPreview(false)}
+              className="min-h-14 rounded-xl border-2 border-neutral-600 text-lg font-bold hover:bg-neutral-800 disabled:opacity-50">Back</button>
+            <button type="button" disabled={busy} onClick={() => void finishFree()}
+              className="min-h-14 rounded-xl bg-amber-500 text-lg font-black text-black hover:bg-amber-400 disabled:opacity-50">
+              {busy ? 'Saving…' : 'Complete $0 bill'}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <p className="text-sm text-amber-100">{zero ? 'This bill is already $0. Choose a reason and enter the manager PIN.' : 'Choose a reason and enter the manager PIN. You will review the $0 total before anything is saved.'}</p>
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+            {COMP_REASONS.map(([key, label]) => (
+              <button key={key} type="button" aria-pressed={reason === key} onClick={() => setReason(key)}
+                className={`min-h-16 rounded-lg border-2 px-2 text-xl font-bold ${reason === key ? 'border-amber-400 bg-amber-500 text-black' : 'border-neutral-600 hover:bg-neutral-800'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {reason === 'other' && (
+            <label className="block space-y-1">
+              <span className="block text-lg font-bold text-amber-100">Why? (must write)</span>
+              <textarea name="free-why" autoComplete="off" rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={200}
+                placeholder="Why?" data-1p-ignore data-lpignore="true"
+                className="min-h-14 w-full resize-none rounded-lg border-2 border-neutral-600 bg-neutral-950 px-3 py-2 text-lg text-white outline-none" />
+            </label>
+          )}
+          {pinInput}
+          <button type="button" disabled={busy || !reason || !pin || (reason === 'other' && !note.trim())} onClick={showPreview}
+            className="min-h-14 w-full rounded-2xl bg-amber-500 text-xl font-black text-black hover:bg-amber-400 disabled:opacity-50">
+            {!reason ? 'Pick why' : reason === 'other' && !note.trim() ? 'Write why' : !pin ? 'Type PIN' : 'Preview $0 bill'}
           </button>
-        ))}
-      </div>
-      {/* Only "Other" needs words. A text box next to the PIN made Chrome fill in the saved login
-          email, so this is a textarea (never filled with logins) and only shown for Other. */}
-      {reason === 'other' && (
-        <label className="block space-y-1">
-          <span className="block text-lg font-bold text-amber-100">Why? (must write)</span>
-          <textarea name="free-why" autoComplete="off" rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={200}
-            placeholder="Why?" data-1p-ignore data-lpignore="true"
-            className="min-h-14 w-full resize-none rounded-lg border-2 border-neutral-600 bg-neutral-950 px-3 py-2 text-lg text-white outline-none" />
-        </label>
+        </>
       )}
-      {pinInput}
-      <button type="button" disabled={busy || !reason || !pin || (reason === 'other' && !note.trim())} onClick={() => void makeFree()}
-        className="min-h-14 w-full rounded-2xl bg-amber-500 text-xl font-black text-black hover:bg-amber-400 disabled:opacity-50">
-        {busy ? '…' : !reason ? 'Pick why' : reason === 'other' && !note.trim() ? 'Write why' : !pin ? 'Type PIN' : zero ? 'Close $0 bill' : 'Make $0 + close'}
-      </button>
       </div>
     </div>
   );
