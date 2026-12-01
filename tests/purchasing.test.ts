@@ -243,6 +243,11 @@ async function main(): Promise<void> {
     assertEqualOrThrow(parseSpokenLine('ស្ករ ពីរពាន់ប្រាំរយរៀល').priceMinor, 2500, 'ពីរពាន់ប្រាំរយ is 2,500');
     assertEqualOrThrow(parseSpokenLine('អឺ').name, '', 'Khmer filler is ignored');
     assertEqualOrThrow(splitSpoken('សាច់គោ ពីរ គីឡូ។ ក្រូចឆ្មា ៥០ ដុំ').length, 2, '។ splits Khmer lines');
+    assertEqualOrThrow(JSON.stringify(splitSpoken('I need chicken, beef and shrimp')), JSON.stringify(['I need chicken', 'beef', 'shrimp']), '"chicken, beef and shrimp" → 3 lines');
+    assertEqualOrThrow(parseSpokenLine('I need chicken').name, 'chicken', '"I need" is filler');
+    assertEqualOrThrow(splitSpoken('beef 2 kilo and chicken 3 kilo').length, 2, '"and" between items splits');
+    assertEqualOrThrow(splitSpoken('beef two thousand and five hundred riel').length, 1, '"and" inside a number does not split');
+    assertEqualOrThrow(splitSpoken('សាច់មាន់ និង សាច់គោ').length, 2, 'និង splits Khmer items');
 
     console.log('\n─── list for the phone ───');
     const listed = (await api(baseUrl, '/api/purchasing/orders?status=received', { headers: K })).data.orders.find((o: any) => o.number === 'P-0001');

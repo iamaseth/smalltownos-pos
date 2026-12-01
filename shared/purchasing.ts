@@ -118,7 +118,7 @@ export function normalizeKhmer(text: string): string {
     .replace(new RegExp(KHMER_RIEL, 'g'), 'riel').replace(new RegExp(KHMER_DOLLAR, 'g'), 'dollar')
     .replace(/\s+/g, ' ').trim();
 }
-const FILLER = new Set([...KHMER_FILLER, 'uh', 'um', 'umm', 'er', 'erm', 'ah', 'eh', 'hmm', 'and', 'please', 'the', 'of', 'some', 'okay', 'ok', 'also', 'like', 'then', 'need', 'want', 'buy', 'bought', 'for', 'at', 'is', 'it', 'was']);
+const FILLER = new Set([...KHMER_FILLER, 'uh', 'um', 'umm', 'er', 'erm', 'ah', 'eh', 'hmm', 'and', 'please', 'the', 'of', 'some', 'okay', 'ok', 'also', 'like', 'then', 'need', 'needs', 'want', 'i', 'we', 'me', 'us', 'get', 'give', 'got', 'more', 'buy', 'bought', 'for', 'at', 'is', 'it', 'was']);
 
 export interface ParsedLine {
   /** What was named, e.g. "beef". Empty when only filler was heard. */
@@ -217,6 +217,22 @@ export function parseSpokenLine(text: string): ParsedLine {
 }
 
 /** Splits what was said into lines at pauses written as "...", "…", ", " or new lines. */
+/** "and" / "&" / "plus" / និង between two things starts a new line; not inside a number ("two thousand and five hundred"). */
+function splitOnAnd(text: string): string[] {
+  const parts = text.split(/\s+(?:and|&|plus)\s+|\s*និង\s*/i);
+  const out: string[] = [];
+  for (const part of parts) {
+    const first = part.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+    const prev = out.length ? out[out.length - 1].trim().split(/\s+/).pop()?.toLowerCase() ?? '' : '';
+    const numberJoin = out.length > 0 && (first in NUMBER_WORDS || /^[\d០-៩]/.test(first)) && (prev in NUMBER_WORDS || /^[\d០-៩]/.test(prev) || prev === 'hundred' || prev === 'thousand');
+    if (numberJoin) out[out.length - 1] += ` and ${part}`;
+    else out.push(part);
+  }
+  return out;
+}
+
 export function splitSpoken(text: string): string[] {
-  return text.split(/\s*(?:\.{2,}|…|\n|;|។|,\s+(?=\D)|\bnext\b)\s*/i).map((s) => s.trim()).filter(Boolean);
+  return text.split(/\s*(?:\.{2,}|…|\n|;|។|,\s+(?=\D)|\bnext\b)\s*/i)
+    .flatMap(splitOnAnd)
+    .map((s) => s.trim()).filter(Boolean);
 }

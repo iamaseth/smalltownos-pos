@@ -212,6 +212,7 @@ export function useHeard(split = true, initial: Heard[] = []) {
     setHeard((list) => list.map((h) => (h.key === key ? { ...h, ...change } : h)));
   }, []);
 
+  const addTextRef = useRef<(text: string) => void>(() => {});
   const addText = useCallback((text: string) => {
     const raw = split ? splitSpoken(text) : [text.trim()].filter(Boolean);
     const pieces: string[] = [];
@@ -235,6 +236,13 @@ export function useHeard(split = true, initial: Heard[] = []) {
           const remembered: Item | null = data.remembered || null;
           const partial = Boolean(data.partial);
           // A remembered pick is filled in, with the other kinds kept one tap away.
+          // "chicken beef shrimp" with no item named by all the words together: one line per word.
+          const words = parsed.name.split(/\s+/).filter(Boolean);
+          if (!remembered && parsed.quantity === null && parsed.priceMinor === null && words.length > 1 && (partial || items.length === 0)) {
+            setHeard((list) => list.filter((h) => h.key !== key));
+            addTextRef.current(words.join('\n'));
+            return;
+          }
           if (remembered) patch(key, { ...matchTo(base, remembered), choices: items.filter((i) => i.id !== remembered.id) });
           else if (items.length === 1 && !partial) patch(key, matchTo(base, items[0]));
           else if (items.length > 0) patch(key, { state: 'which', choices: items });
@@ -243,6 +251,7 @@ export function useHeard(split = true, initial: Heard[] = []) {
         .catch(() => patch(key, { state: 'new' }));
     }
   }, [patch, split]);
+  useEffect(() => { addTextRef.current = addText; }, [addText]);
 
   const choose = useCallback((h: Heard, item: Item) => {
     void api.post('/purchasing/words', { word: h.parsed.name, supply_id: item.id }).catch(() => {});
