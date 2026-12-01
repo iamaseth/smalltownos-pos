@@ -94,8 +94,6 @@ export default function FreeBillPanel({ bill, offerFree, onClosed, startOpen = f
     </label>
   );
 
-  if (zero && !startOpen) return null;
-
   if (!offerFree) return null;
   if (!open) {
     return (
