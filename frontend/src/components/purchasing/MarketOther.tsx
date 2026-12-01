@@ -10,7 +10,7 @@ import {
   emptyMoney, errorText, inputClass, money, moneyMinor, nowText, totalsText, unitsFor, whoText,
   type Me, type MoneyValue, type Photo, type Vendor,
 } from './common';
-import { MicCard, heardName, useHeard, type Heard } from './Voice';
+import { AskSheet, MicCard, heardName, nextQuestion, useHeard, type Heard } from './Voice';
 
 const TYPE_LABEL: Record<ExpenseType, string> = {
   equipment: 'Equipment', music: 'Artist / music', repair: 'Repair', cleaning: 'Cleaning', transport: 'Transport', other: 'Other',
@@ -81,6 +81,7 @@ export function MarketOther({ me, onDone, onBack }: { me: Me; onDone: () => void
   const [pickingVendor, setPickingVendor] = useState(false);
   const [openKey, setOpenKey] = useState<number | null>(null);
   const market = useHeard(true);
+  const [asking, setAsking] = useState(false);
 
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState<MoneyValue>(emptyMoney());
@@ -105,9 +106,12 @@ export function MarketOther({ me, onDone, onBack }: { me: Me; onDone: () => void
     if (p.priceMinor !== null && p.currency) setAmount({ text: p.currency === 'USD' ? (p.priceMinor / 100).toFixed(2) : String(p.priceMinor), currency: p.currency, manual: true });
   };
 
+  const question = mode === 'market' && asking ? nextQuestion(lines, true) : null;
+
   const check = (): string | null => {
     if (mode === 'market') {
       if (lines.length === 0) return 'Say or type what you bought';
+      if (nextQuestion(lines, true)) { setAsking(true); return null; }
       for (const h of lines) {
         if (h.state === 'looking') return 'Wait a moment, still looking up items';
         if (h.state === 'which') return `Which ${h.parsed.name}? Tap one`;
@@ -174,12 +178,21 @@ export function MarketOther({ me, onDone, onBack }: { me: Me; onDone: () => void
 
   return (
     <Phone title="Bought" sub={`${me.name ?? ''} · ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`} onBack={onBack}
-      footer={<Btn tone={mode === 'market' ? 'green' : 'black'} className="w-full" onClick={() => { const p = check(); if (p) toast.error(p); else setReview(true); }}>Review</Btn>}>
+      footer={<Btn tone={mode === 'market' ? 'green' : 'black'} className="w-full" onClick={() => {
+        const p = check();
+        if (p) toast.error(p);
+        else if (!(mode === 'market' && nextQuestion(lines, true))) setReview(true);
+      }}>Review</Btn>}>
       <Segment value={mode} onChange={setMode} options={[{ value: 'market', label: 'Market' }, { value: 'other', label: 'Other' }]} />
 
       {mode === 'market' ? (
         <>
-          <MicCard prompt="Say item, amount, price" example="“beef 2 kg 40,000 … lime 50 pieces 5,000 … ice 2 dollars”" onText={market.addText} />
+          <MicCard prompt="Say item, amount, price" example="“beef 2 kg 40,000 … lime 50 pieces 5,000 … ice 2 dollars”" onText={market.addText} onAdded={() => setAsking(true)} />
+          {question && (
+            <AskSheet key={`${question.h.key}-${question.ask}`} question={question}
+              units={question.h.item ? unitsFor(question.h.item.base_unit, Boolean(question.h.item.pack_size)) : ['each', 'kg', 'g', 'l', 'ml']}
+              onAnswer={(change, choose) => (choose ? market.choose(question.h, choose) : market.patch(question.h.key, change))} />
+          )}
           {pickingVendor ? (
             <VendorPicker canAdd={false} onNew={() => {}} onPick={(v) => { setVendor(v); setPickingVendor(false); }} onCancel={() => setPickingVendor(false)} />
           ) : (
@@ -199,7 +212,7 @@ export function MarketOther({ me, onDone, onBack }: { me: Me; onDone: () => void
             </div>
           )}
           <p className="px-1 text-xs text-neutral-500">Currency is automatic: “40,000” or “riel” → ៛, “dollar” or “2.50” → $. Tap any line to fix it. Your choice is remembered: next time “beef” goes straight to it.</p>
-          <ItemSearch placeholder="Or add an item by name…" onPick={market.addItem} />
+          <ItemSearch placeholder="Or add an item by name…" onPick={(item) => { market.addItem(item); setAsking(true); }} />
           {(totals.usd > 0 || totals.khr > 0) && (
             <Card className="flex items-baseline justify-between"><span className="font-semibold">Total</span><span className="text-2xl font-bold">{totalsText(totals.usd, totals.khr)}</span></Card>
           )}

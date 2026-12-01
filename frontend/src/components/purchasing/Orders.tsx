@@ -9,7 +9,7 @@ import {
   emptyMoney, errorText, inputClass, money, moneyMinor, nowText, timeText, totalsText, unitsFor, whoText,
   type Me, type MoneyValue, type Order, type Photo, type Vendor,
 } from './common';
-import { MicCard, heardName, useHeard, type Heard } from './Voice';
+import { AskSheet, MicCard, heardName, nextQuestion, useHeard, type Heard } from './Voice';
 
 const STATUS: Record<Order['status'], { label: string; cls: string }> = {
   draft: { label: 'Draft', cls: 'bg-neutral-100 text-neutral-700' },
@@ -68,6 +68,8 @@ export function OrderForm({ me, initial, onSaved, onBack }: { me: Me; initial?: 
   const [review, setReview] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  const [asking, setAsking] = useState(false);
+  const question = asking ? nextQuestion(voice.heard, false) : null;
   const lines = voice.heard.filter((h) => h.state === 'matched' || h.state === 'new');
   const waiting = voice.heard.filter((h) => h.state === 'which' || h.state === 'looking');
 
@@ -79,6 +81,7 @@ export function OrderForm({ me, initial, onSaved, onBack }: { me: Me; initial?: 
   };
 
   const save = async (andOrder: boolean) => {
+    if (nextQuestion(voice.heard, false)) { setAsking(true); return; }
     const problem = check();
     if (problem) { toast.error(problem); return; }
     setSaving(true);
@@ -117,10 +120,18 @@ export function OrderForm({ me, initial, onSaved, onBack }: { me: Me; initial?: 
       footer={(
         <div className="grid grid-cols-2 gap-2">
           <Btn disabled={saving} onClick={() => void save(false)}>Save draft</Btn>
-          <Btn tone="black" onClick={() => { const p = check(); if (p) toast.error(p); else setReview(true); }}>Review</Btn>
+          <Btn tone="black" onClick={() => {
+            if (nextQuestion(voice.heard, false)) { setAsking(true); return; }
+            const p = check(); if (p) toast.error(p); else setReview(true);
+          }}>Review</Btn>
         </div>
       )}>
-      <MicCard prompt="Say item and amount" example="“chicken five kilo … fish three … lemongrass two kilo”" onText={voice.addText} />
+      <MicCard prompt="Say item and amount" example="“chicken five kilo … fish three … lemongrass two kilo”" onText={voice.addText} onAdded={() => setAsking(true)} />
+      {question && (
+        <AskSheet key={`${question.h.key}-${question.ask}`} question={question}
+          units={question.h.item ? unitsFor(question.h.item.base_unit, Boolean(question.h.item.pack_size)) : ['each', 'kg', 'g', 'l', 'ml']}
+          onAnswer={(change, choose) => (choose ? voice.choose(question.h, choose) : voice.patch(question.h.key, change))} />
+      )}
       {voice.heard.length > 0 && (
         <>
           <Label>Heard</Label>
@@ -153,7 +164,7 @@ export function OrderForm({ me, initial, onSaved, onBack }: { me: Me; initial?: 
         {lines.length === 0 && <p className="p-3 text-sm text-neutral-500">Nothing yet. Say it, or add by name below.</p>}
         {lines.map((h) => <OrderLineRow key={h.key} h={h} onChange={(c) => voice.patch(h.key, c)} onRemove={() => voice.remove(h.key)} onOtherKinds={() => voice.patch(h.key, { state: 'which', choices: h.item ? [h.item, ...h.choices] : h.choices })} />)}
       </Card>
-      <ItemSearch placeholder="Or add an item by name…" onPick={voice.addItem} />
+      <ItemSearch placeholder="Or add an item by name…" onPick={(item) => { voice.addItem(item); setAsking(true); }} />
       <p className="px-1 text-xs text-neutral-500">No vendor needed now. Buy the usual way; add the vendor when it arrives.</p>
       <label className="block space-y-1"><span className="text-sm font-semibold">Note</span><input className={inputClass} placeholder="Need before 10 am" value={note} onChange={(e) => setNote(e.target.value)} /></label>
     </Phone>

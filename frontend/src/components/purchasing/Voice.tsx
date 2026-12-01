@@ -1,10 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, MicOff } from 'lucide-react';
+import { Check, Mic, MicOff } from 'lucide-react';
 import api from '@/lib/api';
 import { parseSpokenLine, splitSpoken, type ParsedLine } from '@shared/purchasing';
-import { Card, emptyMoney, fitUnit, type Item, type MoneyValue } from './common';
+import { Card, MoneyInput, emptyMoney, fitUnit, type Item, type MoneyValue } from './common';
 
 /* ── the phone's own speech recognition (free, in the browser) ───────── */
 
@@ -35,7 +35,7 @@ interface Piece { id: number; text: string; on: boolean }
  * Voice capture: each sentence you say (or type) becomes its own line first. Tick, fix or delete lines,
  * then Add sends only the ticked ones on. English or Khmer.
  */
-export function MicCard({ prompt, example, onText, single }: { prompt: string; example: string; onText: (text: string) => void; single?: boolean }) {
+export function MicCard({ prompt, example, onText, single, onAdded }: { prompt: string; example: string; onText: (text: string) => void; single?: boolean; onAdded?: () => void }) {
   const [lang, setLang] = useState<Lang>(savedLang);
   const [listening, setListening] = useState(false);
   const [interim, setInterim] = useState('');
@@ -112,6 +112,7 @@ export function MicCard({ prompt, example, onText, single }: { prompt: string; e
     for (const p of ticked) onText(p.text);
     setPieces((list) => list.filter((p) => !p.on));
     setEditing(null);
+    onAdded?.();
   };
 
   return (
@@ -187,6 +188,8 @@ export interface Heard {
   quantity: string;
   unit: string;
   price: MoneyValue;
+  /** The price question was answered with no price. */
+  noPrice?: boolean;
 }
 
 const priceOf = (p: ParsedLine): MoneyValue => (p.priceMinor === null || !p.currency
@@ -262,4 +265,162 @@ export function heardName(h: Heard): string {
   if (h.item) return h.item.name;
   const n = h.parsed.name;
   return n ? n.charAt(0).toUpperCase() + n.slice(1) : h.said;
+}
+
+/* ── one question at a time about what is missing ─────────────────────── */
+
+/** Listens for one short answer in the chosen language. */
+function useListenOnce() {
+  const [listening, setListening] = useState(false);
+  const rec = useRef<Recognizer | null>(null);
+  useEffect(() => () => rec.current?.stop(), []);
+  const listen = (onAnswer: (text: string) => void, onProblem: (text: string) => void) => {
+    if (listening) { rec.current?.stop(); return; }
+    const Ctor = recognizerCtor();
+    if (!Ctor) { onProblem('Voice does not work in this browser. Type the answer.'); return; }
+    const r = new Ctor();
+    r.lang = savedLang() === 'km' ? 'km-KH' : 'en-US';
+    r.continuous = false;
+    r.interimResults = false;
+    r.onresult = (e) => { const res = e.results[e.results.length - 1]; if (res) onAnswer(res[0].transcript); };
+    r.onerror = () => onProblem('Did not catch that. Press Record again, or type.');
+    r.onend = () => setListening(false);
+    rec.current = r;
+    try { r.start(); setListening(true); } catch { onProblem('Voice could not start. Type the answer.'); }
+  };
+  return { listening, listen };
+}
+
+export type Question = { h: Heard; ask: 'kind' | 'amount' | 'price' };
+
+/** The first thing still missing: which kind, then how much, then (on Market) the price. */
+export function nextQuestion(heard: Heard[], withPrice: boolean): Question | null {
+  for (const h of heard) {
+    if (h.state === 'ignored' || h.state === 'looking') continue;
+    if (h.state === 'which') return { h, ask: 'kind' };
+    if (!(Number(h.quantity) > 0)) return { h, ask: 'amount' };
+    if (withPrice && !h.price.text.trim() && !h.noPrice) return { h, ask: 'price' };
+  }
+  return null;
+}
+
+const titleCase = (t: string) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t);
+
+/** A popup about one item, with two buttons: Record (say the answer) and Accept. */
+export function AskSheet({ question, onAnswer, units }: {
+  question: Question;
+  onAnswer: (change: Partial<Heard>, choose?: Item | null) => void;
+  units: string[];
+}) {
+  const { h, ask } = question;
+  const [picked, setPicked] = useState<Item | null>(null);
+  const [amount, setAmount] = useState(Number(h.quantity) > 0 ? h.quantity : '1');
+  const [unit, setUnit] = useState(h.unit);
+  const [price, setPrice] = useState<MoneyValue>(h.price);
+  const [heardText, setHeardText] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const { listening, listen } = useListenOnce();
+  const name = h.item ? h.item.name : titleCase(h.parsed.name || h.said);
+  const word = h.parsed.name || h.said;
+
+  const onSpoken = (text: string) => {
+    setHeardText(text);
+    setProblem(null);
+    const p = parseSpokenLine(text);
+    if (ask === 'kind') {
+      const words = text.toLowerCase().split(/\s+/).filter((w) => w.length > 1 && w !== word.toLowerCase());
+      const score = (c: Item) => words.filter((w) => c.name.toLowerCase().includes(w) || (c.name_km ?? '').includes(w)).length;
+      const best = [...h.choices].sort((a, b) => score(b) - score(a))[0];
+      if (best && score(best) > 0) setPicked(best); else setProblem(`No ${word} called “${text}”. Tap one.`);
+    } else if (ask === 'amount') {
+      const n = p.quantity ?? (p.priceMinor !== null ? null : Number(text.replace(/[^\d.]/g, '')) || null);
+      if (n) { setAmount(String(n)); if (p.unit && units.includes(p.unit)) setUnit(p.unit); } else setProblem('Say a number, like “two kilo”.');
+    } else {
+      if (p.priceMinor !== null && p.currency) setPrice({ text: p.currency === 'USD' ? (p.priceMinor / 100).toFixed(2) : String(p.priceMinor), currency: p.currency, manual: true });
+      else if (p.quantity !== null) setPrice({ text: String(p.quantity), currency: p.quantity >= 1000 ? 'KHR' : 'USD', manual: false });
+      else setProblem('Say the price, like “twenty dollars” or “40,000 riel”.');
+    }
+  };
+
+  // The mic opens by itself when the popup appears (the Record button is there if it could not, or to try again).
+  const onSpokenRef = useRef(onSpoken);
+  useEffect(() => { onSpokenRef.current = onSpoken; });
+  const listenRef = useRef(listen);
+  useEffect(() => { listenRef.current = listen; });
+  useEffect(() => {
+    const timer = window.setTimeout(() => listenRef.current((t) => onSpokenRef.current(t), () => { /* no auto voice: the Record button still works */ }), 250);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const step = unit === 'g' || unit === 'ml' ? 100 : 1;
+  const bump = (by: number) => setAmount(String(Math.max(step, Math.round(((Number(amount) || 0) + by) * 1000) / 1000)));
+  const ready = ask === 'kind' ? picked !== null : ask === 'amount' ? Number(amount) > 0 : true;
+  const accept = () => {
+    if (ask === 'kind' && picked) onAnswer({}, picked);
+    else if (ask === 'amount') onAnswer({ quantity: amount, unit });
+    else if (ask === 'price') onAnswer(price.text.trim() ? { price, noPrice: false } : { noPrice: true });
+  };
+
+  const title = ask === 'kind' ? `What kind of ${word}?`
+    : ask === 'amount' ? (unit === 'each' ? `How many ${name}?` : `How many ${unit} of ${name}?`)
+      : `How much was the ${name}?`;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="w-full max-w-md space-y-3 rounded-t-3xl bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl">
+        <p className="text-xs font-bold uppercase tracking-wide text-neutral-500">“{h.said}”</p>
+        <p className="text-2xl font-bold leading-tight">{title}</p>
+
+        {ask === 'kind' && (
+          <>
+            <div className="grid max-h-64 grid-cols-2 gap-2 overflow-y-auto">
+              {h.choices.map((c) => (
+                <button key={c.id} type="button" onClick={() => setPicked(c)}
+                  className={`min-h-14 rounded-xl border px-2 text-base font-semibold ${picked?.id === c.id ? 'border-emerald-600 bg-emerald-600 text-white' : 'bg-white'}`}>
+                  {c.name}
+                </button>
+              ))}
+            </div>
+            <button type="button" className="text-sm underline" onClick={() => onAnswer({ state: 'new', choices: [] })}>None of these: add “{titleCase(word)}” as a new item</button>
+          </>
+        )}
+        {ask === 'amount' && (
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <button type="button" aria-label="Less" onClick={() => bump(-step)} className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border text-4xl font-bold">−</button>
+              <label className="flex h-16 flex-1 items-center justify-center gap-2 rounded-2xl border">
+                <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount"
+                  className="w-24 bg-transparent text-right text-4xl font-bold outline-none" />
+                <span className="text-2xl font-semibold">{unit === 'each' ? '' : unit}</span>
+              </label>
+              <button type="button" aria-label="More" onClick={() => bump(step)} className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border text-4xl font-bold">+</button>
+            </div>
+            {units.length > 1 && (
+              <div className="flex flex-wrap gap-2">
+                {units.map((u) => (
+                  <button key={u} type="button" onClick={() => setUnit(u)}
+                    className={`min-h-10 rounded-full px-4 text-sm font-semibold ${unit === u ? 'bg-neutral-900 text-white' : 'border'}`}>{u}</button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        {ask === 'price' && <MoneyInput big value={price} onChange={setPrice} placeholder="No price? Leave empty" />}
+
+        {heardText && <p className="text-sm text-neutral-500">Heard: “{heardText}”</p>}
+        {problem && <p className="text-sm text-rose-700">{problem}</p>}
+
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" onClick={() => listen(onSpoken, setProblem)}
+            className={`flex min-h-14 items-center justify-center gap-2 rounded-xl text-lg font-bold text-white ${listening ? 'animate-pulse bg-red-600' : 'bg-red-700'}`}>
+            <Mic className="size-6" /> {listening ? 'Listening…' : 'Record'}
+          </button>
+          <button type="button" disabled={!ready} onClick={accept}
+            className="flex min-h-14 items-center justify-center gap-2 rounded-xl bg-emerald-700 text-lg font-bold text-white disabled:opacity-40">
+            <Check className="size-6" /> Accept
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
