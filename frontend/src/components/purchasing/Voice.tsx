@@ -50,9 +50,28 @@ export function MicCard({ prompt, example, onText, single }: { prompt: string; e
 
   const capture = useCallback((text: string) => {
     const parts = single ? [text.trim()] : splitSpoken(text);
-    const fresh = parts.filter(Boolean).map((t) => ({ id: nextId.current++, text: t, on: true }));
-    if (fresh.length) setPieces((list) => [...list, ...fresh]);
+    setPieces((list) => {
+      const next = [...list];
+      for (const part of parts.filter(Boolean)) {
+        const p = parseSpokenLine(part);
+        const onlyAmount = !p.name && (p.quantity !== null || p.priceMinor !== null);
+        const last = next[next.length - 1];
+        // "beef 2 kg" … pause … "20 dollars": an amount or price with no item belongs to the line before it.
+        if ((onlyAmount || single) && last) { next[next.length - 1] = { ...last, text: `${last.text} ${part}` }; continue; }
+        // a pause filled with "uh" alone is dropped
+        if (!p.name && !onlyAmount) continue;
+        next.push({ id: nextId.current++, text: part, on: true });
+      }
+      return next;
+    });
   }, [single]);
+
+  const joinUp = (id: number) => setPieces((list) => {
+    const i = list.findIndex((x) => x.id === id);
+    if (i < 1) return list;
+    const merged = { ...list[i - 1], text: `${list[i - 1].text} ${list[i].text}`, on: true };
+    return [...list.slice(0, i - 1), merged, ...list.slice(i + 1)];
+  });
 
   const chooseLang = (next: Lang) => {
     setLang(next);
@@ -118,7 +137,7 @@ export function MicCard({ prompt, example, onText, single }: { prompt: string; e
       {pieces.length > 0 && (
         <div className="space-y-1 rounded-xl border border-dashed border-neutral-300 p-2 text-left">
           <p className="px-1 text-xs font-bold uppercase tracking-wide text-neutral-500">Check, then add</p>
-          {pieces.map((p) => (
+          {pieces.map((p, i) => (
             <div key={p.id} className={`flex items-center gap-2 rounded-lg px-1 ${p.on ? '' : 'opacity-50'}`}>
               <input type="checkbox" className="size-6 shrink-0" checked={p.on} aria-label="Use this line"
                 onChange={(e) => setPieces((list) => list.map((x) => (x.id === p.id ? { ...x, on: e.target.checked } : x)))} />
@@ -128,6 +147,10 @@ export function MicCard({ prompt, example, onText, single }: { prompt: string; e
                   className="h-11 w-full rounded-lg border bg-white px-2 text-base" />
               ) : (
                 <button type="button" onClick={() => setEditing(p.id)} className={`min-h-11 flex-1 text-left text-base ${p.on ? '' : 'line-through'}`}>{p.text}</button>
+              )}
+              {i > 0 && (
+                <button type="button" onClick={() => joinUp(p.id)} aria-label="Join with the line above"
+                  className="h-10 shrink-0 rounded-lg border bg-white px-2 text-xs font-semibold">↑ Join</button>
               )}
               <button type="button" aria-label="Delete line" onClick={() => setPieces((list) => list.filter((x) => x.id !== p.id))}
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-xl text-neutral-500">×</button>
@@ -187,7 +210,13 @@ export function useHeard(split = true, initial: Heard[] = []) {
   }, []);
 
   const addText = useCallback((text: string) => {
-    const pieces = split ? splitSpoken(text) : [text.trim()].filter(Boolean);
+    const raw = split ? splitSpoken(text) : [text.trim()].filter(Boolean);
+    const pieces: string[] = [];
+    for (const part of raw) {
+      const p = parseSpokenLine(part);
+      if (!p.name && (p.quantity !== null || p.priceMinor !== null) && pieces.length) pieces[pieces.length - 1] += ` ${part}`;
+      else pieces.push(part);
+    }
     for (const said of pieces) {
       const parsed = parseSpokenLine(said);
       const key = nextKey.current++;
