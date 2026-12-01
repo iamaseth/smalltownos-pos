@@ -349,6 +349,10 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
   };
 
   const handlePay = async (partial = false, exactCash = false) => {
+    if (showFree) {
+      toast.error('Free is selected. Finish the manager-approved $0 action above; no payment can be recorded here.');
+      return;
+    }
     const exactAmount = exactCash && cashIndex >= 0
       ? toDisplayUnit(remainingMinor / minorFactor).toFixed(Math.round(Math.log10(minorFactor)))
       : null;
@@ -1046,11 +1050,13 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
                 onClick={() => {
                   void handlePay(false, canPayExactCash);
                 }}
-                disabled={processing || (!canPayExactCash && totalPaymentMinor < remainingMinor)}
+                disabled={showFree || processing || (!canPayExactCash && totalPaymentMinor < remainingMinor)}
                 className="flex min-h-16 w-full items-center justify-center gap-2 rounded-2xl bg-green-500 text-2xl font-black text-black hover:bg-green-400 disabled:bg-neutral-800 disabled:text-neutral-400"
               >
-                {processing
-                  ? t('processingPayment')
+                {showFree
+                  ? 'Free selected · payment locked'
+                  : processing
+                    ? t('processingPayment')
                   : canPayExactCash
                     ? <>{t('pay')} {currencyFmt(remaining)} <span className="text-lg font-bold">· exact cash</span></>
                     : totalPaymentMinor < remainingMinor
@@ -1058,7 +1064,7 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
                     : <>{t('pay')} {currencyFmt(remaining)} {paySubLabel && <span className="text-lg font-bold">{paySubLabel}</span>}</>}
               </button>
               {totalPaymentMinor > 0 && totalPaymentMinor < remainingMinor && (
-                <Button onClick={() => handlePay(true)} disabled={processing} variant="outline" className="w-full min-h-12 border-2 border-neutral-500 bg-neutral-900 text-base font-bold text-white hover:bg-neutral-800" size="lg">
+                <Button onClick={() => handlePay(true)} disabled={showFree || processing} variant="outline" className="w-full min-h-12 border-2 border-neutral-500 bg-neutral-900 text-base font-bold text-white hover:bg-neutral-800" size="lg">
                   Record part payment · {currencyFmt(totalPayment)} (keep bill open)
                 </Button>
               )}
