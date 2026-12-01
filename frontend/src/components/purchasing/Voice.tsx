@@ -23,56 +23,129 @@ function recognizerCtor(): RecognizerCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-/** Big red mic plus a type box. Each finished phrase (or typed line) is passed to onText. */
-export function MicCard({ prompt, example, onText }: { prompt: string; example: string; onText: (text: string) => void }) {
+type Lang = 'en' | 'km';
+const LANG_KEY = 'purchasing.voice.lang';
+function savedLang(): Lang {
+  try { return window.localStorage.getItem(LANG_KEY) === 'km' ? 'km' : 'en'; } catch { return 'en'; }
+}
+
+interface Piece { id: number; text: string; on: boolean }
+
+/**
+ * Voice capture: each sentence you say (or type) becomes its own line first. Tick, fix or delete lines,
+ * then Add sends only the ticked ones on. English or Khmer.
+ */
+export function MicCard({ prompt, example, onText, single }: { prompt: string; example: string; onText: (text: string) => void; single?: boolean }) {
+  const [lang, setLang] = useState<Lang>(savedLang);
   const [listening, setListening] = useState(false);
   const [interim, setInterim] = useState('');
   const [typed, setTyped] = useState('');
+  const [pieces, setPieces] = useState<Piece[]>([]);
+  const [editing, setEditing] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const rec = useRef<Recognizer | null>(null);
-  const onTextRef = useRef(onText);
-  useEffect(() => { onTextRef.current = onText; }, [onText]);
+  const nextId = useRef(1);
   useEffect(() => () => rec.current?.stop(), []);
   const supported = recognizerCtor() !== null;
+
+  const capture = useCallback((text: string) => {
+    const parts = single ? [text.trim()] : splitSpoken(text);
+    const fresh = parts.filter(Boolean).map((t) => ({ id: nextId.current++, text: t, on: true }));
+    if (fresh.length) setPieces((list) => [...list, ...fresh]);
+  }, [single]);
+
+  const chooseLang = (next: Lang) => {
+    setLang(next);
+    try { window.localStorage.setItem(LANG_KEY, next); } catch { /* remembering the language is optional */ }
+    if (listening) rec.current?.stop();
+  };
 
   const toggle = () => {
     if (listening) { rec.current?.stop(); return; }
     const Ctor = recognizerCtor();
     if (!Ctor) { setProblem('Voice does not work in this browser. Type below instead.'); return; }
     const r = new Ctor();
-    r.lang = 'en-US';
+    r.lang = lang === 'km' ? 'km-KH' : 'en-US';
     r.continuous = true;
     r.interimResults = true;
     r.onresult = (e) => {
       let live = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const res = e.results[i];
-        if (res.isFinal) onTextRef.current(res[0].transcript);
+        if (res.isFinal) capture(res[0].transcript);
         else live += res[0].transcript;
       }
       setInterim(live);
     };
-    r.onerror = (e) => setProblem(e.error === 'not-allowed' ? 'Allow the microphone for this site, or type below.' : 'Voice stopped. Tap the mic again, or type below.');
+    r.onerror = (e) => setProblem(e.error === 'not-allowed' ? 'Allow the microphone for this site, or type below.'
+      : e.error === 'language-not-supported' ? 'This phone cannot listen in Khmer. Switch to English or type.'
+        : 'Voice stopped. Tap the mic again, or type below.');
     r.onend = () => { setListening(false); setInterim(''); };
     rec.current = r;
     setProblem(null);
     try { r.start(); setListening(true); } catch { setProblem('Voice could not start. Type below instead.'); }
   };
 
-  const addTyped = () => { if (typed.trim()) { onText(typed); setTyped(''); } };
+  const addTyped = () => { if (typed.trim()) { capture(typed); setTyped(''); } };
+  const ticked = pieces.filter((p) => p.on && p.text.trim());
+  const sendTicked = () => {
+    if (listening) rec.current?.stop();
+    for (const p of ticked) onText(p.text);
+    setPieces((list) => list.filter((p) => !p.on));
+    setEditing(null);
+  };
 
   return (
-    <Card className="space-y-3 text-center">
+    <Card className="space-y-3">
+      <div className="flex justify-end gap-1">
+        {(['en', 'km'] as const).map((l) => (
+          <button key={l} type="button" onClick={() => chooseLang(l)}
+            className={`min-h-8 rounded-full px-3 text-xs font-bold ${lang === l ? 'bg-neutral-900 text-white' : 'border bg-white'}`}>
+            {l === 'en' ? 'EN' : 'ខ្មែរ'}
+          </button>
+        ))}
+      </div>
       <button type="button" onClick={toggle} aria-label={listening ? 'Stop listening' : 'Start listening'}
         className={`mx-auto flex h-24 w-24 items-center justify-center rounded-full text-white shadow-lg ring-8 ${listening ? 'animate-pulse bg-red-600 ring-red-200' : 'bg-red-700 ring-red-100'} ${supported ? '' : 'opacity-60'}`}>
         {supported ? <Mic className="size-10" /> : <MicOff className="size-10" />}
       </button>
-      <p className="text-base font-bold">{listening ? 'Listening… tap to stop' : prompt}</p>
-      <p className="text-sm italic text-neutral-500">{interim ? `“${interim}”` : example}</p>
-      {problem && <p className="text-sm text-rose-700">{problem}</p>}
+      <div className="text-center">
+        <p className="text-base font-bold">{listening ? (lang === 'km' ? 'កំពុងស្តាប់… Listening, tap to stop' : 'Listening… tap to stop') : prompt}</p>
+        <p className="text-sm italic text-neutral-500">{interim ? `“${interim}”` : lang === 'km' ? '“សាច់គោ ពីរ គីឡូ បួនម៉ឺនរៀល … ក្រូចឆ្មា ៥០ ដុំ”' : example}</p>
+        {problem && <p className="text-sm text-rose-700">{problem}</p>}
+      </div>
+
+      {pieces.length > 0 && (
+        <div className="space-y-1 rounded-xl border border-dashed border-neutral-300 p-2 text-left">
+          <p className="px-1 text-xs font-bold uppercase tracking-wide text-neutral-500">Check, then add</p>
+          {pieces.map((p) => (
+            <div key={p.id} className={`flex items-center gap-2 rounded-lg px-1 ${p.on ? '' : 'opacity-50'}`}>
+              <input type="checkbox" className="size-6 shrink-0" checked={p.on} aria-label="Use this line"
+                onChange={(e) => setPieces((list) => list.map((x) => (x.id === p.id ? { ...x, on: e.target.checked } : x)))} />
+              {editing === p.id ? (
+                <input autoFocus value={p.text} onBlur={() => setEditing(null)} onKeyDown={(e) => { if (e.key === 'Enter') setEditing(null); }}
+                  onChange={(e) => setPieces((list) => list.map((x) => (x.id === p.id ? { ...x, text: e.target.value } : x)))}
+                  className="h-11 w-full rounded-lg border bg-white px-2 text-base" />
+              ) : (
+                <button type="button" onClick={() => setEditing(p.id)} className={`min-h-11 flex-1 text-left text-base ${p.on ? '' : 'line-through'}`}>{p.text}</button>
+              )}
+              <button type="button" aria-label="Delete line" onClick={() => setPieces((list) => list.filter((x) => x.id !== p.id))}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-xl text-neutral-500">×</button>
+            </div>
+          ))}
+          <div className="grid grid-cols-[1fr_2fr] gap-2 pt-1">
+            <button type="button" onClick={() => setPieces([])} className="min-h-11 rounded-xl border bg-white text-sm font-semibold">Clear</button>
+            <button type="button" disabled={ticked.length === 0} onClick={sendTicked}
+              className="min-h-11 rounded-xl bg-emerald-700 text-base font-semibold text-white disabled:opacity-40">
+              Add {ticked.length} line{ticked.length === 1 ? '' : 's'}
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="flex gap-2">
         <input value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') addTyped(); }}
-          placeholder="Or type: beef 2 kg 40000" className="h-12 w-full rounded-xl border bg-white px-3 text-base" />
+          placeholder={lang === 'km' ? 'ឬវាយ: សាច់គោ ២ គីឡូ ៤០០០០' : 'Or type: beef 2 kg 40000'} className="h-12 w-full rounded-xl border bg-white px-3 text-base" />
         <button type="button" onClick={addTyped} className="h-12 shrink-0 rounded-xl bg-neutral-900 px-4 font-semibold text-white">Add</button>
       </div>
     </Card>

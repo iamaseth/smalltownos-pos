@@ -208,7 +208,7 @@ export function MarketOther({ me, onDone, onBack }: { me: Me; onDone: () => void
         </>
       ) : (
         <>
-          <MicCard prompt="Say what it is and the price" example="“wifi USB adapter, 15 dollars”" onText={hearOther} />
+          <MicCard single prompt="Say what it is and the price" example="“wifi USB adapter, 15 dollars”" onText={hearOther} />
           <Card tone={description ? 'green' : 'plain'} className="space-y-2">
             <input className={inputClass} placeholder="What was it?" value={description}
               onChange={(e) => { setDescription(e.target.value); if (!typeManual) setType(guessExpenseType(e.target.value)); }} />

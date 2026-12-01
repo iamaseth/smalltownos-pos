@@ -235,6 +235,15 @@ async function main(): Promise<void> {
     assertEqualOrThrow(splitSpoken('beef 2 kg 40,000 ... lime 50 pieces 5,000 ... ice 2 dollars').length, 3, 'pauses split the lines');
     assertEqualOrThrow(splitSpoken('chicken five kilo, uh, fish three').length, 3, 'commas split the lines but not 40,000');
 
+    const km = parseSpokenLine('សាច់គោពីរគីឡូបួនម៉ឺនរៀល');
+    assertOrThrow(km.name === 'សាច់គោ' && km.quantity === 2 && km.unit === 'kg' && km.priceMinor === 40000 && km.currency === 'KHR', 'Khmer without spaces: beef 2 kg 40,000 riel');
+    const kmDigits = parseSpokenLine('ក្រូចឆ្មា ៥០ ដុំ ៥០០០ រៀល');
+    assertOrThrow(kmDigits.quantity === 50 && kmDigits.unit === 'each' && kmDigits.priceMinor === 5000, 'Khmer digits and ដុំ (pieces)');
+    assertEqualOrThrow(parseSpokenLine('ទឹកកក ២ ថង់ ២ ដុល្លារ').priceMinor, 200, 'ដុល្លារ is dollars');
+    assertEqualOrThrow(parseSpokenLine('ស្ករ ពីរពាន់ប្រាំរយរៀល').priceMinor, 2500, 'ពីរពាន់ប្រាំរយ is 2,500');
+    assertEqualOrThrow(parseSpokenLine('អឺ').name, '', 'Khmer filler is ignored');
+    assertEqualOrThrow(splitSpoken('សាច់គោ ពីរ គីឡូ។ ក្រូចឆ្មា ៥០ ដុំ').length, 2, '។ splits Khmer lines');
+
     console.log('\n─── list for the phone ───');
     const listed = (await api(baseUrl, '/api/purchasing/orders?status=received', { headers: K })).data.orders.find((o: any) => o.number === 'P-0001');
     assertOrThrow(listed.created_by_role === 'chef' && /Cambodian beef 3 kg/.test(listed.items_summary) && listed.usual_vendor_name === 'Chhay Market', 'list shows who (Kitchen), the items and the usual vendor');

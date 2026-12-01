@@ -79,7 +79,15 @@ const NUMBER_WORDS: Record<string, number> = {
   eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19,
   twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, half: 0.5,
 };
-const MULTIPLIERS: Record<string, number> = { hundred: 100, thousand: 1000, k: 1000 };
+const KHMER_NUMBERS: Record<string, number> = {
+  'សូន្យ': 0, 'មួយ': 1, 'ពីរ': 2, 'បី': 3, 'បួន': 4, 'ប្រាំ': 5, 'ប្រាំមួយ': 6, 'ប្រាំពីរ': 7, 'ប្រាំបី': 8, 'ប្រាំបួន': 9,
+  'ដប់': 10, 'ម្ភៃ': 20, 'សាមសិប': 30, 'សែសិប': 40, 'ហាសិប': 50, 'ហុកសិប': 60, 'ចិតសិប': 70, 'ប៉ែតសិប': 80, 'កៅសិប': 90, 'កន្លះ': 0.5,
+};
+Object.assign(NUMBER_WORDS, KHMER_NUMBERS);
+const MULTIPLIERS: Record<string, number> = {
+  hundred: 100, thousand: 1000, k: 1000, million: 1_000_000,
+  'រយ': 100, 'ពាន់': 1000, 'ម៉ឺន': 10_000, 'សែន': 100_000, 'លាន': 1_000_000,
+};
 const UNIT_WORDS: Record<string, string> = {
   kg: 'kg', kgs: 'kg', kilo: 'kg', kilos: 'kg', kilogram: 'kg', kilograms: 'kg',
   g: 'g', gram: 'g', grams: 'g', gr: 'g',
@@ -88,8 +96,29 @@ const UNIT_WORDS: Record<string, string> = {
   piece: 'each', pieces: 'each', pcs: 'each', pc: 'each', each: 'each', bag: 'each', bags: 'each', bottle: 'each', bottles: 'each',
   bunch: 'each', bunches: 'each', can: 'each', cans: 'each', tray: 'each', trays: 'each',
   case: 'pack', cases: 'pack', box: 'pack', boxes: 'pack', pack: 'pack', packs: 'pack', carton: 'pack', cartons: 'pack', crate: 'pack', crates: 'pack',
+  'គីឡូក្រាម': 'kg', 'គីឡូ': 'kg', 'ក្រាម': 'g', 'មីលីលីត្រ': 'ml', 'លីត្រ': 'l',
+  'ដុំ': 'each', 'គ្រាប់': 'each', 'ក្បាល': 'each', 'ថង់': 'each', 'ដប': 'each', 'កំប៉ុង': 'each', 'ចង្កោម': 'each', 'ផ្លែ': 'each', 'បាច់': 'each',
+  'កញ្ចប់': 'pack', 'ការ៉ុង': 'pack', 'កេស': 'pack', 'ប្រអប់': 'pack',
 };
-const FILLER = new Set(['uh', 'um', 'umm', 'er', 'erm', 'ah', 'eh', 'hmm', 'and', 'please', 'the', 'of', 'some', 'okay', 'ok', 'also', 'like', 'then', 'need', 'want', 'buy', 'bought', 'for', 'at', 'is', 'it', 'was']);
+const KHMER_RIEL = 'រៀល';
+const KHMER_DOLLAR = 'ដុល្លារ';
+const KHMER_FILLER = ['អឺ', 'អា', 'ហើយ', 'និង', 'សុំ', 'ទិញ', 'យក', 'បាន', 'ចង់'];
+/** Khmer is written without spaces: put spaces around numbers, units, money words and filler so they can be read. */
+const KHMER_KEYWORDS = [...Object.keys(KHMER_NUMBERS), 'រយ', 'ពាន់', 'ម៉ឺន', 'សែន', 'លាន', KHMER_RIEL, KHMER_DOLLAR, ...KHMER_FILLER,
+  'គីឡូក្រាម', 'គីឡូ', 'ក្រាម', 'មីលីលីត្រ', 'លីត្រ', 'ដុំ', 'គ្រាប់', 'ក្បាល', 'ថង់', 'ដប', 'កំប៉ុង', 'ចង្កោម', 'ផ្លែ', 'បាច់', 'កញ្ចប់', 'ការ៉ុង', 'កេស', 'ប្រអប់']
+  .sort((a, b) => b.length - a.length);
+const KHMER_SPLIT = new RegExp(`(${KHMER_KEYWORDS.join('|')})`, 'g');
+const KHMER_DIGITS = '០១២៣៤៥៦៧៨៩';
+
+export function normalizeKhmer(text: string): string {
+  return text
+    .replace(/[០-៩]/g, (d) => String(KHMER_DIGITS.indexOf(d)))
+    .replace(KHMER_SPLIT, ' $1 ')
+    .replace(/([\u1780-\u17FF])(\d)/g, '$1 $2').replace(/(\d)([\u1780-\u17FF])/g, '$1 $2')
+    .replace(new RegExp(KHMER_RIEL, 'g'), 'riel').replace(new RegExp(KHMER_DOLLAR, 'g'), 'dollar')
+    .replace(/\s+/g, ' ').trim();
+}
+const FILLER = new Set([...KHMER_FILLER, 'uh', 'um', 'umm', 'er', 'erm', 'ah', 'eh', 'hmm', 'and', 'please', 'the', 'of', 'some', 'okay', 'ok', 'also', 'like', 'then', 'need', 'want', 'buy', 'bought', 'for', 'at', 'is', 'it', 'was']);
 
 export interface ParsedLine {
   /** What was named, e.g. "beef". Empty when only filler was heard. */
@@ -103,10 +132,10 @@ export interface ParsedLine {
   currency: PurchaseCurrency | null;
 }
 
-type Token = { num: number; text: string } | { word: string; text: string };
+type Token = { num: number; text: string; big?: boolean } | { word: string; text: string };
 
 function tokenize(text: string): Token[] {
-  const raw = text.normalize('NFC')
+  const raw = normalizeKhmer(text.normalize('NFC'))
     .replace(/(\d),(\d{3})/g, '$1$2').replace(/(\d),(\d{3})/g, '$1$2')
     .replace(/\$\s*(\d)/g, '$1 dollar ').replace(/(\d)\s*\$/g, '$1 dollar ')
     .replace(/(\d)\s*៛/g, '$1 riel ').replace(/៛\s*(\d)/g, '$1 riel ')
@@ -120,7 +149,14 @@ function tokenize(text: string): Token[] {
     if ((lower === 'a' || lower === 'an')) { tokens.push({ num: 1, text: t }); continue; }
     if (lower in MULTIPLIERS) {
       const last = tokens[tokens.length - 1];
-      if (last && 'num' in last) { last.num *= MULTIPLIERS[lower]; last.text += ` ${t}`; continue; }
+      if (last && 'num' in last) {
+        const before = tokens[tokens.length - 2];
+        // "two thousand five hundred": 2000 then 5×100 → 2500
+        if (before && 'num' in before && before.big && before.num > last.num * MULTIPLIERS[lower]) {
+          before.num += last.num * MULTIPLIERS[lower]; before.text += ` ${last.text} ${t}`; tokens.pop(); continue;
+        }
+        last.num *= MULTIPLIERS[lower]; last.text += ` ${t}`; last.big = true; continue;
+      }
     }
     tokens.push({ word: lower, text: t });
   }
@@ -129,6 +165,10 @@ function tokenize(text: string): Token[] {
   for (const t of tokens) {
     const prev = merged[merged.length - 1];
     if ('num' in t && prev && 'num' in prev && prev.num >= 20 && prev.num < 100 && prev.num % 10 === 0 && t.num < 10 && Number.isInteger(t.num)) {
+      prev.num += t.num; prev.text += ` ${t.text}`; continue;
+    }
+    // "forty thousand five" / "ពីរពាន់ប្រាំរយ" leftovers: a small number right after a big one is part of it
+    if ('num' in t && prev && 'num' in prev && prev.big && !t.big && t.num < 100 && Number.isInteger(t.num) && prev.num >= 1000) {
       prev.num += t.num; prev.text += ` ${t.text}`; continue;
     }
     merged.push(t);
@@ -178,5 +218,5 @@ export function parseSpokenLine(text: string): ParsedLine {
 
 /** Splits what was said into lines at pauses written as "...", "…", ", " or new lines. */
 export function splitSpoken(text: string): string[] {
-  return text.split(/\s*(?:\.{2,}|…|\n|;|,\s+(?=\D)|\bnext\b)\s*/i).map((s) => s.trim()).filter(Boolean);
+  return text.split(/\s*(?:\.{2,}|…|\n|;|។|,\s+(?=\D)|\bnext\b)\s*/i).map((s) => s.trim()).filter(Boolean);
 }
