@@ -333,7 +333,7 @@ async function main() {
   const ownedRefundPay = await request(app).post(`/api/bills/${ownedRefundBill}/payment`)
     .set('Authorization', `Bearer ${cashierToken}`).send({ method: 'cash', amount: 50 });
   assert(ownedRefundPay.status === 200, 'refund fixture bill settles');
-  const ownedRefundPayload = { bill_id: ownedRefundBill, amount: 10, method: 'cash', approver_id: 'owner-sess', override_pin: '1234' };
+  const ownedRefundPayload = { bill_id: ownedRefundBill, amount: 10, method: 'cash', reason: 'Cash session refund test', approver_id: 'owner-sess', override_pin: '1234' };
   const ownedRefund = await request(app).post('/api/refunds')
     .set('Authorization', `Bearer ${ownedOwnerToken}`)
     .set('Idempotency-Key', 'cash-session-refund-replay')
