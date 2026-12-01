@@ -822,28 +822,26 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
             )}
 
 
-            {!bill.split_group_id && (
-              <CouponPicker bill={bill} money={(value) => currencyFmt(value)} onBillUpdate={onBillUpdate} />
-            )}
-
-            {/* BackStreet: Discount and Free side by side, like the table popup. Free only while
-                nothing is paid and no discount is on the bill. */}
+            {/* Keep coupon, discount, and free actions together on one row. */}
             {(() => {
               const canDiscountHere = !bill.split_group_id && discountMode !== 'none' && !String(bill.discount_reason || '').startsWith('Coupon ');
               const canFreeHere = !bill.split_group_id && !(Number(bill.paid_amount) > 0) && !(Number(bill.discount_amount) > 0);
               if (!canDiscountHere && !canFreeHere) return null;
               return (
-                <div className="grid grid-cols-2 gap-2">
+                <div className="flex gap-2">
+                  {!bill.split_group_id && (
+                    <CouponPicker bill={bill} money={(value) => currencyFmt(value)} onBillUpdate={onBillUpdate} />
+                  )}
                   {canDiscountHere ? (
                     <button type="button" onClick={() => { setShowFree(false); setShowDiscount((open) => !open); }} aria-expanded={showDiscount}
-                      style={toneStyle('discount')} className={`inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border-2 px-3 text-base font-bold hover:brightness-125 ${showDiscount ? 'ring-2 ring-offset-1 ring-purple-400' : ''}`}>
+                      style={toneStyle('discount')} className={`inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl border-2 px-3 text-base font-bold hover:brightness-125 ${showDiscount ? 'ring-2 ring-offset-1 ring-purple-400' : ''}`}>
                       <Percent size={16} />
                       {Number(bill.discount_amount) > 0 ? `${t('discount')}: -${currencyFmt(Number(bill.discount_amount))}` : t('discount')}
                     </button>
                   ) : <span />}
                   {canFreeHere ? (
                     <button type="button" onClick={() => { setShowDiscount(false); setShowFree((open) => !open); }} aria-expanded={showFree}
-                      style={toneStyle('free')} className={`inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border-2 px-3 text-base font-bold hover:brightness-125 ${showFree ? 'ring-2 ring-offset-1 ring-pink-400' : ''}`}>
+                      style={toneStyle('free')} className={`inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl border-2 px-3 text-base font-bold hover:brightness-125 ${showFree ? 'ring-2 ring-offset-1 ring-pink-400' : ''}`}>
                       <Gift size={16} /> Free
                     </button>
                   ) : <span />}
