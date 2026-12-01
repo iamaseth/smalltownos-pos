@@ -1355,7 +1355,9 @@ router.get('/cashier', requirePermission('cash.shifts.view'), (req: Request, res
     const sessionRaw = req.query.session_id;
     const sessionId = sessionRaw == null || sessionRaw === '' ? null : Number(sessionRaw);
     if (sessionId != null && (!Number.isInteger(sessionId) || sessionId <= 0)) return res.status(400).json({ error: 'session_id must be a shift number' });
-    res.json(buildCashierReport({ startDate, endDate, sessionId }));
+    const report = buildCashierReport({ startDate, endDate, sessionId });
+    if (!hasPermission(String((req as any).user.userId), 'refunds.view')) report.refunds = [];
+    res.json(report);
   } catch (error) { sendReportError(res, error); }
 });
 
