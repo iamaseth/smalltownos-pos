@@ -2,7 +2,7 @@ import { dayBoundsInTimezone, getDatabase, getSettingValue, now, tenantBusinessD
 import { tenantTimezone } from '../routes/cash-closures';
 import { expectedByCurrency, MATCH_TOLERANCE_USD_CENTS, shiftRate } from '../routes/cash-handover';
 import type {
-  DailyReportData, ReportAdjustmentRow, ReportDayCash, ReportDiscountRow, ReportOrderRow, ReportPaymentRow, ReportQtyRow, ReportSales, ReportShiftRow, ReportSpentRow, ReportTableRow, ShiftReportData,
+  DailyReportData, ReportAdjustmentRow, ReportDayCash, ReportDiscountRow, ReportOrderRow, ReportPaymentRow, ReportQtyRow, ReportRefundRow, ReportSales, ReportShiftRow, ReportSpentRow, ReportTableRow, ReportVoidRow, ShiftReportData,
 } from '../../shared/print/shift-report-text';
 
 type Db = ReturnType<typeof getDatabase>;
@@ -310,6 +310,71 @@ function adjustmentsFor(db: Db, w: Window): ReportAdjustmentRow[] {
   });
 }
 
+function refundsFor(db: Db, w: Window): ReportRefundRow[] {
+  const sessionFilter = w.sessionId != null
+    ? '(r.cash_session_id = ? OR (r.cash_session_id IS NULL AND datetime(r.created_at) >= datetime(?) AND datetime(r.created_at) < datetime(?)))'
+    : '(datetime(r.created_at) >= datetime(?) AND datetime(r.created_at) < datetime(?))';
+  const params = w.sessionId != null ? [w.sessionId, w.start, w.end] : [w.start, w.end];
+  const rows = db.prepare(`
+    SELECT r.created_at, r.amount_cents, r.method, r.reason, b.bill_number, o.tab_name, o.type,
+      t.number AS table_number, oi.product_name, req.name AS requester, app.name AS approver
+    FROM refunds r
+    JOIN bills b ON b.id = r.bill_id
+    JOIN orders o ON o.id = b.order_id
+    LEFT JOIN order_items oi ON oi.id = r.order_item_id
+    LEFT JOIN tables t ON t.id = o.table_id
+    LEFT JOIN users req ON req.id = r.created_by
+    LEFT JOIN users app ON app.id = r.approved_by
+    WHERE ${sessionFilter}
+    ORDER BY datetime(r.created_at), r.id
+  `).all(...params) as {
+    created_at: string; amount_cents: number; method: string; reason: string | null; bill_number: string;
+    tab_name: string | null; type: string; table_number: string | null; product_name: string | null;
+    requester: string | null; approver: string | null;
+  }[];
+  return rows.map((r) => ({
+    at: r.created_at, label: tableKey({ table_number: r.table_number, tab_name: r.tab_name, type: r.type } as OrderRow),
+    billNumber: r.bill_number, product: r.product_name || 'Whole bill', amountCents: Number(r.amount_cents || 0),
+    method: r.method, reason: r.reason, requestedBy: r.requester ?? '—', approvedBy: r.approver,
+  }));
+}
+
+function voidsFor(db: Db, w: Window): ReportVoidRow[] {
+  const itemVoids = adjustmentsFor(db, w).filter((row) => row.kind === 'void').map((row): ReportVoidRow => ({
+    kind: 'item', at: row.at, label: row.label, product: row.product, qty: row.qty, amountCents: row.amountCents,
+    requestedBy: row.requestedBy, approvedBy: row.approvedBy, reason: row.reason, note: row.note,
+  }));
+  const rows = db.prepare(`
+    SELECT a.created_at, a.details_json, o.tab_name, o.type, o.order_number, o.cancellation_reason,
+      COALESCE((SELECT SUM(bill.total) FROM bills bill WHERE bill.order_id = o.id), o.total) AS total, t.number AS table_number,
+      req.name AS requester, app.name AS approver
+    FROM order_audit_log a
+    JOIN orders o ON o.id = a.order_id
+    LEFT JOIN tables t ON t.id = o.table_id
+    LEFT JOIN users req ON req.id = a.actor_user_id
+    LEFT JOIN users app ON app.id = json_extract(a.details_json, '$.approved_by')
+    WHERE a.action = 'status_changed' AND a.order_item_id IS NULL
+      AND json_extract(a.details_json, '$.to') = 'cancelled'
+      AND datetime(a.created_at) >= datetime(?) AND datetime(a.created_at) < datetime(?)
+    ORDER BY datetime(a.created_at), a.id
+  `).all(w.start, w.end) as {
+    created_at: string; details_json: string | null; tab_name: string | null; type: string; order_number: string;
+    cancellation_reason: string | null; total: number; table_number: string | null; requester: string | null; approver: string | null;
+  }[];
+  const orderVoids = rows.map((r): ReportVoidRow => {
+    let details: Record<string, string> = {};
+    try { details = JSON.parse(r.details_json || '{}'); } catch { details = {}; }
+    return {
+      kind: 'order', at: r.created_at,
+      label: tableKey({ table_number: r.table_number, tab_name: r.tab_name, type: r.type } as OrderRow),
+      product: `Entire order · ${r.order_number}`, qty: 1, amountCents: cents(r.total),
+      requestedBy: r.requester ?? '—', approvedBy: r.approver,
+      reason: r.cancellation_reason || details.reason || null, note: null,
+    };
+  });
+  return [...itemVoids, ...orderVoids].sort((a, b) => a.at.localeCompare(b.at));
+}
+
 export interface OrderDetail {
   id: number; orderNumber: string; label: string; status: string; paymentStatus: string; cashier: string; createdAt: string; paidAt: string | null;
   totalCents: number; discountCents: number; timezone: string;
@@ -559,6 +624,8 @@ export interface CashierReportData {
   unpaid: { count: number; totalCents: number; labels: string[] };
   /** Deleted (voided / removed) and free (comp) items in the window, with who asked and approved. */
   adjustments: ReportAdjustmentRow[];
+  voids: ReportVoidRow[];
+  refunds: ReportRefundRow[];
   discounts: ReportDiscountRow[];
   cash: { openingUsdCents: number; expectedUsdCents: number; countedUsdCents: number | null; differenceUsdCents: number | null; openingKhrRiel: number; expectedKhrRiel: number; countedKhrRiel: number | null; differenceKhrRiel: number | null; shiftsCounted: number; shiftsTotal: number };
 }
@@ -652,6 +719,8 @@ export function buildCashierReport(input: { startDate: string; endDate: string; 
     tickets: orderRows(db, orders, (o) => sessions.find((x) => o.created_at >= x.opened_at && (!x.closed_at || o.created_at <= x.closed_at))?.id ?? null),
     unpaid: unpaidSummary(orders),
     adjustments: adjustmentsFor(db, w),
+    voids: voidsFor(db, w),
+    refunds: refundsFor(db, w),
     discounts: discountsFor(db, w),
     cash: {
       ...cash,

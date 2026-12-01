@@ -108,37 +108,37 @@ async function main() {
     // ── Role gating ──────────────────────────────────────────────────────
     const { bill: gatedBill } = await newPaidBill('prod-refund');
     const gated = await api(baseUrl, '/api/refunds', {
-      method: 'POST', body: { bill_id: gatedBill.id, amount: 100, method: 'cash', override_pin: '1234' }, headers: forbiddenAuth,
+      method: 'POST', body: { reason: 'Test refund reason', bill_id: gatedBill.id, amount: 100, method: 'cash', override_pin: '1234' }, headers: forbiddenAuth,
     });
     assertEqual(gated.status, 403, 'a chef cannot create a refund');
     const cashierGated = await api(baseUrl, '/api/refunds', {
-      method: 'POST', body: { bill_id: gatedBill.id, amount: 100, method: 'cash', override_pin: '1234' }, headers: cashierAuth,
+      method: 'POST', body: { reason: 'Test refund reason', bill_id: gatedBill.id, amount: 100, method: 'cash', override_pin: '1234' }, headers: cashierAuth,
     });
     assertEqual(cashierGated.status, 403, 'a cashier cannot initiate a refund even with an owner or manager PIN');
 
     // ── PIN approval: missing (no budget cost) ─────────────────────────────
     const noPinBill = await newPaidBill('prod-refund');
     const missingApprover = await api(baseUrl, '/api/refunds', {
-      method: 'POST', body: { bill_id: noPinBill.bill.id, amount: 100, method: 'cash', override_pin: '1234' }, headers: ownerAuth,
+      method: 'POST', body: { reason: 'Test refund reason', bill_id: noPinBill.bill.id, amount: 100, method: 'cash', override_pin: '1234' }, headers: ownerAuth,
     });
     assertEqual(missingApprover.status, 400, 'a refund without an approver id is rejected');
     assertEqual(missingApprover.data.code, 'APPROVER_REQUIRED', 'missing approver returns a stable error code');
 
     const noPin = await api(baseUrl, '/api/refunds', {
-      method: 'POST', body: { bill_id: noPinBill.bill.id, amount: 100, method: 'cash' }, headers: ownerAuth,
+      method: 'POST', body: { reason: 'Test refund reason', bill_id: noPinBill.bill.id, amount: 100, method: 'cash' }, headers: ownerAuth,
     });
     assertEqual(noPin.status, 400, 'a refund without override_pin is rejected');
     assertEqual(noPin.data.code, 'APPROVER_REQUIRED', 'missing approver is reported before PIN validation');
 
     const conflictingApproverIds = await api(baseUrl, '/api/refunds', {
-      method: 'POST', body: { bill_id: noPinBill.bill.id, amount: 100, method: 'cash', override_pin: '1234', approver_id: managerId, manager_id: ownerId }, headers: ownerAuth,
+      method: 'POST', body: { reason: 'Test refund reason', bill_id: noPinBill.bill.id, amount: 100, method: 'cash', override_pin: '1234', approver_id: managerId, manager_id: ownerId }, headers: ownerAuth,
     });
     assertEqual(conflictingApproverIds.status, 400, 'conflicting approver ids are rejected');
 
     // This is budget point 1: the manager PIN must not be accepted for a
     // different selected owner, even though the manager has a valid PIN.
     const selectedOwnerFallback = await api(baseUrl, '/api/refunds', {
-      method: 'POST', body: { bill_id: noPinBill.bill.id, amount: 100, method: 'cash', override_pin: '1234', approver_id: ownerId }, headers: ownerAuth,
+      method: 'POST', body: { reason: 'Test refund reason', bill_id: noPinBill.bill.id, amount: 100, method: 'cash', override_pin: '1234', approver_id: ownerId }, headers: ownerAuth,
     });
     assertEqual(selectedOwnerFallback.status, 403, 'a PIN is never attributed to a different selected approver');
 
@@ -171,19 +171,19 @@ async function main() {
     const overBill = await newPaidBill('prod-refund');
     const overshoot = await api(baseUrl, '/api/refunds', {
       method: 'POST',
-      body: { bill_id: overBill.bill.id, amount: (Number(overBill.bill.paid_amount) + 0.01).toFixed(2), method: 'cash', override_pin: '1234', manager_id: managerId },
+      body: { reason: 'Test refund reason', bill_id: overBill.bill.id, amount: (Number(overBill.bill.paid_amount) + 0.01).toFixed(2), method: 'cash', override_pin: '1234', manager_id: managerId },
       headers: ownerAuth,
     });
     assertEqual(overshoot.status, 400, 'a refund exceeding the paid amount is rejected');
     const exact = await api(baseUrl, '/api/refunds', {
       method: 'POST',
-      body: { bill_id: overBill.bill.id, amount: overBill.bill.paid_amount, method: 'cash', override_pin: '1234', manager_id: managerId },
+      body: { reason: 'Test refund reason', bill_id: overBill.bill.id, amount: overBill.bill.paid_amount, method: 'cash', override_pin: '1234', manager_id: managerId },
       headers: ownerAuth,
     });
     assertEqual(exact.status, 201, 'a refund exactly equal to the paid amount is accepted');
     assertEqual(exact.data.bill.payment_status, 'refunded', 'refunding exactly the paid amount marks the bill refunded');
     const noBalanceLeft = await api(baseUrl, '/api/refunds', {
-      method: 'POST', body: { bill_id: overBill.bill.id, amount: 1, method: 'cash', override_pin: '1234', manager_id: managerId }, headers: ownerAuth,
+      method: 'POST', body: { reason: 'Test refund reason', bill_id: overBill.bill.id, amount: 1, method: 'cash', override_pin: '1234', manager_id: managerId }, headers: ownerAuth,
     });
     assertEqual(noBalanceLeft.status, 400, 'a further refund on a fully refunded bill is rejected before touching the PIN budget');
 
@@ -198,7 +198,7 @@ async function main() {
     db.prepare("UPDATE orders SET created_at = datetime('now', '-2 days') WHERE id = ?").run(expiredBill.order.id);
     const expiredRefund = await api(baseUrl, '/api/refunds', {
       method: 'POST',
-      body: { bill_id: expiredBill.bill.id, amount: expiredBill.bill.paid_amount, method: 'cash', override_pin: '1234', manager_id: managerId },
+      body: { reason: 'Test refund reason', bill_id: expiredBill.bill.id, amount: expiredBill.bill.paid_amount, method: 'cash', override_pin: '1234', manager_id: managerId },
       headers: ownerAuth,
     });
     assertEqual(expiredRefund.status, 409, 'a refund on an order from a prior business day is rejected');
@@ -213,7 +213,7 @@ async function main() {
     const salesBeforePartialRefund = await api(baseUrl, '/api/reports/daily-stats', { headers: ownerAuth });
     const partialAmount = (Number(partialBill.bill.paid_amount) * 0.4).toFixed(2);
     const partial = await api(baseUrl, '/api/refunds', {
-      method: 'POST', body: { bill_id: partialBill.bill.id, amount: partialAmount, method: 'cash', override_pin: '1234', manager_id: managerId }, headers: ownerAuth,
+      method: 'POST', body: { reason: 'Test refund reason', bill_id: partialBill.bill.id, amount: partialAmount, method: 'cash', override_pin: '1234', manager_id: managerId }, headers: ownerAuth,
     });
     assertEqual(partial.status, 201, 'a partial refund is accepted');
     assertEqual(partial.data.bill.payment_status, 'partially_refunded', 'a partial refund marks the bill partially_refunded');
@@ -251,7 +251,7 @@ async function main() {
     const managerMonthly = await api(baseUrl, '/api/reports/financial-summary?start_date=2025-01-01&end_date=2025-01-31', { headers: managerAuth });
     assertEqual(managerMonthly.status, 403, 'monthly refund audit remains owner-only');
     const overRemainder = await api(baseUrl, '/api/refunds', {
-      method: 'POST', body: { bill_id: partialBill.bill.id, amount: partialBill.bill.paid_amount, method: 'cash', override_pin: '1234', manager_id: managerId }, headers: ownerAuth,
+      method: 'POST', body: { reason: 'Test refund reason', bill_id: partialBill.bill.id, amount: partialBill.bill.paid_amount, method: 'cash', override_pin: '1234', manager_id: managerId }, headers: ownerAuth,
     });
     assertEqual(overRemainder.status, 400, 'a refund exceeding the remaining refundable balance is rejected');
 
@@ -263,7 +263,7 @@ async function main() {
 
     // ── Bill not found (no budget cost) ─────────────────────────────────────
     const notFound = await api(baseUrl, '/api/refunds', {
-      method: 'POST', body: { bill_id: 999999999, amount: 10, method: 'cash', override_pin: '1234', manager_id: managerId }, headers: ownerAuth,
+      method: 'POST', body: { reason: 'Test refund reason', bill_id: 999999999, amount: 10, method: 'cash', override_pin: '1234', manager_id: managerId }, headers: ownerAuth,
     });
     assertEqual(notFound.status, 404, 'a refund against a non-existent bill returns 404');
 
@@ -288,7 +288,7 @@ async function main() {
     assertEqual(splitChecks.status, 201, 'split-refund fixture creates two guest checks');
     const partialAllocationRefund = await api(baseUrl, '/api/refunds', {
       method: 'POST',
-      body: { bill_id: splitChecks.data.bills[0].id, order_item_id: splitItem.id, method: 'cash', override_pin: '1234', manager_id: managerId },
+      body: { reason: 'Test refund reason', bill_id: splitChecks.data.bills[0].id, order_item_id: splitItem.id, method: 'cash', override_pin: '1234', manager_id: managerId },
       headers: ownerAuth,
     });
     assertEqual(partialAllocationRefund.status, 409, 'a split check cannot refund an order item it owns only partially');
@@ -302,7 +302,7 @@ async function main() {
     db.prepare("UPDATE order_items SET status = 'ready' WHERE id = ?").run(itemRow.id);
     const itemRefund = await api(baseUrl, '/api/refunds', {
       method: 'POST',
-      body: { bill_id: invItem.bill.id, order_item_id: itemRow.id, method: 'cash', override_pin: '1234', manager_id: managerId },
+      body: { reason: 'Test refund reason', bill_id: invItem.bill.id, order_item_id: itemRow.id, method: 'cash', override_pin: '1234', manager_id: managerId },
       headers: ownerAuth,
     });
     assertEqual(itemRefund.status, 201, 'an item-level refund on a ready item is accepted');
@@ -317,14 +317,14 @@ async function main() {
     assertEqual(mirroredRow.total, -itemRow.total, 'the mirrored row negates the original total');
 
     const doubleRefund = await api(baseUrl, '/api/refunds', {
-      method: 'POST', body: { bill_id: invItem.bill.id, order_item_id: itemRow.id, method: 'cash', override_pin: '1234', manager_id: managerId }, headers: ownerAuth,
+      method: 'POST', body: { reason: 'Test refund reason', bill_id: invItem.bill.id, order_item_id: itemRow.id, method: 'cash', override_pin: '1234', manager_id: managerId }, headers: ownerAuth,
     });
     assertEqual(doubleRefund.status, 409, 'refunding an already-refunded item is rejected before touching the PIN budget');
 
     // ── Rate limiting: the shared PIN budget above is now exhausted ────────
     const sixthAttempt = await api(baseUrl, '/api/refunds', {
       method: 'POST',
-      body: { bill_id: noPinBill.bill.id, amount: 100, method: 'cash', override_pin: '1234', manager_id: managerId },
+      body: { reason: 'Test refund reason', bill_id: noPinBill.bill.id, amount: 100, method: 'cash', override_pin: '1234', manager_id: managerId },
       headers: ownerAuth,
     });
     assertEqual(sixthAttempt.status, 429, 'the 6th refund call reaching PIN approval is throttled regardless of a correct PIN');

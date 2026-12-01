@@ -16,6 +16,7 @@ import { buildDailySalesExportDataset } from '../services/daily-sales-export';
 import { buildCashierReport, buildDailyReport, buildOrderDetail, buildShiftReport } from '../services/shift-report';
 import { sendItemSalesNow, sendPrintoutNow } from '../services/telegram';
 import { buildUsageReport } from '../services/usage-report';
+import { addDays, buildSuggestedOrder } from '../services/suggested-order';
 import { buildItemSalesReport, itemSalesCsv, itemSalesFilename, itemSalesXlsx, validateItemSalesRange } from '../services/item-sales-report';
 import {
   dailySalesExportFilename,
@@ -1307,6 +1308,22 @@ router.get('/usage', requirePermission('reports.financial.view'), (req: Request,
   }
 });
 
+/** Suggested order: the last N full business days of sales × recipes (Drafts too), for `cover` days. Read-only. */
+router.get('/suggested-order', requirePermission('reports.financial.view'), (req: Request, res: Response) => {
+  try {
+    const today = reportToday();
+    const days = Math.min(Math.max(Math.round(Number(req.query.days) || 7), 1), 60);
+    const cover = Math.min(Math.max(Number(req.query.cover) || 1, 0.5), 30);
+    const area = req.query.area === 'kitchen' || req.query.area === 'bar' ? req.query.area : null;
+    const from = addDays(today, -days);
+    const to = addDays(today, -1);
+    res.json(buildSuggestedOrder(getDatabase(), { fromIso: reportDayBounds(from)[0], toIso: reportDayBounds(to)[1], from, to, days, cover, area }));
+  } catch (error) {
+    console.error('[API] Internal error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 function sendReportError(res: Response, error: unknown) {
   const statusCode = (error as { statusCode?: number }).statusCode;
   res.status(statusCode || 500).json({ error: statusCode ? (error as Error).message : 'Internal server error' });
@@ -1338,7 +1355,9 @@ router.get('/cashier', requirePermission('cash.shifts.view'), (req: Request, res
     const sessionRaw = req.query.session_id;
     const sessionId = sessionRaw == null || sessionRaw === '' ? null : Number(sessionRaw);
     if (sessionId != null && (!Number.isInteger(sessionId) || sessionId <= 0)) return res.status(400).json({ error: 'session_id must be a shift number' });
-    res.json(buildCashierReport({ startDate, endDate, sessionId }));
+    const report = buildCashierReport({ startDate, endDate, sessionId });
+    if (!hasPermission(String((req as any).user.userId), 'refunds.view')) report.refunds = [];
+    res.json(report);
   } catch (error) { sendReportError(res, error); }
 });
 

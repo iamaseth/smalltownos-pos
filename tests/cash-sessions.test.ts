@@ -333,7 +333,7 @@ async function main() {
   const ownedRefundPay = await request(app).post(`/api/bills/${ownedRefundBill}/payment`)
     .set('Authorization', `Bearer ${cashierToken}`).send({ method: 'cash', amount: 50 });
   assert(ownedRefundPay.status === 200, 'refund fixture bill settles');
-  const ownedRefundPayload = { bill_id: ownedRefundBill, amount: 10, method: 'cash', approver_id: 'owner-sess', override_pin: '1234' };
+  const ownedRefundPayload = { bill_id: ownedRefundBill, amount: 10, method: 'cash', reason: 'Cash session refund test', approver_id: 'owner-sess', override_pin: '1234' };
   const ownedRefund = await request(app).post('/api/refunds')
     .set('Authorization', `Bearer ${ownedOwnerToken}`)
     .set('Idempotency-Key', 'cash-session-refund-replay')
@@ -505,7 +505,7 @@ async function main() {
   backdateStoreActivity();
   const recentStaleRefund = await request(app).post('/api/refunds')
     .set('Authorization', `Bearer ${ownedOwnerToken}`)
-    .send({ bill_id: refundStaleBill, amount: 10, method: 'cash', approver_id: 'owner-sess', override_pin: '1234' });
+    .send({ bill_id: refundStaleBill, amount: 10, method: 'cash', reason: 'Stale session refund test', approver_id: 'owner-sess', override_pin: '1234' });
   assert(recentStaleRefund.status === 201, 'stale candidate receives a recent cash refund');
   const refundStaleBlocked = await request(app).post('/api/cash-sessions/open')
     .set('Authorization', `Bearer ${cashierToken}`).send({ opening_float_cents: 0 });
@@ -648,7 +648,7 @@ async function main() {
   const rfBillId = ciBill;
   const rfBlocked = await request(app).post('/api/refunds')
     .set('Authorization', `Bearer ${managerToken}`)
-    .send({ bill_id: rfBillId, amount: 10, method: 'cash', approver_id: 'manager-sess' });
+    .send({ bill_id: rfBillId, amount: 10, method: 'cash', reason: 'Cash session gate test', approver_id: 'manager-sess' });
   assert(rfBlocked.status === 409, 'enforcement on: cash refund without a session is 409');
   assert(/shift/i.test(String(rfBlocked.body?.error || '')), 'refund 409 names the missing open shift');
 

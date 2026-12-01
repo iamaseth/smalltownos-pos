@@ -349,6 +349,10 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
   };
 
   const handlePay = async (partial = false, exactCash = false) => {
+    if (showFree) {
+      toast.error('Free is selected. Finish the manager-approved $0 action above; no payment can be recorded here.');
+      return;
+    }
     const exactAmount = exactCash && cashIndex >= 0
       ? toDisplayUnit(remainingMinor / minorFactor).toFixed(Math.round(Math.log10(minorFactor)))
       : null;
@@ -818,28 +822,27 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
             )}
 
 
-            {!bill.split_group_id && (
-              <CouponPicker bill={bill} money={(value) => currencyFmt(value)} onBillUpdate={onBillUpdate} />
-            )}
-
-            {/* BackStreet: Discount and Free side by side, like the table popup. Free only while
-                nothing is paid and no discount is on the bill. */}
+            {/* Keep coupon, discount, and free actions together on one row. */}
             {(() => {
               const canDiscountHere = !bill.split_group_id && discountMode !== 'none' && !String(bill.discount_reason || '').startsWith('Coupon ');
               const canFreeHere = !bill.split_group_id && !(Number(bill.paid_amount) > 0) && !(Number(bill.discount_amount) > 0);
-              if (!canDiscountHere && !canFreeHere) return null;
+              const hasAppliedCoupon = String(bill.discount_reason || '').startsWith('Coupon ');
+              if (!canDiscountHere && !canFreeHere && !hasAppliedCoupon) return null;
               return (
-                <div className="grid grid-cols-2 gap-2">
+                <div className="flex gap-2">
+                  {!bill.split_group_id && (
+                    <CouponPicker bill={bill} money={(value) => currencyFmt(value)} onBillUpdate={onBillUpdate} />
+                  )}
                   {canDiscountHere ? (
                     <button type="button" onClick={() => { setShowFree(false); setShowDiscount((open) => !open); }} aria-expanded={showDiscount}
-                      style={toneStyle('discount')} className={`inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border-2 px-3 text-base font-bold hover:brightness-125 ${showDiscount ? 'ring-2 ring-offset-1 ring-purple-400' : ''}`}>
+                      style={toneStyle('discount')} className={`inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl border-2 px-3 text-base font-bold hover:brightness-125 ${showDiscount ? 'ring-2 ring-offset-1 ring-purple-400' : ''}`}>
                       <Percent size={16} />
                       {Number(bill.discount_amount) > 0 ? `${t('discount')}: -${currencyFmt(Number(bill.discount_amount))}` : t('discount')}
                     </button>
                   ) : <span />}
                   {canFreeHere ? (
                     <button type="button" onClick={() => { setShowDiscount(false); setShowFree((open) => !open); }} aria-expanded={showFree}
-                      style={toneStyle('free')} className={`inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border-2 px-3 text-base font-bold hover:brightness-125 ${showFree ? 'ring-2 ring-offset-1 ring-pink-400' : ''}`}>
+                      style={toneStyle('free')} className={`inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl border-2 px-3 text-base font-bold hover:brightness-125 ${showFree ? 'ring-2 ring-offset-1 ring-pink-400' : ''}`}>
                       <Gift size={16} /> Free
                     </button>
                   ) : <span />}
@@ -1046,11 +1049,13 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
                 onClick={() => {
                   void handlePay(false, canPayExactCash);
                 }}
-                disabled={processing || (!canPayExactCash && totalPaymentMinor < remainingMinor)}
+                disabled={showFree || processing || (!canPayExactCash && totalPaymentMinor < remainingMinor)}
                 className="flex min-h-16 w-full items-center justify-center gap-2 rounded-2xl bg-green-500 text-2xl font-black text-black hover:bg-green-400 disabled:bg-neutral-800 disabled:text-neutral-400"
               >
-                {processing
-                  ? t('processingPayment')
+                {showFree
+                  ? 'Free selected · payment locked'
+                  : processing
+                    ? t('processingPayment')
                   : canPayExactCash
                     ? <>{t('pay')} {currencyFmt(remaining)} <span className="text-lg font-bold">· exact cash</span></>
                     : totalPaymentMinor < remainingMinor
@@ -1058,7 +1063,7 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
                     : <>{t('pay')} {currencyFmt(remaining)} {paySubLabel && <span className="text-lg font-bold">{paySubLabel}</span>}</>}
               </button>
               {totalPaymentMinor > 0 && totalPaymentMinor < remainingMinor && (
-                <Button onClick={() => handlePay(true)} disabled={processing} variant="outline" className="w-full min-h-12 border-2 border-neutral-500 bg-neutral-900 text-base font-bold text-white hover:bg-neutral-800" size="lg">
+                <Button onClick={() => handlePay(true)} disabled={showFree || processing} variant="outline" className="w-full min-h-12 border-2 border-neutral-500 bg-neutral-900 text-base font-bold text-white hover:bg-neutral-800" size="lg">
                   Record part payment · {currencyFmt(totalPayment)} (keep bill open)
                 </Button>
               )}
