@@ -140,7 +140,7 @@ async function main() {
     // Attempt fractional refund in JPY -> Must fail with 400
     const failJpyRefund = await api(baseUrl, '/api/refunds', {
       method: 'POST',
-      body: {
+      body: { reason: 'Test refund reason',
         bill_id: jpyBillId,
         amount: 500.25,
         method: 'cash',
@@ -229,7 +229,7 @@ async function main() {
     // Process item refund in KWD for 1.255
     const successKwdRefund = await api(baseUrl, '/api/refunds', {
       method: 'POST',
-      body: {
+      body: { reason: 'Test refund reason',
         bill_id: kwdBillId,
         order_item_id: kwdOrderItem.id,
         amount: 1.255,
