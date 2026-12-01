@@ -1161,7 +1161,7 @@ router.patch('/:id/status', orderWriteRateLimit, requirePermission('orders.statu
         preparing: ['ready', 'served', 'completed', 'cancelled'],
         ready: ['served', 'completed', 'cancelled'],
         served: ['completed', 'cancelled'],
-        completed: [],
+        completed: ['cancelled'],
         cancelled: [],
       };
 
@@ -1180,6 +1180,15 @@ router.patch('/:id/status', orderWriteRateLimit, requirePermission('orders.statu
       const statusOrder = ['pending', 'preparing', 'ready', 'served', 'completed'];
       const currentStatusIndex = statusOrder.indexOf(currentOrder.status);
       const billRows = db.prepare('SELECT payment_status, paid_amount, balance FROM bills WHERE order_id = ?').all(req.params.id) as any[];
+      if (currentOrder.status === 'completed' && status === 'cancelled') {
+        const fullyReversed = billRows.every((bill) => (
+          bill.payment_status === 'refunded'
+          || (bill.payment_status === 'unpaid' && Number(bill.paid_amount || 0) === 0)
+        ));
+        if (!fullyReversed) {
+          throw Object.assign(new Error('Refund or reverse the payment before voiding a completed order'), { statusCode: 409 });
+        }
+      }
       const hasCollectedFunds = billRows.some((bill) => Number(bill.paid_amount || 0) > 0 && bill.payment_status !== 'refunded');
       const settledStatuses = ['paid', 'refunded', 'partially_refunded'];
       // BackStreet: a $0 bill that was never settled also needs a manager PIN to complete,

@@ -71,7 +71,11 @@ router.post('/', requirePermission('refunds.initiate'), (req: Request, res: Resp
     } else if (orderItemId === null) {
       return res.status(400).json({ error: 'amount is required unless order_item_id is given' });
     }
-    if (typeof body.reason === 'string' && body.reason.length > MAX_REASON_LENGTH) {
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    if (!reason) {
+      return res.status(400).json({ error: 'A refund reason is required' });
+    }
+    if (reason.length > MAX_REASON_LENGTH) {
       return res.status(400).json({ error: 'reason is too long' });
     }
 
@@ -99,7 +103,7 @@ router.post('/', requirePermission('refunds.initiate'), (req: Request, res: Resp
       orderItemId,
       amountCents,
       method: body.method,
-      reason: body.reason ?? null,
+      reason,
       shiftId: body.shift_id ?? null,
       overridePin: body.override_pin,
       approverId: selectedApproverId,

@@ -212,6 +212,7 @@ export default function RefundModal({ order, bills, onClose, onRefunded }: Props
     !!effectiveBill &&
     approverIdForRefund.trim().length > 0 &&
     approverIdForRefund === approverId &&
+    reason.trim().length > 0 &&
     overridePin.trim().length > 0 &&
     method &&
     amountValue > 0 &&
@@ -373,11 +374,17 @@ export default function RefundModal({ order, bills, onClose, onRefunded }: Props
 
           <div>
             <label htmlFor="refundReason" className="block text-sm font-medium text-foreground mb-1">
-              {tCommon('reasonOptional')}
+              Reason (required)
             </label>
             <input
               id="refundReason"
+              name="refund-reason"
               type="text"
+              autoComplete="off"
+              required
+              aria-required="true"
+              data-1p-ignore
+              data-lpignore="true"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"

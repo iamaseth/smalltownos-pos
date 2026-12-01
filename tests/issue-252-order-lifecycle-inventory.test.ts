@@ -234,11 +234,12 @@ async function main() {
     assertEqual(compToPrep.status, 400, 'completed -> preparing rejected');
 
     const compToCancel = await api(baseUrl, `/api/orders/${fwdId}/status`, { method: 'PATCH', headers: authHeader, body: { status: 'cancelled', override_pin: '1234' } });
-    assertEqual(compToCancel.status, 400, 'completed -> cancelled rejected even with a valid PIN');
+    assertEqual(compToCancel.status, 200, 'completed unpaid -> cancelled is allowed with manager approval');
+    assertEqual(db.prepare('SELECT status FROM orders WHERE id = ?').get(fwdId).status, 'cancelled', 'approved completed-order void persists cancelled');
 
     const sameComp = await api(baseUrl, `/api/orders/${fwdId}/status`, { method: 'PATCH', headers: authHeader, body: { status: 'completed' } });
-    assertEqual(sameComp.status, 200, 'completed -> completed is idempotent 200');
-    assertEqual(db.prepare('SELECT status FROM orders WHERE id = ?').get(fwdId).status, 'completed', 'terminal transitions leave completed state intact');
+    assertEqual(sameComp.status, 400, 'cancelled order cannot return to completed');
+    assertEqual(db.prepare('SELECT status FROM orders WHERE id = ?').get(fwdId).status, 'cancelled', 'terminal transitions leave cancelled state intact');
 
     // Cancellation supported from every active state (pending, preparing, ready, served)
     for (const activeState of ['pending', 'preparing', 'ready', 'served']) {
