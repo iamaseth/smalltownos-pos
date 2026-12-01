@@ -72,7 +72,8 @@ export default function CouponPicker({ bill, money, onBillUpdate }: {
         {state.applied && <span className="shrink-0 tabular-nums">−{money(state.applied.amount)}</span>}
       </button>
       {open && (
-        <div role="region" aria-label="Available coupons" className="absolute left-0 top-full z-[120] mt-2 max-h-[60vh] w-[min(28rem,calc(100vw-2rem))] space-y-2 overflow-y-auto rounded-xl border-2 border-neutral-600 bg-neutral-950 p-3 text-white shadow-2xl">
+        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4">
+          <div role="dialog" aria-modal="true" aria-label="Available coupons" className="max-h-[85dvh] w-full max-w-lg space-y-2 overflow-y-auto rounded-xl border-2 border-neutral-600 bg-neutral-950 p-4 text-white shadow-2xl">
           <div className="flex items-center justify-between">
             <p className="flex items-center gap-1.5 text-sm font-bold"><Ticket size={16} /> Coupons</p>
             <button type="button" aria-label="Close coupons" onClick={() => setOpen(false)} className="rounded-lg p-1.5 hover:bg-neutral-800"><X size={16} /></button>
@@ -119,6 +120,7 @@ export default function CouponPicker({ bill, money, onBillUpdate }: {
               )}
             </div>
           ))}
+          </div>
         </div>
       )}
     </div>
