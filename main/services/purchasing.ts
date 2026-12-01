@@ -1,5 +1,6 @@
 import { randomBytes } from 'crypto';
-import { getDatabase, getSettingValue, now, withTxn } from '../db';
+import { dayBoundsInTimezone, getDatabase, getSettingValue, localDateInTimezone, now, tenantBusinessDayStartTime, withTxn } from '../db';
+import { resolveRegionalSnapshot } from '../countries';
 import { createSupply, getSupply, receiveDelivery, type DeliveryLineInput, type SupplyRecord } from './supplies';
 import { convertQuantity, isSupplyUnit, roundQuantity } from './units';
 import { getOpenSession } from './shift-session-gate';
@@ -774,4 +775,114 @@ export function listCategories(db: Db) {
 export function setSupplyCategory(db: Db, supplyId: string, category: unknown): void {
   try { getSupply(db, supplyId); } catch { throw new PurchasingError(404, 'Item not found'); }
   db.prepare('UPDATE supplies SET category = ?, updated_at = ? WHERE id = ?').run(text(category, 'category', 80), now(), supplyId);
+}
+
+/* ── suggested order from sales ───────────────────────────────────────── */
+
+/** Top menu groups that belong to the bar. Everything else is the kitchen's. */
+const BAR_MENU = /(beer|drink|spirit|wine|cocktail|liquor|bar\b|coffee|tea\b|juice|shake|soft|water)/i;
+
+export interface Suggestion {
+  supply_id: string; name: string; name_km: string | null; base_unit: string; pack_size: number | null;
+  usual_vendor_id: string | null; usual_vendor_name: string | null; needs_review: number;
+  area: 'kitchen' | 'bar' | 'both'; order_unit: string; per_day: number; suggested: number; estimate: boolean;
+}
+
+function addDays(date: string, delta: number): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
+}
+
+/**
+ * What the menu used, from sales and recipes (Draft recipes too: they are only used to estimate here and never
+ * change stock). Average per day over the last `days` full business days, times `cover` days, rounded up to
+ * whole pieces or half kilos/litres.
+ */
+export function suggestFromSales(db: Db, options: { days?: unknown; cover?: unknown; area?: unknown } = {}) {
+  const days = Math.min(Math.max(Math.round(Number(options.days) || 7), 1), 60);
+  const cover = Math.min(Math.max(Number(options.cover) || 1, 0.5), 30);
+  const area = options.area === 'kitchen' || options.area === 'bar' ? options.area : null;
+  let tz = 'Asia/Phnom_Penh';
+  try {
+    tz = resolveRegionalSnapshot({
+      country: getSettingValue('country') ?? undefined,
+      currency: getSettingValue('currency') ?? undefined,
+      timezone: getSettingValue('timezone') ?? undefined,
+    }).timezone || tz;
+  } catch { /* fall back to Cambodia */ }
+  const startTime = tenantBusinessDayStartTime(db);
+  const today = localDateInTimezone(new Date(), tz, startTime);
+  const fromDate = addDays(today, -days);
+  const [windowStart] = dayBoundsInTimezone(fromDate, tz, startTime);
+  const [windowEnd] = dayBoundsInTimezone(today, tz, startTime);
+
+  const rows = db.prepare(`
+    SELECT ri.supply_id, ri.unit, COALESCE(pc.name, c.name, '') AS menu_group,
+      SUM(oi.quantity * ri.quantity / COALESCE(NULLIF(r.yield_quantity, 0), 1)) AS used, MAX(r.is_active) AS any_active
+    FROM order_items oi
+    JOIN orders o ON o.id = oi.order_id
+    JOIN products p ON p.id = oi.product_id
+    LEFT JOIN categories c ON c.id = p.category_id
+    LEFT JOIN categories pc ON pc.id = c.parent_id
+    JOIN recipes r ON r.product_id = oi.product_id
+    JOIN recipe_items ri ON ri.recipe_id = r.id AND ri.supply_id IS NOT NULL
+    WHERE oi.created_at >= ? AND oi.created_at < ?
+      AND oi.voided_at IS NULL AND COALESCE(oi.status, '') <> 'cancelled' AND COALESCE(o.status, '') <> 'cancelled'
+    GROUP BY ri.supply_id, ri.unit, menu_group
+  `).all(windowStart, windowEnd) as Array<{ supply_id: string; unit: string; menu_group: string; used: number; any_active: number }>;
+
+  const supplies = new Map((db.prepare(`
+    SELECT s.id, s.name, s.name_km, s.base_unit, s.pack_size, s.vendor_id, v.name AS vendor_name, COALESCE(s.needs_review, 0) AS needs_review
+    FROM supplies s LEFT JOIN vendors v ON v.id = s.vendor_id AND v.deleted_at IS NULL
+    WHERE s.deleted_at IS NULL AND s.is_active = 1
+  `).all() as Array<{ id: string; name: string; name_km: string | null; base_unit: string; pack_size: number | null; vendor_id: string | null; vendor_name: string | null; needs_review: number }>)
+    .map((row) => [row.id, row]));
+
+  const totals = new Map<string, { used: number; bar: boolean; kitchen: boolean; active: boolean }>();
+  for (const row of rows) {
+    const supply = supplies.get(row.supply_id);
+    if (!supply) continue;
+    let used: number;
+    try { used = row.unit === supply.base_unit ? row.used : convertQuantity(row.used, row.unit, supply.base_unit); } catch { continue; }
+    const t = totals.get(row.supply_id) ?? { used: 0, bar: false, kitchen: false, active: false };
+    t.used += used;
+    if (BAR_MENU.test(row.menu_group)) t.bar = true; else t.kitchen = true;
+    if (row.any_active) t.active = true;
+    totals.set(row.supply_id, t);
+  }
+
+  const items: Suggestion[] = [];
+  for (const [id, t] of totals) {
+    const supply = supplies.get(id)!;
+    const where: Suggestion['area'] = t.bar && t.kitchen ? 'both' : t.bar ? 'bar' : 'kitchen';
+    if (area && where !== area && where !== 'both') continue;
+    const orderUnit = supply.base_unit === 'g' ? 'kg' : supply.base_unit === 'ml' ? 'l' : supply.base_unit;
+    const perDayBase = t.used / days;
+    const perDay = orderUnit === supply.base_unit ? perDayBase : convertQuantity(perDayBase, supply.base_unit, orderUnit);
+    const step = orderUnit === 'each' ? 1 : 0.5;
+    const need = perDay * cover;
+    if (!(need > 0)) continue;
+    items.push({
+      supply_id: id, name: supply.name, name_km: supply.name_km, base_unit: supply.base_unit, pack_size: supply.pack_size,
+      usual_vendor_id: supply.vendor_id, usual_vendor_name: supply.vendor_name, needs_review: supply.needs_review,
+      area: where, order_unit: orderUnit, per_day: Math.round(perDay * 100) / 100,
+      suggested: Math.max(step, Math.ceil(need / step - 1e-9) * step), estimate: !t.active,
+    });
+  }
+  const areaOrder = { kitchen: 0, bar: 1, both: 2 } as const;
+  items.sort((a, b) => (areaOrder[a.area] - areaOrder[b.area])
+    || (b.per_day * (b.order_unit === 'each' ? 0.1 : 1)) - (a.per_day * (a.order_unit === 'each' ? 0.1 : 1)));
+
+  const sold = db.prepare(`
+    SELECT COALESCE(SUM(oi.quantity), 0) AS units,
+      COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM recipes r WHERE r.product_id = oi.product_id) THEN oi.quantity ELSE 0 END), 0) AS covered
+    FROM order_items oi JOIN orders o ON o.id = oi.order_id
+    WHERE oi.created_at >= ? AND oi.created_at < ? AND oi.voided_at IS NULL AND COALESCE(oi.status, '') <> 'cancelled' AND COALESCE(o.status, '') <> 'cancelled'
+  `).get(windowStart, windowEnd) as { units: number; covered: number };
+  return {
+    days, cover, from: fromDate, to: addDays(today, -1), window_start: windowStart, window_end: windowEnd,
+    units_sold: sold.units, units_with_recipe: sold.covered,
+    coverage_percent: sold.units > 0 ? Math.round((100 * sold.covered) / sold.units) : null,
+    items,
+  };
 }

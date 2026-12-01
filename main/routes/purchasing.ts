@@ -20,6 +20,7 @@ import {
   rememberWord,
   searchPurchasableItems,
   setSupplyCategory,
+  suggestFromSales,
   tillCheck,
   updatePurchaseOrder,
   updatePurchasingVendor,
@@ -125,6 +126,10 @@ router.post('/other', requirePermission('purchasing.receive'), handle((req, res)
 router.post('/photos', anyPurchasing, handle((req, res) => {
   const body = req.body || {};
   res.status(201).json({ media: storeCashPhoto(getDatabase(), { kind: 'purchase_receipt', data: body.data, sessionId: null, userId: userId(req), idempotencyKey: null }) });
+}));
+
+router.get('/suggestions', anyPurchasing, handle((req, res) => {
+  res.json(suggestFromSales(getDatabase(), { days: req.query.days, cover: req.query.cover, area: req.query.area }));
 }));
 
 /* ── items ────────────────────────────────────────────────────────────── */

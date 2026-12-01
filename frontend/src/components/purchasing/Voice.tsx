@@ -249,10 +249,16 @@ export function useHeard(split = true, initial: Heard[] = []) {
     patch(h.key, matchTo(h, item));
   }, [patch]);
 
-  const addItem = useCallback((item: Item) => {
-    const parsed: ParsedLine = { name: item.name, quantity: null, unit: null, unitWord: null, priceMinor: null, currency: null };
+  const addItem = useCallback((item: Item, quantity?: number, unit?: string) => {
+    const parsed: ParsedLine = { name: item.name, quantity: quantity ?? null, unit: null, unitWord: null, priceMinor: null, currency: null };
     const key = nextKey.current++;
-    setHeard((list) => [...list, { key, said: item.name, parsed, state: 'matched', item, choices: [], quantity: '', unit: fitUnit(null, item.base_unit, Boolean(item.pack_size)), price: emptyMoney() }]);
+    const line: Heard = {
+      key, said: item.name, parsed, state: 'matched', item, choices: [], quantity: quantity ? String(quantity) : '',
+      unit: fitUnit(unit ?? null, item.base_unit, Boolean(item.pack_size)), price: emptyMoney(),
+    };
+    setHeard((list) => (quantity && list.some((h) => h.item?.id === item.id)
+      ? list.map((h) => (h.item?.id === item.id ? { ...h, quantity: String(quantity), unit: line.unit } : h))
+      : [...list, line]));
   }, []);
 
   const remove = useCallback((key: number) => setHeard((list) => list.filter((h) => h.key !== key)), []);

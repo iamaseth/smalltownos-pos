@@ -251,6 +251,39 @@ async function main(): Promise<void> {
     const orderedNotSent = await api(baseUrl, `/api/purchasing/orders/${saved.data.order.id}/ordered`, { method: 'POST', headers: K, body: {} });
     assertOrThrow(orderedNotSent.data.order.status === 'ordered' && orderedNotSent.data.order.sent_at === null, 'Save order → Ordered, not sent yet');
 
+    console.log('\n─── suggested order from sales ───');
+    db.prepare(`INSERT INTO categories (id, name, sort_order) VALUES ('c-food', 'FOOD', 1), ('c-drinks', 'DRINKS', 2)`).run();
+    db.prepare(`INSERT INTO categories (id, name, sort_order, parent_id) VALUES ('c-burgers', 'Burgers', 1, 'c-food'), ('c-beer', 'Beer', 1, 'c-drinks')`).run();
+    db.prepare(`INSERT INTO products (id, category_id, name, price, is_active, sort_order) VALUES ('p-burger', 'c-burgers', 'Burger', 6, 1, 1), ('p-angkor', 'c-beer', 'Angkor', 2, 1, 2), ('p-nothing', 'c-burgers', 'Fries', 2, 1, 3)`).run();
+    db.prepare(`INSERT INTO recipes (id, product_id, yield_quantity, is_active) VALUES ('r-burger', 'p-burger', 1, 0), ('r-angkor', 'p-angkor', 1, 1)`).run();
+    db.prepare(`INSERT INTO recipe_items (id, recipe_id, supply_id, quantity, unit) VALUES ('ri-1', 'r-burger', ?, 150, 'g'), ('ri-2', 'r-burger', ?, 1, 'each'), ('ri-3', 'r-angkor', ?, 1, 'each')`).run(beef.id, eggs.id, beer.id);
+    const sell = (product: string, qty: number, when: string, opts: { status?: string; voided?: boolean; orderStatus?: string } = {}) => {
+      const num = `S-${Math.random().toString(36).slice(2, 9)}`;
+      db.prepare(`INSERT INTO orders (order_number, type, status, subtotal, total, created_at, updated_at) VALUES (?, 'dine_in', ?, 0, 0, datetime('now', ?), datetime('now', ?))`).run(num, opts.orderStatus ?? 'completed', when, when);
+      const orderId = db.prepare('SELECT id FROM orders WHERE order_number = ?').get(num).id;
+      db.prepare(`INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity, subtotal, tax_amount, total, status, created_at, updated_at, voided_at)
+        VALUES (?, ?, ?, 1, ?, 1, 0, 1, ?, datetime('now', ?), datetime('now', ?), ?)`).run(orderId, product, product, qty, opts.status ?? 'served', when, when, opts.voided ? now() : null);
+    };
+    sell('p-burger', 20, '-2 days'); sell('p-burger', 15, '-4 days'); sell('p-angkor', 70, '-3 days'); sell('p-nothing', 35, '-3 days');
+    sell('p-burger', 100, '-3 days', { status: 'cancelled' }); sell('p-burger', 100, '-3 days', { voided: true });
+    sell('p-burger', 100, '-3 days', { orderStatus: 'cancelled' }); sell('p-burger', 100, '+0 seconds'); sell('p-burger', 100, '-20 days');
+    const sBeforeStock = [stock(db, beef.id), stock(db, eggs.id)];
+    const sug = await api(baseUrl, '/api/purchasing/suggestions?days=7&cover=2', { headers: K });
+    assertEqualOrThrow(sug.status, 200, 'kitchen can see suggestions');
+    const sBeef = sug.data.items.find((i: any) => i.supply_id === beef.id);
+    // 35 burgers × 150 g = 5.25 kg in 7 days → 0.75 kg a day → 1.5 kg for 2 days
+    assertOrThrow(sBeef && sBeef.per_day === 0.75 && sBeef.suggested === 1.5 && sBeef.order_unit === "kg", "beef from Draft burgers: 0.75 kg a day, 1.5 kg for 2 days");
+    assertOrThrow(sBeef.estimate === true && sBeef.area === 'kitchen', 'Draft recipe → marked estimate; burgers are kitchen');
+    const sEggs = sug.data.items.find((i: any) => i.supply_id === eggs.id);
+    assertEqualOrThrow(sEggs.suggested, 10, '35 eggs in 7 days → 5 a day → 10 for 2 days');
+    const sBeer = sug.data.items.find((i: any) => i.supply_id === beer.id);
+    assertOrThrow(sBeer.area === 'bar' && sBeer.estimate === false && sBeer.suggested === 20, 'Angkor: bar, approved recipe, 70/7×2 = 20');
+    assertOrThrow(sug.data.units_sold === 140 && sug.data.units_with_recipe === 105 && sug.data.coverage_percent === 75, 'cancelled, voided, today and old sales are left out; Fries has no recipe (75% covered)');
+    const kitchenOnly = await api(baseUrl, '/api/purchasing/suggestions?area=kitchen', { headers: K });
+    assertOrThrow(!kitchenOnly.data.items.some((i: any) => i.supply_id === beer.id), 'kitchen filter hides bar items');
+    assertOrThrow(stock(db, beef.id) === sBeforeStock[0] && stock(db, eggs.id) === sBeforeStock[1], 'suggestions never change stock');
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing/suggestions', { headers: C })).status, 403, 'cashier cannot see suggestions');
+
     console.log('\n─── nothing else changed ───');
     const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'purchase_%' ORDER BY name`).all().map((t: any) => t.name);
     assertOrThrow(['purchase_order_lines', 'purchase_orders', 'purchase_receipts', 'purchase_vendor_links', 'purchase_word_memory'].every((n) => tables.includes(n)), 'new tables exist next to purchase_receipts');

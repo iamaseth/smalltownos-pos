@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Check } from 'lucide-react';
+import { Check, TrendingUp } from 'lucide-react';
 import api from '@/lib/api';
 import {
-  Btn, Card, ItemSearch, Label, MoneyInput, PaidWith, Phone, PhotoBoxes, ReviewScreen, Stepper, VendorPicker, NewVendorScreen,
+  Btn, Card, ItemSearch, Label, MoneyInput, Pills, Segment, PaidWith, Phone, PhotoBoxes, ReviewScreen, Stepper, VendorPicker, NewVendorScreen,
   emptyMoney, errorText, inputClass, money, moneyMinor, nowText, timeText, totalsText, unitsFor, whoText,
-  type Me, type MoneyValue, type Order, type Photo, type Vendor,
+  type Item, type Me, type MoneyValue, type Order, type Photo, type Vendor,
 } from './common';
 import { AskSheet, MicCard, heardName, nextQuestion, useHeard, type Heard } from './Voice';
 
@@ -57,6 +57,95 @@ export async function sendOrder(id: number, via: 'telegram' | 'sms'): Promise<Or
 
 /* ── new order (voice or tap) ─────────────────────────────────────────── */
 
+/* ── suggested order from sales ───────────────────────────────────────── */
+
+interface Suggestion {
+  supply_id: string; name: string; name_km: string | null; base_unit: string; pack_size: number | null;
+  usual_vendor_id: string | null; usual_vendor_name: string | null; needs_review: number;
+  area: 'kitchen' | 'bar' | 'both'; order_unit: string; per_day: number; suggested: number; estimate: boolean;
+}
+interface SuggestResult { days: number; cover: number; from: string; to: string; coverage_percent: number | null; items: Suggestion[] }
+
+const COVER = [{ value: '1', label: 'Today' }, { value: '2', label: '2 days' }, { value: '3', label: '3 days' }, { value: '7', label: 'Week' }];
+
+/** One tap fills the order with what the last 7 days of sales used, by recipe. Staff untick or change amounts. */
+export function SalesFill({ me, onAdd, onClose }: { me: Me; onAdd: (rows: Array<{ item: Item; quantity: number; unit: string }>) => void; onClose: () => void }) {
+  const [area, setArea] = useState<'kitchen' | 'bar'>(me.role === 'bartender' || me.role === 'bar' ? 'bar' : 'kitchen');
+  const [cover, setCover] = useState('1');
+  const [data, setData] = useState<SuggestResult | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [off, setOff] = useState<Record<string, boolean>>({});
+  const [amount, setAmount] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let live = true;
+    api.get('/purchasing/suggestions', { params: { days: 7, cover, area } })
+      .then((res) => { if (live) { setData(res.data); setFailed(false); setAmount({}); } })
+      .catch(() => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [area, cover]);
+
+  const rows = (data?.items ?? []).filter((s) => s.area === area || s.area === 'both');
+  const ticked = rows.filter((s) => !off[s.supply_id]);
+  const qty = (s: Suggestion) => amount[s.supply_id] ?? String(s.suggested);
+
+  const add = () => {
+    onAdd(ticked.filter((s) => Number(qty(s)) > 0).map((s) => ({
+      item: {
+        id: s.supply_id, name: s.name, name_km: s.name_km, base_unit: s.base_unit, pack_size: s.pack_size, pack_label: null,
+        category: null, stock_quantity: 0, unit_cost: null, needs_review: s.needs_review, usual_vendor_id: s.usual_vendor_id, usual_vendor_name: s.usual_vendor_name,
+      },
+      quantity: Number(qty(s)), unit: s.order_unit,
+    })));
+  };
+
+  return (
+    <Card tone="yellow" className="space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="flex items-center gap-2 font-semibold text-amber-900"><TrendingUp size={18} /> Fill from sales</p>
+        <button type="button" className="text-sm underline" onClick={onClose}>Close</button>
+      </div>
+      <Segment value={area} onChange={(v) => { setArea(v); setOff({}); }} options={[{ value: 'kitchen', label: 'Kitchen' }, { value: 'bar', label: 'Bar' }]} />
+      <div className="space-y-1">
+        <span className="text-sm font-semibold">Enough for</span>
+        <Pills value={cover} onChange={setCover} options={COVER} />
+      </div>
+      <p className="text-xs text-amber-900">
+        Estimate: average use in the last 7 days{data ? ` (${data.from.slice(5)} to ${data.to.slice(5)})` : ''}, from the menu recipes.
+        Recipes are not checked by the kitchen yet. Look in the fridge and change amounts before ordering.
+        {data?.coverage_percent !== null && data?.coverage_percent !== undefined ? ` ${data.coverage_percent}% of items sold have a recipe.` : ''}
+      </p>
+      {failed && <p className="text-sm text-rose-700">Could not load the sales. Try again.</p>}
+      {!data && !failed && <p className="text-sm text-neutral-500">Adding up sales…</p>}
+      {data && rows.length === 0 && <p className="text-sm text-neutral-500">No sales with recipes in the last 7 days.</p>}
+      {rows.length > 0 && (
+        <div className="max-h-96 divide-y overflow-y-auto rounded-xl border bg-white">
+          {rows.map((s) => {
+            const on = !off[s.supply_id];
+            return (
+              <div key={s.supply_id} className={`flex items-center gap-2 px-3 py-2 ${on ? '' : 'opacity-40'}`}>
+                <button type="button" aria-label={on ? 'Leave out' : 'Include'} onClick={() => setOff({ ...off, [s.supply_id]: on })}
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border-2 ${on ? 'border-neutral-900 bg-neutral-900 text-white' : 'border-neutral-300'}`}>
+                  {on && <Check size={16} />}
+                </button>
+                <div className="min-w-0 flex-1">
+                  {s.name_km && <p className="truncate text-base font-semibold leading-tight">{s.name_km}</p>}
+                  <p className={`truncate leading-tight ${s.name_km ? 'text-xs text-neutral-500' : 'font-semibold'}`}>{s.name}</p>
+                  <p className="text-[11px] text-neutral-400">about {s.per_day} {s.order_unit === 'each' ? '' : s.order_unit} a day</p>
+                </div>
+                <input inputMode="decimal" className="h-10 w-16 rounded-lg border text-center text-base font-semibold" value={qty(s)}
+                  onChange={(e) => setAmount({ ...amount, [s.supply_id]: e.target.value })} />
+                <span className="w-7 text-sm text-neutral-500">{s.order_unit === 'each' ? '' : s.order_unit}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <Btn tone="black" className="w-full" disabled={ticked.length === 0} onClick={add}>Add {ticked.length} item{ticked.length === 1 ? '' : 's'} to the order</Btn>
+    </Card>
+  );
+}
+
 export function OrderForm({ me, initial, onSaved, onBack }: { me: Me; initial?: Order | null; onSaved: (o: Order) => void; onBack: () => void }) {
   const voice = useHeard(true, (initial?.lines ?? []).filter((l) => l.supply_id).map((l, i): Heard => ({
     key: 10_000 + i, said: l.description, state: 'matched',
@@ -69,6 +158,7 @@ export function OrderForm({ me, initial, onSaved, onBack }: { me: Me; initial?: 
   const [saving, setSaving] = useState(false);
 
   const [asking, setAsking] = useState(false);
+  const [fromSales, setFromSales] = useState(false);
   const question = asking ? nextQuestion(voice.heard, false) : null;
   const lines = voice.heard.filter((h) => h.state === 'matched' || h.state === 'new');
   const waiting = voice.heard.filter((h) => h.state === 'which' || h.state === 'looking');
@@ -126,6 +216,9 @@ export function OrderForm({ me, initial, onSaved, onBack }: { me: Me; initial?: 
           }}>Review</Btn>
         </div>
       )}>
+      {fromSales
+        ? <SalesFill me={me} onClose={() => setFromSales(false)} onAdd={(rows) => { rows.forEach((r) => voice.addItem(r.item, r.quantity, r.unit)); setFromSales(false); toast.success(`Added ${rows.length} items. Check the amounts.`); }} />
+        : <Btn className="w-full" onClick={() => setFromSales(true)}><span className="flex items-center justify-center gap-2"><TrendingUp size={18} /> Fill from sales</span></Btn>}
       <MicCard prompt="Say item and amount" example="“chicken five kilo … fish three … lemongrass two kilo”" onText={voice.addText} onAdded={() => setAsking(true)} />
       {question && (
         <AskSheet key={`${question.h.key}-${question.ask}`} question={question}
