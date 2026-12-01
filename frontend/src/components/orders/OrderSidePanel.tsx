@@ -54,6 +54,7 @@ export function OrderSidePanel({
   const items = (order.items || []).filter((i) => i.status !== 'void_adjustment');
   const kitchen = items.some((i) => i.status === 'pending') ? 'Waiting' : items.some((i) => ['preparing', 'ready'].includes(i.status)) ? 'Making' : 'Served';
   const editable = !paid && !cancelled && order.status !== 'completed';
+  const canCancelOrder = !paid && !cancelled;
   const btn = 'flex items-center justify-center gap-2 rounded-xl border border-border px-3 py-2.5 text-sm font-bold hover:bg-muted disabled:opacity-40';
 
   return (
@@ -113,13 +114,13 @@ export function OrderSidePanel({
           {!cancelled && <button type="button" className={btn} onClick={() => { onCustomer(); setMore(true); }}><UserRound className="size-4" /> Customer</button>}
         </div>
 
-        {(editable || onRefund) && (
+        {(editable || canCancelOrder || onRefund) && (
           <>
             <h3 className="mt-5 mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Problems</h3>
             <div className="grid grid-cols-2 gap-2">
               {editable && <button type="button" className={`${btn} border-violet-200 text-violet-700`} onClick={onComp}>🎁 Free an item</button>}
               {editable && <button type="button" className={`${btn} border-red-200 text-red-700`} onClick={onVoid}>🗑 Delete an item</button>}
-              {editable && <button type="button" className={`${btn} col-span-2 border-red-200 text-red-700`} onClick={onCancelOrder}>Cancel order</button>}
+              {canCancelOrder && <button type="button" className={`${btn} col-span-2 border-red-200 text-red-700`} onClick={onCancelOrder}>{order.status === 'completed' ? 'Void unpaid order' : 'Cancel order'}</button>}
               {onRefund && <button type="button" className={`${btn} col-span-2 border-red-200 text-red-700`} onClick={onRefund}>Refund</button>}
             </div>
           </>
