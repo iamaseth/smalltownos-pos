@@ -13,7 +13,8 @@ import { useFormatDate } from '@/hooks/useFormatDate';
 import { useFormatNumber } from '@/hooks/useFormatNumber';
 import { tenantCan } from '@/lib/permissions';
 import { parseCsv, downloadCsv } from '@/lib/csv-table';
-import VendorsTab, { VendorFields } from '@/components/inventory/VendorsTab';
+import Link from 'next/link';
+import { VendorFields } from '@/components/inventory/VendorsTab';
 import SupplyListings, { type SupplyListing } from '@/components/inventory/SupplyListings';
 import MenuItemEditor, { SUPPLY_UNITS, type SupplyUnit, type Recipe, type MenuProduct as Product, type MenuCategory as Category } from '@/components/products/MenuItemEditor';
 
@@ -902,7 +903,15 @@ export default function InventoryPage() {
           </div>
         </TabsContent>
         <TabsContent value="vendors">
-          <VendorsTab vendors={vendors} supplies={supplies.map((s) => ({ id: s.id, name: s.name }))} onChanged={refresh} onVendorsChanged={reloadVendors} />
+          <div className="rounded-xl border border-border bg-card p-6">
+            <h2 className="text-lg font-bold">Vendors and their catalogues have their own pages now</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Find them in the menu under Purchasing &amp; Inventory.</p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Link href="/vendors" className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Vendors</Link>
+              <Link href="/vendor-catalogues" className="rounded-lg border border-border px-4 py-2 text-sm font-semibold">Vendor Catalogues (import &amp; match)</Link>
+              <Link href="/purchase-orders" className="rounded-lg border border-border px-4 py-2 text-sm font-semibold">Purchase Orders</Link>
+            </div>
+          </div>
         </TabsContent>
       </Tabs>
 

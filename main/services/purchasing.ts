@@ -258,7 +258,7 @@ export function getPurchaseOrder(db: Db, id: number): PurchaseOrderView {
   return { ...rest, photos: parsed, lines };
 }
 
-export function listPurchaseOrders(db: Db, filters: { status?: unknown; kind?: unknown; limit?: unknown } = {}) {
+export function listPurchaseOrders(db: Db, filters: { status?: unknown; kind?: unknown; limit?: unknown; payment?: unknown; vendor_id?: unknown } = {}) {
   const where: string[] = [];
   const params: (string | number)[] = [];
   if (typeof filters.status === 'string' && filters.status) {
@@ -266,10 +266,14 @@ export function listPurchaseOrders(db: Db, filters: { status?: unknown; kind?: u
     if (statuses.length) { where.push(`o.status IN (${statuses.map(() => '?').join(',')})`); params.push(...statuses); }
   }
   if (filters.kind === 'order' || filters.kind === 'market' || filters.kind === 'other') { where.push('o.kind = ?'); params.push(filters.kind); }
+  if (typeof filters.vendor_id === 'string' && filters.vendor_id) { where.push('o.vendor_id = ?'); params.push(filters.vendor_id); }
+  if (filters.payment === 'unpaid' || filters.payment === 'paid') { where.push("o.status = 'received' AND o.payment_status = ?"); params.push(filters.payment); }
+  if (filters.payment === 'overdue') { where.push("o.status = 'received' AND o.payment_status = 'unpaid' AND o.due_date < ?"); params.push(new Date().toISOString().slice(0, 10)); }
   const limit = Math.min(Math.max(Number(filters.limit) || 100, 1), 500);
   return db.prepare(`
     SELECT o.id, o.number, o.kind, o.status, o.vendor_id, o.vendor_name, o.note, o.sent_via, o.sent_at, o.received_at,
       o.total_usd_cents, o.total_khr_riel, o.paid_with, o.created_at, u.name AS created_by_name, u.role AS created_by_role,
+      o.payment_status, o.due_date, o.paid_at, o.vendor_invoice_number, o.vendor_invoice_date, o.bill_total_minor, o.bill_currency,
       (SELECT COUNT(*) FROM purchase_order_lines l WHERE l.order_id = o.id) AS line_count,
       (SELECT GROUP_CONCAT(x.item, ' · ') FROM (
         SELECT l.description || CASE WHEN l.quantity IS NULL THEN '' ELSE ' ' || printf('%g', l.quantity) END

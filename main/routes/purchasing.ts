@@ -102,7 +102,7 @@ router.post('/understand', anyPurchasing, (req: Request, res: Response) => {
 /* ── orders ───────────────────────────────────────────────────────────── */
 
 router.get('/orders', anyPurchasing, handle((req, res) => {
-  res.json({ orders: listPurchaseOrders(getDatabase(), { status: req.query.status, kind: req.query.kind, limit: req.query.limit }) });
+  res.json({ orders: listPurchaseOrders(getDatabase(), { status: req.query.status, kind: req.query.kind, limit: req.query.limit, payment: req.query.payment, vendor_id: req.query.vendor_id }) });
 }));
 
 router.get('/orders/:id', anyPurchasing, handle((req, res) => {

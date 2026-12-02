@@ -32,6 +32,8 @@ const PAGE_PERMISSIONS = [
   ['/orders', 'orders.read'],
   ['/products', 'catalog.manage'],
   ['/inventory', 'inventory.view'],
+  ['/vendors', 'supplies.manage'],
+  ['/vendor-catalogues', 'supplies.manage'],
   ['/tables', 'tables.view'],
   ['/customers', 'customers.view'],
   ['/whatsapp', 'whatsapp.use'],
