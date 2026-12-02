@@ -6243,6 +6243,57 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    // Buyer-side fields learned from a supplier's own system (Chhay): credit
+    // terms and price tier per vendor, the vendor's invoice number/date, paid
+    // vs unpaid with a due date, free promo lines, delivery checks, and a
+    // history of catalogue price changes. Every column is new and nullable or
+    // defaulted, so existing rows and older code keep working.
+    version: 115,
+    name: 'add_vendor_terms_payments_and_price_history',
+    up: () => {
+      const addColumn = (table: string, name: string, definition: string) => {
+        if (!getColumns(db, table).includes(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+      };
+      addColumn('vendors', 'payment_terms_days', 'INTEGER DEFAULT NULL CHECK (payment_terms_days IS NULL OR payment_terms_days BETWEEN 0 AND 365)');
+      addColumn('vendors', 'price_tier', 'TEXT DEFAULT NULL');
+
+      addColumn('purchase_orders', 'vendor_invoice_number', 'TEXT DEFAULT NULL');
+      addColumn('purchase_orders', 'vendor_invoice_date', 'TEXT DEFAULT NULL');
+      addColumn('purchase_orders', 'payment_status', "TEXT DEFAULT NULL CHECK (payment_status IS NULL OR payment_status IN ('unpaid', 'paid'))");
+      addColumn('purchase_orders', 'due_date', 'TEXT DEFAULT NULL');
+      addColumn('purchase_orders', 'paid_at', 'TEXT DEFAULT NULL');
+      addColumn('purchase_orders', 'paid_by', 'TEXT DEFAULT NULL');
+      addColumn('purchase_orders', 'payment_photo', 'TEXT DEFAULT NULL');
+      addColumn('purchase_orders', 'delivery_note_number', 'TEXT DEFAULT NULL');
+      addColumn('purchase_orders', 'delivered_by', 'TEXT DEFAULT NULL');
+
+      addColumn('purchase_order_lines', 'catalog_item_id', 'TEXT DEFAULT NULL');
+      addColumn('purchase_order_lines', 'vendor_code', 'TEXT DEFAULT NULL');
+      addColumn('purchase_order_lines', 'is_free', 'INTEGER NOT NULL DEFAULT 0');
+      addColumn('purchase_order_lines', 'verified', 'INTEGER NOT NULL DEFAULT 0');
+      addColumn('purchase_order_lines', 'line_note', 'TEXT DEFAULT NULL');
+
+      // Orders already received and paid on the spot keep that meaning.
+      db.exec(`
+        UPDATE purchase_orders SET payment_status = 'paid', paid_at = COALESCE(paid_at, received_at)
+        WHERE payment_status IS NULL AND status = 'received' AND paid_with IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_purchase_orders_payment ON purchase_orders(payment_status, due_date);
+        CREATE TABLE IF NOT EXISTS vendor_price_history (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          catalog_item_id TEXT NOT NULL REFERENCES vendor_catalog_items(id),
+          vendor_id TEXT NOT NULL REFERENCES vendors(id),
+          old_price REAL,
+          new_price REAL,
+          old_retail_price REAL,
+          new_retail_price REAL,
+          source TEXT NOT NULL DEFAULT 'import',
+          changed_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_vendor_price_history_item ON vendor_price_history(catalog_item_id, changed_at);
+      `);
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {

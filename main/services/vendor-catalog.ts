@@ -281,10 +281,12 @@ function syncSupplyVendor(db: Db, supplyId: string, vendorId: string): void {
     best.packing ? best.packing.slice(0, 60) : null, unitCost, timestamp, timestamp);
   db.prepare(`
     UPDATE supplies SET
-      sku = COALESCE(sku, ?), barcode = COALESCE(barcode, ?), unit_cost = COALESCE(unit_cost, ?),
+      barcode = COALESCE(barcode, ?), unit_cost = COALESCE(unit_cost, ?),
       sell_price = COALESCE(sell_price, ?), vendor_id = COALESCE(vendor_id, ?), updated_at = ?
     WHERE id = ? AND deleted_at IS NULL
-  `).run(best.code, best.barcode, unitCost, best.retail_price, vendorId, timestamp, supplyId);
+  `).run(best.barcode, unitCost, best.retail_price, vendorId, timestamp, supplyId);
+  // The ingredient's own SKU is ours and never changes here; the vendor's code
+  // stays on that vendor's link (supply_vendors.vendor_sku, written above).
 }
 
 /** Adds new items and updates matched ones (by code, then barcode). Never deletes. */
@@ -340,6 +342,12 @@ export function importCatalog(db: Db, vendorId: string | null, rows: Array<Recor
         UPDATE vendor_catalog_items SET code = ?, barcode = ?, name = ?, category = ?, packing = ?, pack_size = ?, box_price = ?, retail_price = ?, is_active = 1, updated_at = ?
         WHERE id = ?
       `).run(next.code, next.barcode, next.name, next.category, next.packing, next.pack_size, next.box_price, next.retail_price, timestamp, existing.id);
+      if (vendorId && (next.box_price !== existing.box_price || next.retail_price !== existing.retail_price)) {
+        db.prepare(`
+          INSERT INTO vendor_price_history (catalog_item_id, vendor_id, old_price, new_price, old_retail_price, new_retail_price, source, changed_at)
+          VALUES (?, ?, ?, ?, ?, ?, 'import', ?)
+        `).run(existing.id, vendorId, existing.box_price, next.box_price, existing.retail_price, next.retail_price, timestamp);
+      }
       if (existing.supply_id && vendorId) syncSupplyVendor(db, existing.supply_id, vendorId);
     });
   };
@@ -407,7 +415,6 @@ export function linkCatalogItem(
         packSize: holds,
         packLabel: item.packing ? item.packing.slice(0, 60) : null,
         vendorId,
-        sku: item.code,
         barcode: item.barcode,
         sellPrice: item.retail_price,
         actorUserId: options.actorUserId,
@@ -536,13 +543,21 @@ export function suggestLinks(db: Db, vendorId: string): LinkSuggestion[] {
   const supplies = db.prepare('SELECT id, name, sku, barcode FROM supplies WHERE deleted_at IS NULL')
     .all() as Array<{ id: string; name: string; sku: string | null; barcode: string | null }>;
   const supplyTokens = supplies.map((supply) => ({ supply, tokens: nameTokens(supply.name) }));
+  // This vendor's own codes we already linked to an ingredient (kept on the vendor link, not in our SKU).
+  const vendorCodes = new Map<string, string>();
+  for (const row of db.prepare(`
+    SELECT sv.vendor_sku, sv.supply_id FROM supply_vendors sv JOIN supplies s ON s.id = sv.supply_id AND s.deleted_at IS NULL
+    WHERE sv.vendor_id = ? AND sv.vendor_sku IS NOT NULL AND sv.vendor_sku != ''
+  `).all(vendorId) as Array<{ vendor_sku: string; supply_id: string }>) vendorCodes.set(row.vendor_sku.toLowerCase(), row.supply_id);
   return items.map((item): LinkSuggestion => {
     const base = { item_id: item.id, item_name: item.name, item_code: item.code };
-    const exact = supplies.find((supply) => (item.code && supply.sku && supply.sku.toLowerCase() === item.code.toLowerCase())
-      || (item.barcode && supply.barcode && supply.barcode === item.barcode));
-    if (exact) {
-      return { ...base, kind: 'sure', reason: exact.barcode && exact.barcode === item.barcode ? 'barcode' : 'code', supply_id: exact.id, supply_name: exact.name, score: 1 };
-    }
+    const byBarcode = item.barcode ? supplies.find((supply) => supply.barcode && supply.barcode === item.barcode) : undefined;
+    if (byBarcode) return { ...base, kind: 'sure', reason: 'barcode', supply_id: byBarcode.id, supply_name: byBarcode.name, score: 1 };
+    const linkedBefore = item.code ? supplies.find((supply) => supply.id === vendorCodes.get(item.code!.toLowerCase())) : undefined;
+    if (linkedBefore) return { ...base, kind: 'sure', reason: 'vendor code', supply_id: linkedBefore.id, supply_name: linkedBefore.name, score: 1 };
+    // Our SKU and a vendor's code are separate lists, so an equal code is only a hint to check.
+    const sameCode = item.code ? supplies.find((supply) => supply.sku && supply.sku.toLowerCase() === item.code!.toLowerCase()) : undefined;
+    if (sameCode) return { ...base, kind: 'check', reason: 'same code as our SKU', supply_id: sameCode.id, supply_name: sameCode.name, score: 0.9 };
     const tokens = nameTokens(item.name);
     let best: { supply: typeof supplies[number]; score: number } | null = null;
     for (const candidate of supplyTokens) {
