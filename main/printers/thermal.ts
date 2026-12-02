@@ -1653,6 +1653,11 @@ function renderEscposLineTemplateV1(payload: any, profile: { columns: number; la
                 pushFinancialLines(financialRows(changeLabel, formatCurrency(tender.change, prefix, locale, trimDecimals, fractionDigits), cols, lang, capabilities));
               }
             }
+            const tip = optionalPaymentAmount(payment.tip_amount);
+            if (tip !== undefined && tip > 0) {
+              pushFinancialLines(financialRows('Tip', formatCurrency(tip, prefix, locale, trimDecimals, fractionDigits), cols, lang, capabilities));
+              pushFinancialLines(financialRows('Total paid', formatCurrency(amount + tip, prefix, locale, trimDecimals, fractionDigits), cols, lang, capabilities));
+            }
           }
         }
       }
