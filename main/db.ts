@@ -6187,6 +6187,40 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    version: 113,
+    name: 'add_vendor_catalogue_and_supply_codes',
+    up: () => {
+      const supplyColumns = getColumns(db, 'supplies');
+      if (!supplyColumns.includes('sku')) db.exec(`ALTER TABLE supplies ADD COLUMN sku TEXT DEFAULT NULL`);
+      if (!supplyColumns.includes('barcode')) db.exec(`ALTER TABLE supplies ADD COLUMN barcode TEXT DEFAULT NULL`);
+      if (!supplyColumns.includes('sell_price')) db.exec(`ALTER TABLE supplies ADD COLUMN sell_price REAL DEFAULT NULL`);
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_supplies_barcode ON supplies(barcode);
+        CREATE INDEX IF NOT EXISTS idx_supplies_sku ON supplies(sku COLLATE NOCASE);
+        CREATE TABLE IF NOT EXISTS vendor_catalog_items (
+          id TEXT PRIMARY KEY,
+          vendor_id TEXT NOT NULL REFERENCES vendors(id),
+          code TEXT,
+          barcode TEXT,
+          name TEXT NOT NULL,
+          category TEXT,
+          packing TEXT,
+          pack_size REAL,
+          box_price REAL,
+          retail_price REAL,
+          supply_id TEXT REFERENCES supplies(id),
+          is_active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_vendor_catalog_vendor ON vendor_catalog_items(vendor_id, name COLLATE NOCASE);
+        CREATE INDEX IF NOT EXISTS idx_vendor_catalog_code ON vendor_catalog_items(vendor_id, code COLLATE NOCASE);
+        CREATE INDEX IF NOT EXISTS idx_vendor_catalog_barcode ON vendor_catalog_items(vendor_id, barcode);
+        CREATE INDEX IF NOT EXISTS idx_vendor_catalog_supply ON vendor_catalog_items(supply_id);
+      `);
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {
