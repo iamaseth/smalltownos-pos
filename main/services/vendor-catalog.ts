@@ -60,7 +60,7 @@ const HEADER_ALIASES: Record<keyof CatalogRow, string[]> = {
   category: ['category', 'group', 'type'],
   packing: ['packing', 'pack', 'packaging'],
   pack_size: ['pack size', 'packs per box', 'units per box', 'qty per box', 'per box', 'box qty', 'units'],
-  box_price: ['retailer price usd', 'retailer price', 'box price', 'case price', 'wholesale price', 'price', 'cost', 'unit price', 'offer price usd', 'offer price'],
+  box_price: ['box price', 'case price', 'your price', 'retailer price usd', 'retailer price', 'wholesale price', 'price', 'cost', 'unit price', 'offer price usd', 'offer price'],
   retail_price: ['retail price usd', 'retail price', 'sell price', 'rrp'],
 };
 
@@ -80,13 +80,19 @@ function money(value: unknown): number | null {
   return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed * 10000) / 10000 : null;
 }
 
-/** "10 x 20" → 10, "24x330ml" → 24, "12" → 12. */
+/** "10 x 20" → 10, "24x330ml" → 24, "12" → 12; a single size like "75cl" or "5kg" is one item (null). */
 export function packSizeFromPacking(packing: string | null): number | null {
   if (!packing) return null;
-  const match = /^\s*(\d+(?:\.\d+)?)/.exec(packing);
+  const match = /^\s*(\d+(?:\.\d+)?)\s*(?:[x×*]|$)/i.exec(packing);
   if (!match) return null;
   const size = Number(match[1]);
   return size > 0 ? size : null;
+}
+
+/** Price of one item: the box price split over the items in it, or the price itself when it is sold singly. */
+export function itemPrice(boxPrice: number | null, packSize: number | null): number | null {
+  if (boxPrice === null) return null;
+  return packSize ? boxPrice / packSize : boxPrice;
 }
 
 /** Maps spreadsheet rows (any common header names) to catalogue rows. */
@@ -139,7 +145,7 @@ function findExisting(db: Db, vendorId: string, row: CatalogRow): CatalogItem | 
 /** Keeps a linked ingredient's vendor price in step with the catalogue box price. */
 function syncSupplyVendor(db: Db, item: CatalogItem): void {
   if (!item.supply_id) return;
-  const unitCost = item.box_price !== null && item.pack_size ? item.box_price / item.pack_size : null;
+  const unitCost = itemPrice(item.box_price, item.pack_size);
   const timestamp = now();
   db.prepare(`
     INSERT INTO supply_vendors (id, supply_id, vendor_id, vendor_item_name, vendor_sku, pack_size, pack_label, unit_cost, created_at, updated_at)
@@ -232,7 +238,10 @@ export function listCatalog(db: Db, vendorId: string, search?: string): CatalogI
     ORDER BY c.category COLLATE NOCASE, c.name COLLATE NOCASE
     LIMIT 2000
   `).all(vendorId, term, term, term, term) as CatalogItem[];
-  return rows.map((row) => ({ ...row, unit_price: row.box_price !== null && row.pack_size ? Math.round((row.box_price / row.pack_size) * 10000) / 10000 : null }));
+  return rows.map((row) => {
+    const unit = itemPrice(row.box_price, row.pack_size);
+    return { ...row, unit_price: unit === null ? null : Math.round(unit * 10000) / 10000 };
+  });
 }
 
 function getItem(db: Db, vendorId: string, itemId: string): CatalogItem {
@@ -253,7 +262,7 @@ export function linkCatalogItem(
   return withTxn(() => {
     let supplyId: string;
     if (options.create) {
-      const unitCost = item.box_price !== null && item.pack_size ? item.box_price / item.pack_size : null;
+      const unitCost = itemPrice(item.box_price, item.pack_size);
       const supply = createSupply(db, {
         name: item.name,
         baseUnit: 'each',

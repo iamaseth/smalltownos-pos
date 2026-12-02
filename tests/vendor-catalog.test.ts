@@ -31,6 +31,9 @@ async function main() {
     assertEqualOrThrow(packSizeFromPacking('10 x 20'), 10, 'packing "10 x 20" means 10 per box');
     assertEqualOrThrow(packSizeFromPacking('24x330ml'), 24, 'packing "24x330ml" means 24 per box');
     assertEqualOrThrow(packSizeFromPacking('loose'), null, 'packing without a number has no pack size');
+    assertEqualOrThrow(packSizeFromPacking('75cl'), null, 'a 75cl bottle is one item, not 75 per box');
+    assertEqualOrThrow(packSizeFromPacking('5kg'), null, 'a 5kg tin is one item');
+    assertEqualOrThrow(packSizeFromPacking('12'), 12, 'a plain number is items per box');
 
     const vendor = await api(baseUrl, '/api/vendors', { method: 'POST', body: { name: 'Chhay' }, headers: authHeader });
     assertEqualOrThrow(vendor.status, 201, 'vendor created');
@@ -101,6 +104,15 @@ async function main() {
     assertEqualOrThrow(xlsx.data.result.added, 1, 'Excel row added');
     const coke = db.prepare("SELECT * FROM vendor_catalog_items WHERE code = 'SD-033'").get() as any;
     assertOrThrow(coke && coke.box_price === 11.8 && coke.pack_size === 24, 'Excel row has box price and pack size');
+
+    const single = await api(baseUrl, `/api/vendors/${vendorId}/catalog/import`, { method: 'POST', body: { rows: [{ code: 'TV20', description: 'Terreta Vermouth', packing: '75cl', 'Box price': '11.00', retail_price_usd: '11.50' }] }, headers: authHeader });
+    assertEqualOrThrow(single.data.result.added, 1, 'single bottle added');
+    const vermouth = (await api(baseUrl, `/api/vendors/${vendorId}/catalog?search=TV20`, { headers: authHeader })).data.items[0];
+    assertEqualOrThrow(vermouth.pack_size, null, 'single bottle has no box size');
+    assertEqualOrThrow(vermouth.unit_price, 11, 'price per item of a single bottle is its own price');
+    assertEqualOrThrow(vermouth.box_price, 11, 'a "Box price" column wins over other price columns');
+    const added = await api(baseUrl, `/api/vendors/${vendorId}/catalog/${vermouth.id}/link`, { method: 'POST', body: { create: true }, headers: authHeader });
+    assertEqualOrThrow((db.prepare('SELECT unit_cost FROM supplies WHERE id = ?').get(added.data.item.supply_id) as any).unit_cost, 11, 'single bottle added as an ingredient costs its own price');
 
     const missing = await api(baseUrl, '/api/vendors/ven_missing/catalog', { headers: authHeader });
     assertEqualOrThrow(missing.status, 404, 'unknown vendor is a 404');
