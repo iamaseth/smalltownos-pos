@@ -66,6 +66,9 @@ router.post('/', requirePermission('supplies.manage'), (req: Request, res: Respo
       orderUpTo: body.order_up_to,
       vendorId: body.vendor_id,
       groupName: body.group_name,
+      sku: body.sku,
+      barcode: body.barcode,
+      sellPrice: body.sell_price,
       isActive: body.is_active,
       ingredientOnly: body.ingredient_only,
       actorUserId: actorId,
@@ -218,6 +221,9 @@ router.put('/:id', requirePermission('supplies.manage'), (req: Request, res: Res
       orderUpTo: body.order_up_to,
       vendorId: body.vendor_id,
       groupName: body.group_name,
+      sku: body.sku,
+      barcode: body.barcode,
+      sellPrice: body.sell_price,
     });
     res.json({ supply });
   } catch (error: unknown) {

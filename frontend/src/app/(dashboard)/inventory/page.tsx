@@ -13,6 +13,7 @@ import { useFormatDate } from '@/hooks/useFormatDate';
 import { useFormatNumber } from '@/hooks/useFormatNumber';
 import { tenantCan } from '@/lib/permissions';
 import { parseCsv, downloadCsv } from '@/lib/csv-table';
+import VendorsTab from '@/components/inventory/VendorsTab';
 import MenuItemEditor, { SUPPLY_UNITS, type SupplyUnit, type Recipe, type MenuProduct as Product, type MenuCategory as Category } from '@/components/products/MenuItemEditor';
 
 interface Supply {
@@ -31,6 +32,9 @@ interface Supply {
   group_name: string | null;
   ingredient_only: number;
   product_number: string | null;
+  sku?: string | null;
+  barcode?: string | null;
+  sell_price?: number | null;
   vendors?: SupplyVendor[];
   current_unit_cost?: number | null;
   next_unit_cost?: number | null;
@@ -100,6 +104,14 @@ interface DeliveryLine {
 const emptySupplyForm = {
   name: '', name_km: '', base_unit: 'each' as SupplyUnit, stock_quantity: '0', low_stock_threshold: '',
   unit_cost: '', pack_size: '', pack_label: '', pour_size: '', order_up_to: '', group_name: '', ingredient_only: false,
+  sku: '', barcode: '', sell_price: '', box_price: '',
+};
+
+const unitCostFromBox = (boxPrice: string, packSize: string): string | null => {
+  const box = Number(boxPrice);
+  const pack = Number(packSize);
+  if (boxPrice === '' || packSize === '' || !Number.isFinite(box) || !Number.isFinite(pack) || pack <= 0) return null;
+  return String(Math.round((box / pack) * 10000) / 10000);
 };
 
 const optionalNumber = (value: string) => (value === '' ? null : Number(value));
@@ -370,6 +382,10 @@ export default function InventoryPage() {
       order_up_to: s.order_up_to === null ? '' : String(s.order_up_to),
       group_name: s.group_name ?? '',
       ingredient_only: s.ingredient_only === 1,
+      sku: s.sku ?? '',
+      barcode: s.barcode ?? '',
+      sell_price: s.sell_price === null || s.sell_price === undefined ? '' : String(s.sell_price),
+      box_price: s.unit_cost !== null && s.pack_size ? String(Math.round(s.unit_cost * s.pack_size * 100) / 100) : '',
     });
     setShowSupplyForm(true);
   };
@@ -407,6 +423,9 @@ export default function InventoryPage() {
         order_up_to: optionalNumber(supplyForm.order_up_to),
         group_name: supplyForm.group_name.trim() || null,
         ingredient_only: supplyForm.ingredient_only,
+        sku: supplyForm.sku.trim() || null,
+        barcode: supplyForm.barcode.trim() || null,
+        sell_price: optionalNumber(supplyForm.sell_price),
       };
       if (editingSupply) {
         const saved = await api.put(`/supplies/${editingSupply.id}`, {
@@ -420,6 +439,9 @@ export default function InventoryPage() {
           order_up_to: payload.order_up_to,
           group_name: payload.group_name,
           ingredient_only: payload.ingredient_only,
+          sku: payload.sku,
+          barcode: payload.barcode,
+          sell_price: payload.sell_price,
         });
         void saved;
         await saveVendorLines(editingSupply.id);
@@ -681,6 +703,7 @@ export default function InventoryPage() {
         <TabsList>
           <TabsTrigger value="supplies">{t('tabSupplies')}</TabsTrigger>
           <TabsTrigger value="movements">{t('tabMovements')}</TabsTrigger>
+          <TabsTrigger value="vendors">Vendors</TabsTrigger>
         </TabsList>
 
         <TabsContent value="supplies">
@@ -860,6 +883,9 @@ export default function InventoryPage() {
             )}
           </div>
         </TabsContent>
+        <TabsContent value="vendors">
+          <VendorsTab vendors={vendors} supplies={supplies.map((s) => ({ id: s.id, name: s.name }))} onChanged={refresh} />
+        </TabsContent>
       </Tabs>
 
       {showSupplyForm && (
@@ -894,17 +920,53 @@ export default function InventoryPage() {
               <input type="number" step="any" min="0" placeholder={t('orderUpTo')} value={supplyForm.order_up_to}
                 onChange={(e) => setSupplyForm({ ...supplyForm, order_up_to: e.target.value })}
                 className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
-              <input type="number" step="any" min="0" placeholder={t('unitCost')} value={supplyForm.unit_cost}
-                onChange={(e) => setSupplyForm({ ...supplyForm, unit_cost: e.target.value })}
-                className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
-              <div className="flex gap-2">
-                <input type="number" step="any" min="0" placeholder={t('packSize')} value={supplyForm.pack_size}
-                  onChange={(e) => setSupplyForm({ ...supplyForm, pack_size: e.target.value })}
-                  className="flex-1 min-w-0 px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
-                <input type="text" placeholder={t('packLabel')} value={supplyForm.pack_label}
-                  onChange={(e) => setSupplyForm({ ...supplyForm, pack_label: e.target.value })}
-                  className="flex-1 min-w-0 px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
+              <div className="grid grid-cols-2 gap-2 text-sm">
+                <label className="space-y-1">
+                  <span className="text-muted-foreground">SKU / code</span>
+                  <input type="text" maxLength={64} value={supplyForm.sku}
+                    onChange={(e) => setSupplyForm({ ...supplyForm, sku: e.target.value })}
+                    className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-muted-foreground">Barcode</span>
+                  <input type="text" maxLength={64} inputMode="numeric" value={supplyForm.barcode}
+                    onChange={(e) => setSupplyForm({ ...supplyForm, barcode: e.target.value })}
+                    className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-muted-foreground">Box price</span>
+                  <input type="number" step="any" min="0" value={supplyForm.box_price}
+                    onChange={(e) => {
+                      const auto = unitCostFromBox(e.target.value, supplyForm.pack_size);
+                      setSupplyForm({ ...supplyForm, box_price: e.target.value, ...(auto !== null ? { unit_cost: auto } : {}) });
+                    }}
+                    className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-muted-foreground">Items per box</span>
+                  <input type="number" step="any" min="0" value={supplyForm.pack_size}
+                    onChange={(e) => {
+                      const auto = unitCostFromBox(supplyForm.box_price, e.target.value);
+                      setSupplyForm({ ...supplyForm, pack_size: e.target.value, ...(auto !== null ? { unit_cost: auto } : {}) });
+                    }}
+                    className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-muted-foreground">{t('unitCost')} (auto)</span>
+                  <input type="number" step="any" min="0" value={supplyForm.unit_cost}
+                    onChange={(e) => setSupplyForm({ ...supplyForm, unit_cost: e.target.value })}
+                    className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-muted-foreground">Sell price</span>
+                  <input type="number" step="any" min="0" value={supplyForm.sell_price}
+                    onChange={(e) => setSupplyForm({ ...supplyForm, sell_price: e.target.value })}
+                    className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
+                </label>
               </div>
+              <input type="text" placeholder={`${t('packLabel')} (box, case, crate…)`} value={supplyForm.pack_label}
+                onChange={(e) => setSupplyForm({ ...supplyForm, pack_label: e.target.value })}
+                className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
               <input type="number" step="any" min="0" placeholder={t('pourSize')} value={supplyForm.pour_size}
                 onChange={(e) => setSupplyForm({ ...supplyForm, pour_size: e.target.value })}
                 className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />

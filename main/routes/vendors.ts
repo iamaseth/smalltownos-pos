@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { randomBytes } from 'crypto';
 import { getDatabase, now } from '../db';
 import { requirePermission } from '../services/authorization';
+import { importCatalog, linkCatalogItem, listCatalog, rowsFromXlsx, unlinkCatalogItem } from '../services/vendor-catalog';
 
 const router = Router();
 
@@ -91,6 +92,50 @@ router.delete('/:id', requirePermission('supplies.manage'), (req: Request, res: 
   const timestamp = now();
   getDatabase().prepare('UPDATE vendors SET deleted_at = ?, updated_at = ? WHERE id = ?').run(timestamp, timestamp, existing.id);
   res.json({ success: true });
+});
+
+function sendCatalogError(res: Response, error: unknown): void {
+  const details = error as { statusCode?: unknown; message?: unknown };
+  const status = Number.isInteger(details.statusCode) ? details.statusCode as number : 500;
+  if (status >= 500) console.error('[API] Vendor catalogue error:', error);
+  res.status(status).json({ error: status >= 500 ? 'Internal server error' : details.message });
+}
+
+router.get('/:id/catalog', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    const search = typeof req.query.search === 'string' ? req.query.search.slice(0, 100) : undefined;
+    res.json({ items: listCatalog(getDatabase(), String(req.params.id), search) });
+  } catch (error) { sendCatalogError(res, error); }
+});
+
+router.post('/:id/catalog/import', requirePermission('supplies.manage'), async (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    const rows = typeof body.file_base64 === 'string' && body.file_base64.length > 0
+      ? await rowsFromXlsx(body.file_base64)
+      : body.rows;
+    const result = importCatalog(getDatabase(), String(req.params.id), rows, body.dry_run === true);
+    res.json({ result });
+  } catch (error) { sendCatalogError(res, error); }
+});
+
+router.post('/:id/catalog/:itemId/link', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    const actorUserId = String((req as Request & { user?: { userId?: string } }).user?.userId || '') || undefined;
+    const item = linkCatalogItem(getDatabase(), String(req.params.id), String(req.params.itemId), {
+      supplyId: body.supply_id,
+      create: body.create === true,
+      actorUserId,
+    });
+    res.json({ item });
+  } catch (error) { sendCatalogError(res, error); }
+});
+
+router.post('/:id/catalog/:itemId/unlink', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    res.json({ item: unlinkCatalogItem(getDatabase(), String(req.params.id), String(req.params.itemId)) });
+  } catch (error) { sendCatalogError(res, error); }
 });
 
 export const vendorRoutes = router;
