@@ -7,13 +7,17 @@ import {
   generateBillNumber,
   getDatabase,
   getSettingValue,
+  localDateInTimezone,
   now,
   parseItemJson,
   parseRowJson,
   recordOrderAudit,
+  tenantBusinessDayStartTime,
   utcTodayDate,
   withTxn,
 } from '../db';
+import { resolveRegionalSnapshot } from '../countries';
+import { TIP_JAR_REASON_PREFIX } from '../lib/tips';
 import { asyncHandler } from '../middleware/async-handler';
 import { notifyKdsUpdate, notifyOrderUpdated } from '../services/kds';
 import { printReceipt } from '../services/receipt';
@@ -1765,7 +1769,9 @@ interface PaymentInput {
   amount?: number | string | null;
   transaction_id?: string;
   notes?: string;
+  tip_amount?: number | string | null;
 }
+
 
 // A payment request is prepared and fully validated before any ledger or bill
 // writes. Both endpoints use this one atomic path.
@@ -1825,6 +1831,7 @@ export function paymentAmountCents(value: unknown, label = 'Payment amount'): nu
 interface PreparedPayment {
   payment: PaymentInput;
   amountCents: number;
+  tipCents?: number;
   tenderedCents?: number;
   changeCents?: number;
   amountOmitted?: boolean;
@@ -1850,6 +1857,9 @@ function validatePaymentFields(payment: PaymentInput, index: number, currency: s
   }
   if (payment.amount !== undefined && payment.amount !== null) {
     paymentAmountMinorUnits(payment.amount, currency);
+  }
+  if (payment.tip_amount !== undefined && payment.tip_amount !== null) {
+    paymentAmountMinorUnits(payment.tip_amount, currency, 'Tip amount');
   }
   validateCashCurrencySplit(payment as unknown as Record<string, unknown>, index);
 }
@@ -2042,10 +2052,20 @@ function preparePaymentBatch(
     };
     if (payment.transaction_id !== undefined) normalizedPayment.transaction_id = payment.transaction_id;
     if (payment.notes !== undefined) normalizedPayment.notes = payment.notes;
+    const tipCents = payment.tip_amount === undefined || payment.tip_amount === null
+      ? 0
+      : paymentAmountMinorUnits(payment.tip_amount, currency, 'Tip amount');
+    if (tipCents > 0 && (normalizedPayment.method === 'wallet' || isCashTender(db, normalizedPayment))) {
+      throw Object.assign(new Error('A tip can only be added to a QR or card payment'), { statusCode: 400 });
+    }
+    if (tipCents > 0 && amount <= 0) {
+      throw Object.assign(new Error('A tip needs a QR or card payment toward the bill'), { statusCode: 400 });
+    }
     return {
       payment: normalizedPayment,
       requestedCents: amount,
       amountOmitted: amountValue === undefined,
+      tipCents,
     };
   });
   const nonCashCents = raw.filter((line) => !isCashTender(db, line.payment)).reduce((sum, line) => sum + line.requestedCents, 0);
@@ -2055,7 +2075,7 @@ function preparePaymentBatch(
   // needed after non-cash lines; a short tender simply leaves a partial bill.
   let cashLeft = cashRequiredCents;
   const prepared: PreparedPayment[] = raw.map((line) => {
-    if (!isCashTender(db, line.payment)) return { payment: line.payment, amountCents: line.requestedCents, amountOmitted: line.amountOmitted };
+    if (!isCashTender(db, line.payment)) return { payment: line.payment, amountCents: line.requestedCents, amountOmitted: line.amountOmitted, tipCents: line.tipCents };
     const applied = Math.min(line.requestedCents, cashLeft);
     cashLeft -= applied;
     if (applied === 0 && line.payment.transaction_id) {
@@ -2063,6 +2083,10 @@ function preparePaymentBatch(
     }
     return { payment: line.payment, amountCents: applied, tenderedCents: line.requestedCents, changeCents: line.requestedCents - applied, amountOmitted: line.amountOmitted };
   }).filter((line) => line.amountCents > 0);
+  const tipTotalCents = prepared.reduce((sum, line) => sum + (line.tipCents || 0), 0);
+  if (tipTotalCents > 0 && prepared.reduce((sum, line) => sum + line.amountCents, 0) !== remainingCents) {
+    throw Object.assign(new Error('A tip can only be added when the bill is paid in full'), { statusCode: 400 });
+  }
 
   if (prepared.some((line) => line.payment.method === 'wallet')) {
     if (!effectiveCustomerId) throw Object.assign(new Error('Customer association is required for wallet payment'), { statusCode: 400 });
@@ -2073,6 +2097,15 @@ function preparePaymentBatch(
     if (walletPoints < pointsRequired) throw Object.assign(new Error(`Insufficient wallet balance. Available: ${walletPoints} points, Required: ${pointsRequired}`), { statusCode: 400 });
   }
   return { bill, prepared, existingPayments, effectiveCustomerId };
+}
+
+function tipBusinessDate(db: ReturnType<typeof getDatabase>): string {
+  const timezone = resolveRegionalSnapshot({
+    country: getSettingValue('country') ?? undefined,
+    currency: getSettingValue('currency') ?? undefined,
+    timezone: getSettingValue('timezone') ?? undefined,
+  }).timezone;
+  return localDateInTimezone(new Date(), timezone, tenantBusinessDayStartTime(db));
 }
 
 function calculateCashback(db: ReturnType<typeof getDatabase>, bill: any, customerId: string | null): number {
@@ -2161,6 +2194,7 @@ function applyPaymentBatch(
       amount: line.amountCents / minorFactor,
       requested_amount: (line.tenderedCents || line.amountCents) / minorFactor,
       amount_omitted: Boolean(line.amountOmitted),
+      ...(line.tipCents ? { tip_amount: line.tipCents / minorFactor } : {}),
       ...(isCash ? { tendered_amount: tenderedMajor, change_amount: changeMajor } : {}),
       ...cashSplitFields(line.payment as unknown as Record<string, unknown>, isCash, tenderedMajor, changeMajor),
       timestamp: now(),
@@ -2184,12 +2218,22 @@ function applyPaymentBatch(
   }
   if (!bill.customer_id && effectiveCustomerId) db.prepare('UPDATE bills SET customer_id = ?, updated_at = ? WHERE id = ?').run(effectiveCustomerId, changedAt, billId);
   db.prepare(`UPDATE bills SET paid_amount = ?, balance = ?, payment_status = ?, payment_details = ?, paid_at = CASE WHEN ? = 'paid' THEN ? ELSE paid_at END, updated_at = ? WHERE id = ?`).run(newPaidCents / minorFactor, newBalanceCents / minorFactor, paymentStatus, JSON.stringify(allPayments), paymentStatus, paymentStatus === 'paid' ? changedAt : null, changedAt, billId);
+  const tipCents = prepared.reduce((sum, line) => sum + (line.tipCents || 0), 0);
+  if (tipCents > 0) {
+    const tipActor = takenBy ?? (idempotencyUserId && idempotencyUserId !== 'legacy' ? idempotencyUserId : null);
+    if (!tipActor) throw Object.assign(new Error('Sign in to record a tip'), { statusCode: 401 });
+    // The tip is taken out of the cash drawer for the tip jar, so the drawer still counts right.
+    db.prepare(`
+      INSERT INTO cash_drawer_movements (business_date, movement_type, amount_cents, reason, created_by, created_at, cash_session_id)
+      VALUES (?, 'pay_out', ?, ?, ?, ?, ?)
+    `).run(tipBusinessDate(db), tipCents, `${TIP_JAR_REASON_PREFIX} · bill ${bill.bill_number}`, tipActor, changedAt, activeSessionId);
+  }
   if (takenBy && bill.order_id && totalAppliedCents > 0) {
     recordOrderAudit(db, {
       orderId: bill.order_id,
       actorUserId: takenBy,
       action: 'payment_recorded',
-      details: { bill_id: bill.id, amount: totalAppliedCents / minorFactor, methods: prepared.map((line) => line.payment.method), payment_status: paymentStatus },
+      details: { bill_id: bill.id, amount: totalAppliedCents / minorFactor, methods: prepared.map((line) => line.payment.method), payment_status: paymentStatus, ...(tipCents > 0 ? { tip: tipCents / minorFactor } : {}) },
     });
   }
   let loyaltyPointsEarned = 0;
