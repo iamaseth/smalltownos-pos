@@ -375,6 +375,25 @@ export interface ReceiveInput {
   paid_with?: unknown;
   photos?: unknown;
   note?: unknown;
+  vendor_invoice_number?: unknown;
+  vendor_invoice_date?: unknown;
+  delivery_note_number?: unknown;
+  delivered_by?: unknown;
+}
+
+/** "YYYY-MM-DD" or null. */
+function isoDate(value: unknown, field: string): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  const raw = String(value).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`))) throw new PurchasingError(400, `${field} must be a date like 2026-12-02`);
+  return raw;
+}
+
+/** The day a bill is due: invoice date (or today) plus the vendor's credit days. */
+export function dueDateFor(invoiceDate: string | null, termsDays: number | null, today: string): string {
+  const start = new Date(`${invoiceDate ?? today}T00:00:00Z`);
+  start.setUTCDate(start.getUTCDate() + Math.max(0, termsDays ?? 0));
+  return start.toISOString().slice(0, 10);
 }
 
 function totalsFor(lines: ReceiveLine[], bill: { amount: number; currency: PurchaseCurrency } | null): { usd: number; khr: number } {
@@ -492,6 +511,59 @@ function receiveInTxn(db: Db, orderId: number, received: ReceiveLine[], input: R
     deliveryId, JSON.stringify(photoList), text(input.note, 'note', 500), at, orderId,
   );
   db.prepare(`UPDATE purchase_vendor_links SET revoked_at = ? WHERE order_id = ? AND revoked_at IS NULL`).run(at, orderId);
+
+  // The vendor's own paperwork, and whether the bill is paid or still owed.
+  const invoiceDate = isoDate(input.vendor_invoice_date, 'invoice date');
+  const owes = pay === null && (bill !== null || totals.usd > 0 || totals.khr > 0);
+  const terms = vendor
+    ? (db.prepare('SELECT payment_terms_days FROM vendors WHERE id = ?').get(vendor.id) as { payment_terms_days: number | null } | undefined)?.payment_terms_days ?? null
+    : null;
+  db.prepare(`
+    UPDATE purchase_orders SET vendor_invoice_number = ?, vendor_invoice_date = ?, delivery_note_number = ?, delivered_by = ?,
+      payment_status = ?, due_date = ?, paid_at = ?, paid_by = ?
+    WHERE id = ?
+  `).run(
+    text(input.vendor_invoice_number, 'invoice number', 60), invoiceDate,
+    text(input.delivery_note_number, 'delivery note number', 60), text(input.delivered_by, 'delivered by', 120),
+    pay !== null ? 'paid' : (owes ? 'unpaid' : null),
+    owes ? dueDateFor(invoiceDate, terms, at.slice(0, 10)) : null,
+    pay !== null ? at : null, pay !== null ? actorUserId : null,
+    orderId,
+  );
+}
+
+/** Pays a bill that was received on credit. Paying from the till takes the money out of the open drawer. */
+export function markPurchasePaid(db: Db, id: number, input: { paid_with?: unknown; photos?: unknown }, till: TillCheck, actorUserId: string): PurchaseOrderView {
+  withTxn(() => {
+    const order = loadOrder(db, id);
+    if (order.status !== 'received') throw new PurchasingError(409, 'Only received bills can be paid');
+    const current = db.prepare('SELECT payment_status, total_usd_cents, total_khr_riel FROM purchase_orders WHERE id = ?').get(id) as { payment_status: string | null; total_usd_cents: number; total_khr_riel: number };
+    if (current.payment_status === 'paid') throw new PurchasingError(409, 'This bill is already paid');
+    const pay = paidWith(input.paid_with);
+    if (!pay) throw new PurchasingError(400, 'Choose how it was paid: till or other');
+    const photoList = photos(db, input.photos);
+    const at = now();
+    const movementId = pay === 'till'
+      ? payFromTill(db, till, { usd: current.total_usd_cents, khr: current.total_khr_riel }, `Pay bill ${order.number}${order.vendor_name ? ` (${order.vendor_name})` : ''}`.slice(0, 120), receiptPhotoId(photoList), actorUserId)
+      : null;
+    db.prepare(`
+      UPDATE purchase_orders SET payment_status = 'paid', paid_at = ?, paid_by = ?, paid_with = ?,
+        cash_movement_id = COALESCE(?, cash_movement_id), payment_photo = COALESCE(?, payment_photo), updated_at = ?
+      WHERE id = ?
+    `).run(at, actorUserId, pay, movementId, photoList.length ? JSON.stringify(photoList) : null, at, id);
+  });
+  return getPurchaseOrder(db, id);
+}
+
+/** Bills still owed, oldest due first; optionally for one vendor. */
+export function listUnpaidBills(db: Db, vendorId?: string | null): Array<Record<string, unknown>> {
+  return db.prepare(`
+    SELECT id, number, vendor_id, vendor_name, vendor_invoice_number, vendor_invoice_date, received_at, due_date,
+      total_usd_cents, total_khr_riel, bill_total_minor, bill_currency
+    FROM purchase_orders
+    WHERE payment_status = 'unpaid' AND status = 'received' ${vendorId ? 'AND vendor_id = ?' : ''}
+    ORDER BY due_date, id
+  `).all(...(vendorId ? [vendorId] : [])) as Array<Record<string, unknown>>;
 }
 
 export function receivePurchaseOrder(db: Db, id: number, input: ReceiveInput, till: TillCheck, actorUserId: string): PurchaseOrderView {

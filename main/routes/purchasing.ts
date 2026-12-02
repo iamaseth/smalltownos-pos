@@ -23,6 +23,8 @@ import {
   setSupplyCategory,
   suggestFromSales,
   tillCheck,
+  markPurchasePaid,
+  listUnpaidBills,
   updatePurchaseOrder,
   updatePurchasingVendor,
   type TillCheck,
@@ -125,6 +127,15 @@ router.post('/orders/:id/cancel', requirePermission('purchasing.order'), handle(
 
 router.post('/orders/:id/receive', requirePermission('purchasing.receive'), handle((req, res) => {
   res.json({ order: receivePurchaseOrder(getDatabase(), orderId(req.params.id), req.body || {}, till(req), userId(req)) });
+}));
+
+router.post('/orders/:id/pay', requirePermission('purchasing.receive'), handle((req, res) => {
+  res.json({ order: markPurchasePaid(getDatabase(), orderId(req.params.id), req.body || {}, till(req), userId(req)) });
+}));
+
+router.get('/bills/unpaid', anyPurchasing, handle((req, res) => {
+  const vendor = typeof req.query.vendor_id === 'string' && req.query.vendor_id ? req.query.vendor_id : null;
+  res.json({ bills: listUnpaidBills(getDatabase(), vendor) });
 }));
 
 router.post('/market', requirePermission('purchasing.receive'), handle((req, res) => {

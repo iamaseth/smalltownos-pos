@@ -64,7 +64,8 @@ async function main() {
     const supplyId = created.data.item.supply_id;
     const supply = db.prepare('SELECT * FROM supplies WHERE id = ?').get(supplyId) as any;
     assertEqualOrThrow(supply.name, 'Mevius Blue', 'new ingredient named from the catalogue');
-    assertEqualOrThrow(supply.sku, 'CG-018', 'ingredient gets the SKU');
+    assertEqualOrThrow(supply.sku, null, 'a new ingredient keeps its own SKU empty (vendor code is not copied)');
+    assertEqualOrThrow((db.prepare('SELECT vendor_sku FROM supply_vendors WHERE supply_id = ? AND vendor_id = ?').get(supplyId, vendorId) as any).vendor_sku, 'CG-018', 'the vendor code is kept on the vendor link');
     assertEqualOrThrow(supply.barcode, '4902201189054', 'ingredient gets the barcode');
     assertEqualOrThrow(supply.unit_cost, 5.2, 'ingredient cost per pack set');
     assertEqualOrThrow(supply.pack_size, 10, 'ingredient pack size set');
@@ -86,7 +87,8 @@ async function main() {
     const existing = await api(baseUrl, '/api/supplies', { method: 'POST', body: { name: 'Angkor Can', base_unit: 'each' }, headers: authHeader });
     const link = await api(baseUrl, `/api/vendors/${vendorId}/catalog/${beer.id}/link`, { method: 'POST', body: { supply_id: existing.data.supply.id }, headers: authHeader });
     assertEqualOrThrow(link.data.item.supply_name, 'Angkor Can', 'catalogue item links to an existing ingredient');
-    assertEqualOrThrow((db.prepare('SELECT sku FROM supplies WHERE id = ?').get(existing.data.supply.id) as any).sku, 'BV-104', 'linking fills an empty SKU');
+    assertEqualOrThrow((db.prepare('SELECT sku FROM supplies WHERE id = ?').get(existing.data.supply.id) as any).sku, null, 'linking does not touch our SKU');
+    assertEqualOrThrow((db.prepare('SELECT vendor_sku FROM supply_vendors WHERE supply_id = ? AND vendor_id = ?').get(existing.data.supply.id, vendorId) as any).vendor_sku, 'BV-104', 'linking keeps the vendor code on the vendor link');
 
     const edit = await api(baseUrl, `/api/supplies/${existing.data.supply.id}`, { method: 'PUT', body: { sku: 'ANG-1', barcode: '123', sell_price: 1.25 }, headers: authHeader });
     assertEqualOrThrow(edit.status, 200, 'ingredient SKU/barcode/sell price can be edited');
@@ -139,7 +141,8 @@ async function main() {
     const s1 = suggestions.find((x: any) => x.item_code === 'EV01');
     const s5 = suggestions.find((x: any) => x.item_code === 'EV05');
     const sCap = suggestions.find((x: any) => x.item_code === 'CP13');
-    assertEqualOrThrow(s1.kind, 'sure', 'same code as the ingredient SKU is a sure match');
+    assertEqualOrThrow(s1.kind, 'check', 'same code as our own SKU is only a hint to check (codes are separate)');
+    assertEqualOrThrow(s1.supply_id, oilId, 'the hint points at the ingredient with that SKU');
     assertEqualOrThrow(s5.kind, 'check', 'similar name is a check match');
     assertEqualOrThrow(s5.supply_id, oilId, 'the 5L is suggested for Olive oil');
     assertEqualOrThrow(sCap.kind, 'new', 'no similar ingredient means add new');

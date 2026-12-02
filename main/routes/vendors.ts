@@ -18,6 +18,8 @@ interface VendorRow {
   email: string | null;
   address: string | null;
   notes: string | null;
+  payment_terms_days: number | null;
+  price_tier: string | null;
   is_active: number;
   deleted_at: string | null;
   created_at: string;
@@ -52,6 +54,20 @@ export function normalizeCountryCode(value: unknown): string | null {
   return `+${digits}`;
 }
 
+/** Credit days: "", null → none; 0 = cash on delivery; up to 365. */
+export function cleanTermsDays(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null;
+  const days = Number(value);
+  if (!Number.isInteger(days) || days < 0 || days > 365) throw Object.assign(new Error('Payment terms must be a number of days from 0 to 365'), { statusCode: 400 });
+  return days;
+}
+
+/** The supplier's price level we buy at, e.g. "offer". Lower case, short. */
+export function cleanPriceTier(value: unknown): string | null {
+  const tier = cleanText(value, 40);
+  return tier ? tier.toLowerCase() : null;
+}
+
 function getVendor(id: string): VendorRow | undefined {
   return getDatabase().prepare('SELECT * FROM vendors WHERE id = ? AND deleted_at IS NULL').get(id) as VendorRow | undefined;
 }
@@ -76,10 +92,10 @@ export function insertVendor(body: Record<string, unknown>): VendorRow {
   const id = `ven_${randomBytes(8).toString('hex')}`;
   const timestamp = now();
   db.prepare(`
-    INSERT INTO vendors (id, name, phone, phone_2, telegram, country_code, contact_name, email, address, notes, is_active, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    INSERT INTO vendors (id, name, phone, phone_2, telegram, country_code, contact_name, email, address, notes, payment_terms_days, price_tier, is_active, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
   `).run(id, name, cleanText(body.phone, 60), cleanText(body.phone_2, 60), normalizeTelegram(body.telegram), normalizeCountryCode(body.country_code) ?? '+855', cleanText(body.contact_name, 120),
-    cleanText(body.email, 200), cleanText(body.address, 300), cleanText(body.notes, 500), timestamp, timestamp);
+    cleanText(body.email, 200), cleanText(body.address, 300), cleanText(body.notes, 500), cleanTermsDays(body.payment_terms_days), cleanPriceTier(body.price_tier), timestamp, timestamp);
   return getVendor(id) as VendorRow;
 }
 
@@ -103,7 +119,7 @@ router.put('/:id', requirePermission('supplies.manage'), (req: Request, res: Res
     const duplicate = db.prepare('SELECT 1 FROM vendors WHERE deleted_at IS NULL AND id != ? AND name = ? COLLATE NOCASE').get(existing.id, name);
     if (duplicate) return fail(res, 409, 'A vendor with this name already exists');
     db.prepare(`
-      UPDATE vendors SET name = ?, phone = ?, phone_2 = ?, telegram = ?, country_code = ?, contact_name = ?, email = ?, address = ?, notes = ?, is_active = ?, updated_at = ?
+      UPDATE vendors SET name = ?, phone = ?, phone_2 = ?, telegram = ?, country_code = ?, contact_name = ?, email = ?, address = ?, notes = ?, payment_terms_days = ?, price_tier = ?, is_active = ?, updated_at = ?
       WHERE id = ? AND deleted_at IS NULL
     `).run(
       name,
@@ -115,6 +131,8 @@ router.put('/:id', requirePermission('supplies.manage'), (req: Request, res: Res
       body.email === undefined ? existing.email : cleanText(body.email, 200),
       body.address === undefined ? existing.address : cleanText(body.address, 300),
       body.notes === undefined ? existing.notes : cleanText(body.notes, 500),
+      body.payment_terms_days === undefined ? existing.payment_terms_days : cleanTermsDays(body.payment_terms_days),
+      body.price_tier === undefined ? existing.price_tier : cleanPriceTier(body.price_tier),
       body.is_active === undefined ? existing.is_active : (body.is_active ? 1 : 0),
       now(),
       existing.id,
@@ -192,6 +210,14 @@ router.post('/:id/catalog/import', requirePermission('supplies.manage'), async (
     const result = importCatalog(getDatabase(), String(req.params.id), rows, body.dry_run === true, typeof body.price_column === 'string' ? body.price_column : null);
     res.json({ result });
   } catch (error) { sendCatalogError(res, error); }
+});
+
+router.get('/:id/catalog/:itemId/prices', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  const history = getDatabase().prepare(`
+    SELECT old_price, new_price, old_retail_price, new_retail_price, source, changed_at
+    FROM vendor_price_history WHERE vendor_id = ? AND catalog_item_id = ? ORDER BY changed_at DESC, id DESC
+  `).all(String(req.params.id), String(req.params.itemId));
+  res.json({ history });
 });
 
 router.get('/:id/catalog/suggestions', requirePermission('supplies.manage'), (req: Request, res: Response) => {
