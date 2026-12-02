@@ -13,7 +13,8 @@ import { useFormatDate } from '@/hooks/useFormatDate';
 import { useFormatNumber } from '@/hooks/useFormatNumber';
 import { tenantCan } from '@/lib/permissions';
 import { parseCsv, downloadCsv } from '@/lib/csv-table';
-import VendorsTab from '@/components/inventory/VendorsTab';
+import VendorsTab, { VendorFields } from '@/components/inventory/VendorsTab';
+import SupplyListings, { type SupplyListing } from '@/components/inventory/SupplyListings';
 import MenuItemEditor, { SUPPLY_UNITS, type SupplyUnit, type Recipe, type MenuProduct as Product, type MenuCategory as Category } from '@/components/products/MenuItemEditor';
 
 interface Supply {
@@ -69,6 +70,9 @@ interface Vendor {
   id: string;
   name: string;
   phone?: string | null;
+  phone_2?: string | null;
+  telegram?: string | null;
+  country_code?: string | null;
   contact_name?: string | null;
   email?: string | null;
   address?: string | null;
@@ -99,6 +103,7 @@ interface DeliveryLine {
   supply_id: string;
   amount: string;
   price: string;
+  listing_id?: string;
 }
 
 const emptySupplyForm = {
@@ -185,6 +190,13 @@ export default function InventoryPage() {
   const [newVendorName, setNewVendorName] = useState('');
   const [deliveryReference, setDeliveryReference] = useState('');
   const [deliveryLines, setDeliveryLines] = useState<DeliveryLine[]>([]);
+  const [listingCache, setListingCache] = useState<Record<string, SupplyListing[]>>({});
+  const loadListings = (supplyId: string) => {
+    if (!supplyId || listingCache[supplyId]) return;
+    api.get(`/supplies/${supplyId}/listings`)
+      .then(({ data }) => setListingCache((cache) => ({ ...cache, [supplyId]: data.listings || [] })))
+      .catch(() => setListingCache((cache) => ({ ...cache, [supplyId]: [] })));
+  };
 
   const [showOrderList, setShowOrderList] = useState(false);
   const [orderGroups, setOrderGroups] = useState<OrderListGroup[]>([]);
@@ -325,14 +337,20 @@ export default function InventoryPage() {
   }, [tab, refreshKey, canManage]);
 
   const [vendorLines, setVendorLines] = useState<VendorLine[]>([]);
-  const emptyVendorForm = { id: '', name: '', phone: '', contact_name: '', email: '', address: '', notes: '' };
+  const emptyVendorForm = { id: '', name: '', phone: '', phone_2: '', telegram: '', country_code: '+855', contact_name: '', email: '', address: '', notes: '' };
   const [showVendors, setShowVendors] = useState(false);
   const [vendorForm, setVendorForm] = useState(emptyVendorForm);
+
+  const reloadVendors = async () => {
+    const { data } = await api.get('/vendors');
+    setVendors(data.vendors || []);
+  };
 
   const handleSaveVendor = async (e: React.FormEvent) => {
     e.preventDefault();
     const body = {
-      name: vendorForm.name, phone: vendorForm.phone, contact_name: vendorForm.contact_name,
+      name: vendorForm.name, phone: vendorForm.phone, phone_2: vendorForm.phone_2, telegram: vendorForm.telegram,
+      country_code: vendorForm.country_code, contact_name: vendorForm.contact_name,
       email: vendorForm.email, address: vendorForm.address, notes: vendorForm.notes,
     };
     try {
@@ -340,8 +358,7 @@ export default function InventoryPage() {
       else await api.post('/vendors', body);
       toast.success(tCommon('save'));
       setVendorForm(emptyVendorForm);
-      const { data } = await api.get('/vendors');
-      setVendors(data.vendors || []);
+      await reloadVendors();
     } catch (err: unknown) {
       const message = err instanceof Error && 'response' in err
         ? (err as { response?: { data?: { error?: string } } }).response?.data?.error
@@ -543,6 +560,7 @@ export default function InventoryPage() {
         .map((line) => {
           const supply = supplies.find((s) => s.id === line.supply_id);
           const price = line.price === '' ? undefined : Number(line.price);
+          if (line.listing_id) return { supply_id: line.supply_id, listing_id: line.listing_id, packs: Number(line.amount), pack_price: price };
           return supply?.pack_size
             ? { supply_id: line.supply_id, packs: Number(line.amount), pack_price: price }
             : { supply_id: line.supply_id, quantity: Number(line.amount), total_cost: price };
@@ -884,7 +902,7 @@ export default function InventoryPage() {
           </div>
         </TabsContent>
         <TabsContent value="vendors">
-          <VendorsTab vendors={vendors} supplies={supplies.map((s) => ({ id: s.id, name: s.name }))} onChanged={refresh} />
+          <VendorsTab vendors={vendors} supplies={supplies.map((s) => ({ id: s.id, name: s.name }))} onChanged={refresh} onVendorsChanged={reloadVendors} />
         </TabsContent>
       </Tabs>
 
@@ -1030,6 +1048,7 @@ export default function InventoryPage() {
                   <Plus size={14} className="me-1" /> {t('addVendorLine')}
                 </Button>
               </div>
+              {editingSupply && <SupplyListings supplyId={editingSupply.id} baseUnit={editingSupply.base_unit} />}
               <Button type="submit" className="w-full">{tCommon('save')}</Button>
             </form>
           </div>
@@ -1190,22 +1209,41 @@ export default function InventoryPage() {
                 className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
               {deliveryLines.map((line, index) => {
                 const lineSupply = supplies.find((s) => s.id === line.supply_id);
-                const byPack = Boolean(lineSupply?.pack_size);
+                const lineListings = listingCache[line.supply_id] ?? [];
+                const listing = lineListings.find((l) => l.id === line.listing_id);
+                const byPack = Boolean(lineSupply?.pack_size) || Boolean(listing);
                 return (
-                  <div key={index} className="flex gap-2">
+                  <div key={index} className="space-y-1">
+                  {lineListings.length > 0 && (
+                    <select value={line.listing_id ?? ''} aria-label="Listing bought"
+                      onChange={(e) => {
+                        const picked = lineListings.find((l) => l.id === e.target.value);
+                        if (picked && !deliveryVendorId) setDeliveryVendorId(picked.vendor_id);
+                        updateDeliveryLine(index, { listing_id: e.target.value || undefined });
+                      }}
+                      className="w-full px-3 py-1.5 text-sm border rounded-lg outline-none focus:ring-2 focus:ring-brand bg-card">
+                      <option value="">No listing (enter amount below)</option>
+                      {lineListings.map((l) => (
+                        <option key={l.id} value={l.id} disabled={!l.holds_quantity}>
+                          {l.vendor_name} · {l.code ? `${l.code} ` : ''}{l.packing || l.name} · holds {l.holds_quantity ?? '?'} {lineSupply?.base_unit}{l.box_price !== null ? ` · $${l.box_price.toFixed(2)}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <div className="flex gap-2">
                     <select value={line.supply_id}
-                      onChange={(e) => updateDeliveryLine(index, { supply_id: e.target.value })}
+                      onChange={(e) => { updateDeliveryLine(index, { supply_id: e.target.value, listing_id: undefined }); loadListings(e.target.value); }}
                       className="flex-1 min-w-0 px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand bg-card" required>
                       <option value="">{t('supply')}</option>
                       {supplies.map((s) => <option key={s.id} value={s.id}>{s.name_km ? `${s.name} · ${s.name_km}` : s.name}</option>)}
                     </select>
                     <input type="number" step="any" min="0.00000001"
-                      placeholder={byPack ? `${t('packs')} (${lineSupply?.pack_label || t('packLabel')})` : `${t('quantity')} (${lineSupply?.base_unit || ''})`}
+                      placeholder={listing ? `How many ${listing.packing || 'packs'}` : byPack ? `${t('packs')} (${lineSupply?.pack_label || t('packLabel')})` : `${t('quantity')} (${lineSupply?.base_unit || ''})`}
                       value={line.amount}
                       onChange={(e) => updateDeliveryLine(index, { amount: e.target.value })}
                       className="w-28 px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" required />
                     <input type="number" step="any" min="0"
-                      placeholder={byPack ? t('packPrice') : t('totalCost')}
+                      placeholder={listing && listing.box_price !== null ? `$${listing.box_price.toFixed(2)} each` : byPack ? t('packPrice') : t('totalCost')}
                       value={line.price}
                       onChange={(e) => updateDeliveryLine(index, { price: e.target.value })}
                       className="w-28 px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
@@ -1213,6 +1251,7 @@ export default function InventoryPage() {
                       onClick={() => setDeliveryLines((lines) => lines.filter((_, i) => i !== index))}>
                       <X size={14} />
                     </Button>
+                  </div>
                   </div>
                 );
               })}
@@ -1292,30 +1331,22 @@ export default function InventoryPage() {
                 <li key={v.id} className="flex items-center justify-between gap-2 py-2 text-sm">
                   <span>{v.name}{v.contact_name ? ` · ${v.contact_name}` : ''}{v.phone ? ` · ${v.phone}` : ''}</span>
                   <Button variant="ghost" size="sm" onClick={() => setVendorForm({
-                    id: v.id, name: v.name, phone: v.phone ?? '', contact_name: v.contact_name ?? '',
+                    id: v.id, name: v.name, phone: v.phone ?? '', phone_2: v.phone_2 ?? '', telegram: v.telegram ?? '',
+                    country_code: v.country_code ?? '+855', contact_name: v.contact_name ?? '',
                     email: v.email ?? '', address: v.address ?? '', notes: v.notes ?? '',
                   })} title={tCommon('edit')}><Edit size={14} /></Button>
                 </li>
               ))}
             </ul>
             <form onSubmit={handleSaveVendor} className="space-y-2">
-              <input type="text" required placeholder={t('newVendor')} value={vendorForm.name}
-                onChange={(e) => setVendorForm({ ...vendorForm, name: e.target.value })}
-                className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
-              <div className="flex gap-2">
-                <input type="text" placeholder={t('vendorContact')} value={vendorForm.contact_name}
-                  onChange={(e) => setVendorForm({ ...vendorForm, contact_name: e.target.value })}
-                  className="flex-1 min-w-0 px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
-                <input type="text" placeholder={t('vendorPhone')} value={vendorForm.phone}
-                  onChange={(e) => setVendorForm({ ...vendorForm, phone: e.target.value })}
-                  className="flex-1 min-w-0 px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
-              </div>
-              <input type="email" placeholder={t('vendorEmail')} value={vendorForm.email}
-                onChange={(e) => setVendorForm({ ...vendorForm, email: e.target.value })}
-                className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
-              <input type="text" placeholder={t('vendorAddress')} value={vendorForm.address}
-                onChange={(e) => setVendorForm({ ...vendorForm, address: e.target.value })}
-                className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
+              <VendorFields
+                value={{
+                  name: vendorForm.name, contact_name: vendorForm.contact_name, country_code: vendorForm.country_code,
+                  phone: vendorForm.phone, phone_2: vendorForm.phone_2, telegram: vendorForm.telegram,
+                  email: vendorForm.email, address: vendorForm.address,
+                }}
+                onChange={(next) => setVendorForm({ ...vendorForm, ...next })}
+              />
               <textarea placeholder={t('vendorNotes')} value={vendorForm.notes} rows={2}
                 onChange={(e) => setVendorForm({ ...vendorForm, notes: e.target.value })}
                 className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-brand" />
