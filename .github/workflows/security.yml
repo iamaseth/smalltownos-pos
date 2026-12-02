@@ -1,0 +1,112 @@
+# ---------------------------------------------------------------
+# Security checks: secret scan, Semgrep, CodeQL and the
+# "Sensitive Change Review" label gate for money, PIN, permission,
+# cash and backup code.
+# ---------------------------------------------------------------
+
+name: Security
+
+on:
+  pull_request:
+    branches: [main, deploy/backstreet-v100]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [deploy/backstreet-v100]
+  schedule:
+    - cron: '17 21 * * 0'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.action }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    name: Secret scan (gitleaks)
+    if: github.event.action != 'labeled' && github.event.action != 'unlabeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  semgrep:
+    name: Semgrep (new findings only)
+    if: github.event.action != 'labeled' && github.event.action != 'unlabeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      image: semgrep/semgrep
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Scan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if [ -n "$BASE_SHA" ]; then
+            semgrep scan --config p/typescript --config p/nodejsscan --config p/secrets \
+              --exclude node_modules --exclude dist --exclude 'frontend/out' \
+              --baseline-commit "$BASE_SHA" --error
+          else
+            semgrep scan --config p/typescript --config p/nodejsscan --config p/secrets \
+              --exclude node_modules --exclude dist --exclude 'frontend/out' || true
+          fi
+
+  codeql:
+    name: CodeQL
+    if: github.event.action != 'labeled' && github.event.action != 'unlabeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          languages: javascript-typescript
+          queries: security-extended
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+
+  sensitive-change:
+    name: Sensitive Change Review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check sensitive files have a review label
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HAS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'Sensitive Change Review') }}
+        run: |
+          git diff --name-only "$BASE_SHA...$HEAD_SHA" > changed.txt
+          grep -E -f .github/sensitive-paths.txt changed.txt > sensitive.txt || true
+          if [ ! -s sensitive.txt ]; then
+            echo "No sensitive files changed."
+            exit 0
+          fi
+          echo "Sensitive files changed:"
+          sed 's/^/  - /' sensitive.txt
+          {
+            echo "### Sensitive files changed"
+            sed 's/^/- `/; s/$/`/' sensitive.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$HAS_LABEL" != "true" ]; then
+            echo "::error::This PR changes money, PIN, permission, cash or backup code. Get a second review (Claude Code or Codex), then add the 'Sensitive Change Review' label."
+            exit 1
+          fi
+          echo "Label 'Sensitive Change Review' is present."
