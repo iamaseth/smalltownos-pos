@@ -103,6 +103,7 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
     idempotencyKeyRef.current = null;
   }, [bill.id]);
   const [justPaid, setJustPaid] = useState(false);
+  const [paidTip, setPaidTip] = useState<{ tip: number; paid: number; bill: number } | null>(null);
   const [extraPanel, setExtraPanel] = useState<'details' | null>(null);
   // BackStreet: Free (whole bill) panel, opened from the Discount | Free pair.
   const [showFree, setShowFree] = useState(false);
@@ -286,6 +287,15 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
     ? (totalPaymentMinor - remainingMinor) / minorFactor
     : 0;
 
+  // QR/card paid more than the bill: the extra is a tip, taken from the drawer for the tip jar.
+  const qrCardMinor = payments
+    .filter((p) => p.method !== 'cash' || p.payment_method_id !== undefined)
+    .reduce((sum, p) => sum + toMinorUnits(toStoredUnit(parseFloat(p.amount) || 0)), 0);
+  const tipMinor = !hasCash && qrCardMinor > 0 && totalPaymentMinor > remainingMinor
+    ? Math.min(qrCardMinor, totalPaymentMinor - remainingMinor)
+    : 0;
+  const tip = tipMinor / minorFactor;
+
   const currencyFmt = useFormatCurrency();
   const fmtNum = useFormatNumber();
 
@@ -381,9 +391,28 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
     const nonCashTotalMinor = payments
       .filter((p) => p.method !== 'cash')
       .reduce((sum, p) => sum + toMinorUnits(toStoredUnit(Number(p.amount) || 0)), 0) + toMinorUnits(walletAmt);
-    if (nonCashTotalMinor > remainingMinor) {
+    if (nonCashTotalMinor > remainingMinor && hasCash) {
+      toast.error('QR/card already pays the bill. Remove the cash, or lower the QR/card amount.');
+      return;
+    }
+    if (nonCashTotalMinor > remainingMinor && tipMinor !== nonCashTotalMinor - remainingMinor) {
       toast.error(t('paymentAboveBalance'));
       return;
+    }
+    const tipLineIndex = tipMinor > 0
+      ? payLines.reduce((best, p, i) => {
+        if (p.method === 'cash' && p.payment_method_id === undefined) return best;
+        const amount = toMinorUnits(toStoredUnit(parseFloat(p.amount) || 0));
+        return best < 0 || amount > toMinorUnits(toStoredUnit(parseFloat(payLines[best].amount) || 0)) ? i : best;
+      }, -1)
+      : -1;
+    if (tipMinor > 0 && (tipLineIndex < 0 || toMinorUnits(toStoredUnit(parseFloat(payLines[tipLineIndex].amount) || 0)) <= tipMinor)) {
+      toast.error('The tip is bigger than the QR/card payment. Check the amounts.');
+      return;
+    }
+    if (tipMinor > 0 && tipMinor > remainingMinor) {
+      const ok = await confirm(`Tip ${currencyFmt(tip)} is more than the bill (${currencyFmt(remaining)}). Is the amount right?`, { confirmLabel: `Yes, tip ${currencyFmt(tip)}` });
+      if (!ok) return;
     }
     if (partial ? paidMinor <= 0 : paidMinor < remainingMinor) {
       toast.error(t('paymentBelowBalance'));
@@ -402,11 +431,16 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
     setProcessing(true);
     try {
       const splitLines = payLines
-        .map((p) => ({
-          method: p.payment_method_id === undefined ? p.method : 'custom',
-          ...(p.payment_method_id !== undefined ? { payment_method_id: p.payment_method_id } : {}),
-          amount: toStoredUnit(parseFloat(p.amount) || 0),
-        }))
+        .map((p, i) => {
+          const amount = toStoredUnit(parseFloat(p.amount) || 0);
+          const lineTip = i === tipLineIndex ? tipMinor / minorFactor : 0;
+          return {
+            method: p.payment_method_id === undefined ? p.method : 'custom',
+            ...(p.payment_method_id !== undefined ? { payment_method_id: p.payment_method_id } : {}),
+            amount: lineTip > 0 ? (toMinorUnits(amount) - tipMinor) / minorFactor : amount,
+            ...(lineTip > 0 ? { tip_amount: lineTip } : {}),
+          };
+        })
         .filter((p) => p.amount > 0 && !isNaN(p.amount));
       if (khrAmount > 0) {
         const khrCashUsd = khrUsdMinor / minorFactor;
@@ -466,7 +500,10 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
       } else {
         toast.success(t('paymentRecorded'));
       }
-      if (exactAmount === null && change > 0) setJustPaid(true);
+      if (tipMinor > 0) {
+        setPaidTip({ tip, paid: totalPayment, bill: remaining });
+        setJustPaid(true);
+      } else if (exactAmount === null && change > 0) setJustPaid(true);
       else onPaid();
     } catch (err) {
       // BackStreet: the server re-checked the coupon and changed the bill. Show the new
@@ -578,7 +615,34 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
   ];
   const paySubLabel = change > 0
     ? `· give change ${currencyFmt(change)}`
+    : tipMinor > 0 ? `· tip ${currencyFmt(tip)}`
     : usedTenders.length > 1 ? `· ${usedTenders.join(' + ')}` : '';
+
+  if (justPaid && paidTip) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+        <div role="dialog" aria-label="Tip for the tip jar" className="dark w-full max-w-xl rounded-2xl border-2 border-neutral-700 bg-neutral-950 p-6 text-white shadow-2xl">
+          <div className="flex items-center justify-between">
+            <span className="truncate text-base font-semibold text-neutral-300">{t('billNumber', { number: bill.bill_number })}</span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-green-900 px-3 py-1 text-base font-bold text-green-200"><Check size={18} />{t('paid')}</span>
+          </div>
+          <div role="status" className="my-5 rounded-2xl bg-sky-400 px-4 py-5 text-center text-black">
+            <p className="text-2xl font-black tracking-wide">TIP</p>
+            <p className="text-7xl font-black leading-tight tabular-nums sm:text-8xl">{currencyFmt(paidTip.tip)}</p>
+            <p className="text-2xl font-extrabold text-sky-950">Take {currencyFmt(paidTip.tip)} from drawer → tip jar</p>
+          </div>
+          <div className="mb-5 flex justify-center gap-6 text-lg font-semibold text-neutral-300">
+            <span>Paid <b className="text-white tabular-nums">{currencyFmt(paidTip.paid)}</b></span>
+            <span>Bill <b className="text-white tabular-nums">{currencyFmt(paidTip.bill)}</b></span>
+          </div>
+          <button type="button" autoFocus onClick={onPaid} className="h-18 min-h-[4.5rem] w-full rounded-2xl bg-green-600 text-3xl font-black text-white hover:bg-green-500">
+            {tCommon('done')}
+          </button>
+          <p className="mt-2 text-center text-sm text-neutral-400">Put the tip in the jar, then press Done</p>
+        </div>
+      </div>
+    );
+  }
 
   if (justPaid && change > 0) {
     return (
@@ -771,13 +835,20 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
                 <p className="text-xs font-bold uppercase tracking-[0.08em] text-neutral-400">Still to pay</p>
                 <p className={`text-3xl font-extrabold tabular-nums ${stillToPay > 0 ? 'text-red-400' : 'text-white'}`}>{currencyFmt(stillToPay)}</p>
               </div>
-              <div className="border-s-2 border-neutral-700 bg-green-950 px-4 py-2.5">
-                <p className="text-xs font-bold uppercase tracking-[0.08em] text-green-300">{t('changeReturned')}</p>
-                <p className="text-3xl font-extrabold text-green-400 tabular-nums">
-                  {currencyFmt(change)}
-                  {change > 0 && <span className="ms-2 text-base font-semibold text-green-200">= {toRielDisplay(change)}</span>}
-                </p>
-              </div>
+              {tipMinor > 0 ? (
+                <div className="border-s-2 border-neutral-700 bg-sky-950 px-4 py-2.5">
+                  <p className="text-xs font-bold uppercase tracking-[0.08em] text-sky-300">Tip → tip jar</p>
+                  <p className="text-3xl font-extrabold text-sky-300 tabular-nums">{currencyFmt(tip)}</p>
+                </div>
+              ) : (
+                <div className="border-s-2 border-neutral-700 bg-green-950 px-4 py-2.5">
+                  <p className="text-xs font-bold uppercase tracking-[0.08em] text-green-300">{t('changeReturned')}</p>
+                  <p className="text-3xl font-extrabold text-green-400 tabular-nums">
+                    {currencyFmt(change)}
+                    {change > 0 && <span className="ms-2 text-base font-semibold text-green-200">= {toRielDisplay(change)}</span>}
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Loyalty Wallet Section */}
