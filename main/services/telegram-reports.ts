@@ -9,6 +9,7 @@ import { computeDayAggregates, expectedCashFromAggregates, paymentMethodBreakdow
 import { buildCogsReport, buildWeeklyReport, mondayOf, periodSummary, shiftDate } from '../routes/reports';
 import { buildTextPdf, pdfRow, type PdfLine } from '../lib/simple-pdf';
 import { toCsvRow } from '../lib/csv';
+import { TIP_JAR_REASON_PREFIX } from '../lib/tips';
 
 type Db = ReturnType<typeof getDatabase>;
 
@@ -288,7 +289,12 @@ function buildCashReconciliationSection(db: Db, sessionId: number):
     `Float left    ${usd(Number(rec.float_retained_usd_cents))} + ${khr(Number(rec.float_retained_khr_riel))}`,
     `Envelope      ${usd(Number(rec.envelope_usd_cents))} + ${khr(Number(rec.envelope_khr_riel))}`,
   ];
-  for (const item of spent) recon.push(`Spent         ${item.amount_khr_riel ? khr(item.amount_khr_riel) : usd(item.amount_cents)}  ${item.reason ?? ''}`);
+  const tipJar = spent.filter((item) => (item.reason ?? '').startsWith(TIP_JAR_REASON_PREFIX));
+  for (const item of spent) {
+    if (tipJar.includes(item)) continue;
+    recon.push(`Spent         ${item.amount_khr_riel ? khr(item.amount_khr_riel) : usd(item.amount_cents)}  ${item.reason ?? ''}`);
+  }
+  if (tipJar.length) recon.push(`Tips to jar   ${usd(tipJar.reduce((sum, item) => sum + Number(item.amount_cents || 0), 0))}  (${tipJar.length} QR/card tip${tipJar.length === 1 ? '' : 's'})`);
   if (Number(rec.untracked_cash_lines || 0) > 0) recon.push(`Note: ${rec.untracked_cash_lines} cash payment(s) without USD/KHR split counted as USD`);
   const blocks = [
     alert ? '<b>⚠️ CASH DIFFERENCE</b>' : '<b>Cash matches ✓</b>',
