@@ -133,6 +133,8 @@ export interface PaymentSnapshot {
   readonly tendered?: number;
   /** Change handed back, when the persisted payment carries it (cash tenders only). */
   readonly change?: number;
+  /** Tip on top of the applied amount (QR/card overpayment kept for the tip jar). */
+  readonly tip?: number;
 }
 
 /** One display tax component (already reconciled by the caller). */
@@ -378,6 +380,9 @@ export interface PaymentsBlock {
     readonly tendered?: { readonly label: SemanticLabel; readonly amount: number };
     /** Change row, present only when the persisted change is positive. */
     readonly change?: { readonly label: SemanticLabel; readonly amount: number };
+    /** Tip and total-paid rows, present only when the payment carried a tip. */
+    readonly tip?: { readonly label: SemanticLabel; readonly amount: number };
+    readonly totalPaid?: { readonly label: SemanticLabel; readonly amount: number };
   }[];
 }
 
@@ -541,6 +546,8 @@ export function paymentDisplayRows(line: PaymentsBlock['lines'][number]): readon
     { label: line.label, amount: line.amount },
     ...(line.tendered ? [line.tendered] : []),
     ...(line.change ? [line.change] : []),
+    ...(line.tip ? [line.tip] : []),
+    ...(line.totalPaid ? [line.totalPaid] : []),
   ];
 }
 
@@ -723,10 +730,17 @@ export function buildBillDocument(printData: PrintData, printContext: PrintConte
     lines: Object.freeze(bill.payments
       .filter((payment) => payment.method.length > 0)
       .map((payment): PaymentsBlock['lines'][number] => {
+        const tip = optionalPaymentAmount(payment.tip);
         const line = {
           method: payment.method,
           label: paymentLabel(labels, payment.method),
           amount: payment.amount,
+          ...(tip !== undefined && tip > 0
+            ? {
+              tip: Object.freeze({ label: literalLabel('Tip'), amount: tip }),
+              totalPaid: Object.freeze({ label: literalLabel('Total paid'), amount: payment.amount + tip }),
+            }
+            : {}),
         };
         const tender = projectCashTender(payment);
         if (tender === null) return Object.freeze(line);
@@ -985,7 +999,10 @@ function isPrintDocumentBlock(value: unknown): value is PrintDocumentBlock {
             && isFiniteNumber(line.tendered.amount)))
           && (line.change === undefined || (isRecord(line.change)
             && isSemanticLabel(line.change.label)
-            && isFiniteNumber(line.change.amount))));
+            && isFiniteNumber(line.change.amount)))
+          && ['tip', 'totalPaid'].every((key) => line[key] === undefined || (isRecord(line[key])
+            && isSemanticLabel(line[key].label)
+            && isFiniteNumber(line[key].amount))));
     case 'message':
       return (value.reprintBanner === null || isSemanticLabel(value.reprintBanner))
         && (value.onlineOrderBanner === null || (isRecord(value.onlineOrderBanner)

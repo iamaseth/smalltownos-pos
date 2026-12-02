@@ -316,6 +316,11 @@ async function run() {
     );
     assert('EN currency displays $50.00', enHtml.includes('$50.00'));
 
+    const tipHtml = generateBillHtml({ ...sampleEnBill, total: 3.5, subtotal: 3.5, tax_amount: 0, payment_details: [{ method: 'card', amount: 3.5, tip_amount: 1.5 } as any] }, usTenant, { language: 'en' });
+    assert('EN receipt shows the card tip and the total paid',
+      tipHtml.includes('Tip') && tipHtml.includes('$1.50') && tipHtml.includes('Total paid') && tipHtml.includes('$5.00'));
+    if (process.env.TIP_RECEIPT_HTML) fs.writeFileSync(process.env.TIP_RECEIPT_HTML, tipHtml);
+
     // Spanish
     const esTenant = {
       business_name: 'Café Flo Madrid',
