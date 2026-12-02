@@ -83,13 +83,13 @@ export function allCatalog(db: Db, filters: { vendor_id?: unknown; q?: unknown; 
   if (typeof filters.vendor_id === 'string' && filters.vendor_id) { where.push('c.vendor_id = ?'); params.push(filters.vendor_id); }
   if (typeof filters.q === 'string' && filters.q.trim()) {
     const term = `%${filters.q.trim()}%`;
-    where.push('(c.name LIKE ? OR c.code LIKE ? OR c.barcode LIKE ? OR s.name LIKE ?)');
-    params.push(term, term, term, term);
+    where.push('(c.name LIKE ? OR c.name_km LIKE ? OR c.code LIKE ? OR c.barcode LIKE ? OR s.name LIKE ?)');
+    params.push(term, term, term, term, term);
   }
   if (filters.status === 'linked') where.push('c.supply_id IS NOT NULL AND s.id IS NOT NULL');
   if (filters.status === 'not_linked') where.push('(c.supply_id IS NULL OR s.id IS NULL)');
   const rows = db.prepare(`
-    SELECT c.id, c.vendor_id, v.name AS vendor_name, c.code, c.barcode, c.name, c.category, c.packing, c.pack_size,
+    SELECT c.id, c.vendor_id, v.name AS vendor_name, c.code, c.barcode, c.name, c.name_km, c.category, c.packing, c.pack_size,
       c.holds_quantity, c.box_price, c.retail_price, c.supply_id, s.name AS supply_name, s.base_unit AS supply_unit, c.updated_at
     FROM vendor_catalog_items c
     JOIN vendors v ON v.id = c.vendor_id
@@ -98,7 +98,7 @@ export function allCatalog(db: Db, filters: { vendor_id?: unknown; q?: unknown; 
     ORDER BY c.name COLLATE NOCASE, v.name COLLATE NOCASE
     LIMIT 5000
   `).all(...params) as Array<{
-    id: string; vendor_id: string; vendor_name: string; code: string | null; barcode: string | null; name: string; category: string | null;
+    id: string; vendor_id: string; vendor_name: string; code: string | null; barcode: string | null; name: string; name_km: string | null; category: string | null;
     packing: string | null; pack_size: number | null; holds_quantity: number | null; box_price: number | null; retail_price: number | null;
     supply_id: string | null; supply_name: string | null; supply_unit: string | null; updated_at: string;
   }>;

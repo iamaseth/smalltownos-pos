@@ -78,6 +78,23 @@ async function main(): Promise<void> {
     assertEqualOrThrow((await api(baseUrl, '/api/purchasing/orders?payment=paid', { headers: O })).data.orders.length, 1, 'order list: paid filter');
     assertEqualOrThrow((await api(baseUrl, `/api/purchasing/orders?vendor_id=${other.id}`, { headers: O })).data.orders.length, 0, 'order list: filter by vendor');
 
+    console.log('\n─── Khmer names ───');
+    const km = await api(baseUrl, `/api/vendors/${other.id}/catalog/import`, { method: 'POST', headers: O, body: { rows: [
+      { 'Product name': 'Lime', 'Khmer name': 'ក្រូចឆ្មា', Packing: 'kg', Price: 1.5 },
+      { 'Product name': 'Peanuts', 'Khmer name': 'សណ្ដែកដី', Packing: 'kg', Price: 2 },
+    ] } });
+    assertEqualOrThrow(km.data.result.added, 2, 'English and Khmer columns import as one product each');
+    const lime = (await api(baseUrl, '/api/vendors/catalog/all?q=ក្រូចឆ្មា', { headers: O })).data.items;
+    assertOrThrow(lime.length === 1 && lime[0].name === 'Lime' && lime[0].name_km === 'ក្រូចឆ្មា', 'Khmer name saved separately and searchable');
+    await api(baseUrl, `/api/vendors/${other.id}/catalog/import`, { method: 'POST', headers: O, body: { rows: [{ 'Product name': 'Lime', Packing: 'kg', Price: 1.6 }] } });
+    assertEqualOrThrow((db.prepare("SELECT name_km FROM vendor_catalog_items WHERE name = 'Lime'").get() as any).name_km, 'ក្រូចឆ្មា', 'a price list without Khmer keeps the Khmer name');
+    const peanuts = (await api(baseUrl, '/api/vendors/catalog/all?q=Peanuts', { headers: O })).data.items[0];
+    const added = await api(baseUrl, `/api/vendors/${other.id}/catalog/${peanuts.id}/link`, { method: 'POST', headers: O, body: { create: true } });
+    assertOrThrow(added.status < 300, 'Add new creates the ingredient');
+    assertEqualOrThrow((db.prepare("SELECT name_km FROM supplies WHERE name = 'Peanuts'").get() as any).name_km, 'សណ្ដែកដី', 'a new ingredient gets the Khmer name');
+    const oilKm = (db.prepare('SELECT name_km FROM supplies WHERE id = ?').get(oil.id) as any).name_km;
+    assertEqualOrThrow(oilKm, null, 'linking never changes an existing ingredient\'s Khmer name');
+
     console.log('\nPurchasing pages: all checks passed');
   } finally {
     server.close();

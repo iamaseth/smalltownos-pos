@@ -20,6 +20,7 @@ export interface CatalogItem {
   code: string | null;
   barcode: string | null;
   name: string;
+  name_km?: string | null;
   category: string | null;
   packing: string | null;
   pack_size: number | null;
@@ -40,6 +41,7 @@ export interface CatalogRow {
   code: string | null;
   barcode: string | null;
   name: string;
+  name_km: string | null;
   category: string | null;
   packing: string | null;
   pack_size: number | null;
@@ -60,7 +62,8 @@ const MAX_CATALOG_ROWS = 5000;
 const HEADER_ALIASES: Record<keyof CatalogRow, string[]> = {
   code: ['code', 'sku', 'item code', 'product code', 'item no', 'item number', 'ref'],
   barcode: ['barcode', 'bar code', 'ean', 'upc'],
-  name: ['name', 'description', 'item', 'product', 'item name', 'product name'],
+  name: ['name', 'description', 'item', 'product', 'item name', 'product name', 'english name', 'name english', 'name en'],
+  name_km: ['khmer name', 'name khmer', 'khmer', 'name km', 'product name khmer', 'ឈ្មោះខ្មែរ', 'ឈ្មោះ'],
   category: ['category', 'group', 'type'],
   packing: ['packing', 'pack', 'packaging'],
   pack_size: ['pack size', 'packs per box', 'units per box', 'qty per box', 'per box', 'box qty', 'units'],
@@ -179,6 +182,7 @@ export function normalizeCatalogRows(rows: Array<Record<string, unknown>>, price
       code: text(pick('code'), 64),
       barcode: text(pick('barcode'), 64),
       name,
+      name_km: text(pick('name_km'), 200),
       category: text(pick('category'), 60),
       packing,
       pack_size: packSize && packSize > 0 ? packSize : null,
@@ -316,15 +320,16 @@ export function importCatalog(db: Db, vendorId: string | null, rows: Array<Recor
         result.added += 1;
         if (dryRun) return;
         db.prepare(`
-          INSERT INTO vendor_catalog_items (id, vendor_id, code, barcode, name, category, packing, pack_size, box_price, retail_price, is_active, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-        `).run(`vci_${randomBytes(8).toString('hex')}`, vendorId, row.code, row.barcode, row.name, row.category, row.packing, row.pack_size, row.box_price, row.retail_price, timestamp, timestamp);
+          INSERT INTO vendor_catalog_items (id, vendor_id, code, barcode, name, name_km, category, packing, pack_size, box_price, retail_price, is_active, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+        `).run(`vci_${randomBytes(8).toString('hex')}`, vendorId, row.code, row.barcode, row.name, row.name_km, row.category, row.packing, row.pack_size, row.box_price, row.retail_price, timestamp, timestamp);
         return;
       }
       const next = {
         code: row.code ?? existing.code,
         barcode: row.barcode ?? existing.barcode,
         name: row.name,
+        name_km: row.name_km ?? existing.name_km ?? null,
         category: row.category ?? existing.category,
         packing: row.packing ?? existing.packing,
         pack_size: row.pack_size ?? existing.pack_size,
@@ -339,9 +344,9 @@ export function importCatalog(db: Db, vendorId: string | null, rows: Array<Recor
       result.updated += 1;
       if (dryRun) return;
       db.prepare(`
-        UPDATE vendor_catalog_items SET code = ?, barcode = ?, name = ?, category = ?, packing = ?, pack_size = ?, box_price = ?, retail_price = ?, is_active = 1, updated_at = ?
+        UPDATE vendor_catalog_items SET code = ?, barcode = ?, name = ?, name_km = ?, category = ?, packing = ?, pack_size = ?, box_price = ?, retail_price = ?, is_active = 1, updated_at = ?
         WHERE id = ?
-      `).run(next.code, next.barcode, next.name, next.category, next.packing, next.pack_size, next.box_price, next.retail_price, timestamp, existing.id);
+      `).run(next.code, next.barcode, next.name, next.name_km, next.category, next.packing, next.pack_size, next.box_price, next.retail_price, timestamp, existing.id);
       if (vendorId && (next.box_price !== existing.box_price || next.retail_price !== existing.retail_price)) {
         db.prepare(`
           INSERT INTO vendor_price_history (catalog_item_id, vendor_id, old_price, new_price, old_retail_price, new_retail_price, source, changed_at)
@@ -364,10 +369,10 @@ export function listCatalog(db: Db, vendorId: string, search?: string): CatalogI
     FROM vendor_catalog_items c
     LEFT JOIN supplies s ON s.id = c.supply_id AND s.deleted_at IS NULL
     WHERE c.vendor_id = ?
-      AND (? IS NULL OR c.name LIKE ? OR c.code LIKE ? OR c.barcode LIKE ?)
+      AND (? IS NULL OR c.name LIKE ? OR c.name_km LIKE ? OR c.code LIKE ? OR c.barcode LIKE ?)
     ORDER BY c.category COLLATE NOCASE, c.name COLLATE NOCASE
     LIMIT 2000
-  `).all(vendorId, term, term, term, term) as CatalogItem[];
+  `).all(vendorId, term, term, term, term, term) as CatalogItem[];
   return rows.map((row) => {
     const unit = itemPrice(row.box_price, row.pack_size);
     return { ...row, unit_price: unit === null ? null : Math.round(unit * 10000) / 10000 };
@@ -410,6 +415,7 @@ export function linkCatalogItem(
       const unitCost = costPerUnit({ box_price: item.box_price, holds_quantity: holds });
       const supply = createSupply(db, {
         name: item.name,
+        nameKm: item.name_km ?? null,
         baseUnit: wantedUnit,
         unitCost,
         packSize: holds,
@@ -527,6 +533,7 @@ function similarity(a: Set<string>, b: Set<string>): number {
 export interface LinkSuggestion {
   item_id: string;
   item_name: string;
+  item_name_km?: string | null;
   item_code: string | null;
   kind: 'sure' | 'check' | 'new';
   reason: string;
@@ -550,7 +557,7 @@ export function suggestLinks(db: Db, vendorId: string): LinkSuggestion[] {
     WHERE sv.vendor_id = ? AND sv.vendor_sku IS NOT NULL AND sv.vendor_sku != ''
   `).all(vendorId) as Array<{ vendor_sku: string; supply_id: string }>) vendorCodes.set(row.vendor_sku.toLowerCase(), row.supply_id);
   return items.map((item): LinkSuggestion => {
-    const base = { item_id: item.id, item_name: item.name, item_code: item.code };
+    const base = { item_id: item.id, item_name: item.name, item_name_km: item.name_km ?? null, item_code: item.code };
     const byBarcode = item.barcode ? supplies.find((supply) => supply.barcode && supply.barcode === item.barcode) : undefined;
     if (byBarcode) return { ...base, kind: 'sure', reason: 'barcode', supply_id: byBarcode.id, supply_name: byBarcode.name, score: 1 };
     const linkedBefore = item.code ? supplies.find((supply) => supply.id === vendorCodes.get(item.code!.toLowerCase())) : undefined;
@@ -578,7 +585,7 @@ export async function aiSuggestLink(db: Db, vendorId: string, itemId: string, fe
   if (!apiKey) throw new VendorCatalogError(503, 'AI is not set up: GOOGLE_AI_API_KEY is missing on the server');
   const supplies = db.prepare('SELECT id, name, name_km FROM supplies WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE LIMIT 400')
     .all() as Array<{ id: string; name: string; name_km: string | null }>;
-  if (supplies.length === 0) return { item_id: item.id, item_name: item.name, item_code: item.code, kind: 'new', reason: 'no ingredients yet', supply_id: null, supply_name: null, score: 0 };
+  if (supplies.length === 0) return { item_id: item.id, item_name: item.name, item_name_km: item.name_km ?? null, item_code: item.code, kind: 'new', reason: 'no ingredients yet', supply_id: null, supply_name: null, score: 0 };
   const list = supplies.map((supply, index) => `${index + 1}. ${supply.name}${supply.name_km ? ` (${supply.name_km})` : ''}`).join('\n');
   const prompt = `A restaurant buys this product from a supplier: "${item.name}"${item.packing ? ` (${item.packing})` : ''}${item.category ? `, category ${item.category}` : ''}.\n`
     + `Which of the restaurant's ingredients below is the same product (any size or brand wording)? Answer 0 if none is the same product.\n${list}`;
@@ -606,7 +613,7 @@ export async function aiSuggestLink(db: Db, vendorId: string, itemId: string, fe
   }
   const index = Number(answer.item);
   const supply = Number.isInteger(index) && index >= 1 && index <= supplies.length ? supplies[index - 1] : null;
-  const base = { item_id: item.id, item_name: item.name, item_code: item.code };
+  const base = { item_id: item.id, item_name: item.name, item_name_km: item.name_km ?? null, item_code: item.code };
   return supply
     ? { ...base, kind: 'check', reason: 'AI', supply_id: supply.id, supply_name: supply.name, score: answer.sure === true ? 0.9 : 0.6 }
     : { ...base, kind: 'new', reason: 'AI found no match', supply_id: null, supply_name: null, score: 0 };

@@ -40,6 +40,7 @@ interface Listing {
   id: string;
   code: string | null;
   name: string;
+  name_km?: string | null;
   packing: string | null;
   box_price: number | null;
   supply_id: string | null;
@@ -300,7 +301,7 @@ export default function VendorsPage() {
                           {profile.listings.map((l) => (
                             <tr key={l.id} className="border-t border-border">
                               <td className="py-1 pe-2 font-mono text-xs">{l.code || '—'}</td>
-                              <td className="py-1 pe-2">{l.name}</td>
+                              <td className="py-1 pe-2">{l.name}{l.name_km && <div className="text-xs text-muted-foreground">{l.name_km}</div>}</td>
                               <td className="py-1 pe-2">{l.packing || '—'}</td>
                               <td className="py-1 pe-2 text-end tabular-nums">{dollars(l.box_price)}</td>
                               <td className="py-1">{l.supply_name ? l.supply_name : <span className="text-muted-foreground">Not linked</span>}</td>
