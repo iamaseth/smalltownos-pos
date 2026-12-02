@@ -174,7 +174,7 @@ function tokenize(text: string): Token[] {
     merged.push(t);
   }
   // a lone "a"/"an" that is not followed by a unit is just a word ("a bag" keeps 1)
-  return merged.filter((t, i) => !('num' in t && /^an?$/i.test(t.text) && !(merged[i + 1] && 'word' in merged[i + 1] && (merged[i + 1] as { word: string }).word in UNIT_WORDS)));
+  return merged.filter((t, i) => !('num' in t && ['a', 'an'].includes(t.text.toLowerCase()) && !(merged[i + 1] && 'word' in merged[i + 1] && (merged[i + 1] as { word: string }).word in UNIT_WORDS)));
 }
 
 /** Reads one spoken or typed line: item name, amount with unit, and price (riel or dollars, guessed like guessCurrency). */
