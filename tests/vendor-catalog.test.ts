@@ -19,7 +19,7 @@ Module._load = function (request: string, parent: unknown, isMain: boolean) {
 const { initTestDb, createApp, startServer, seedOwnerUser, api, assertOrThrow, assertEqualOrThrow, closeDatabase, now } = require('./helpers/test-setup');
 const { vendorRoutes } = require('../main/routes/vendors');
 const { supplyRoutes } = require('../main/routes/supplies');
-const { packSizeFromPacking } = require('../main/services/vendor-catalog');
+const { packSizeFromPacking, parseSize, holdsFor, guessBaseUnit, aiSuggestLink } = require('../main/services/vendor-catalog');
 
 async function main() {
   const db = initTestDb();
@@ -112,7 +112,112 @@ async function main() {
     assertEqualOrThrow(vermouth.unit_price, 11, 'price per item of a single bottle is its own price');
     assertEqualOrThrow(vermouth.box_price, 11, 'a "Box price" column wins over other price columns');
     const added = await api(baseUrl, `/api/vendors/${vendorId}/catalog/${vermouth.id}/link`, { method: 'POST', body: { create: true }, headers: authHeader });
-    assertEqualOrThrow((db.prepare('SELECT unit_cost FROM supplies WHERE id = ?').get(added.data.item.supply_id) as any).unit_cost, 11, 'single bottle added as an ingredient costs its own price');
+    const vermouthSupply = db.prepare('SELECT base_unit, unit_cost, pack_size FROM supplies WHERE id = ?').get(added.data.item.supply_id) as any;
+    assertEqualOrThrow(vermouthSupply.base_unit, 'ml', 'a 75cl bottle is added as an ml ingredient (for pours)');
+    assertEqualOrThrow(vermouthSupply.pack_size, 750, 'one bottle holds 750 ml');
+    assertOrThrow(Math.abs(vermouthSupply.unit_cost - 11 / 750) < 1e-6, 'cost per ml is the bottle price / 750');
+
+    assertEqualOrThrow(JSON.stringify(parseSize('5L')), JSON.stringify({ amount: 5000, kind: 'volume' }), '5L is 5000 ml');
+    assertEqualOrThrow(parseSize('75cl')?.amount, 750, '75cl is 750 ml');
+    assertEqualOrThrow(parseSize('24 x 330ml')?.amount, 7920, '24 x 330ml is 7920 ml');
+    assertEqualOrThrow(JSON.stringify(parseSize(null, 'Whole Black Olives 5kg (4100g / 2500g)')), JSON.stringify({ amount: 5000, kind: 'weight' }), 'size read from the name when packing is blank');
+    assertEqualOrThrow(holdsFor({ pack_size: null, packing: '5L', name: 'Olive oil' }, 'ml'), 5000, '5L listing holds 5000 ml');
+    assertEqualOrThrow(holdsFor({ pack_size: null, packing: '5L', name: 'Olive oil' }, 'l'), 5, '5L listing holds 5 l');
+    assertEqualOrThrow(holdsFor({ pack_size: null, packing: '5L', name: 'Olive oil' }, 'g'), null, 'volume listing cannot fill a weight ingredient');
+    assertEqualOrThrow(holdsFor({ pack_size: 24, packing: '24 x 330ml', name: 'Coke' }, 'each'), 24, 'case of 24 holds 24 each');
+    assertEqualOrThrow(guessBaseUnit({ pack_size: null, packing: '75cl', name: 'Red wine' }), 'ml', 'wine bottle becomes an ml ingredient');
+
+    const oilRows = [
+      { code: 'EV01', description: 'Extra Virgin Olive Oil 1L PET', packing: '1L', 'Box price': '13.50' },
+      { code: 'EV05', description: 'Extra Virgin Olive Oil 5L PET', packing: '5L', 'Box price': '46.00' },
+      { code: 'CP13', description: 'Capers Jar 1950g', packing: '1950g', 'Box price': '17.00' },
+    ];
+    await api(baseUrl, `/api/vendors/${vendorId}/catalog/import`, { method: 'POST', body: { rows: oilRows }, headers: authHeader });
+    const oil = await api(baseUrl, '/api/supplies', { method: 'POST', body: { name: 'Olive oil', base_unit: 'ml', sku: 'EV01' }, headers: authHeader });
+    const oilId = oil.data.supply.id;
+    const suggestions = (await api(baseUrl, `/api/vendors/${vendorId}/catalog/suggestions`, { headers: authHeader })).data.suggestions;
+    const s1 = suggestions.find((x: any) => x.item_code === 'EV01');
+    const s5 = suggestions.find((x: any) => x.item_code === 'EV05');
+    const sCap = suggestions.find((x: any) => x.item_code === 'CP13');
+    assertEqualOrThrow(s1.kind, 'sure', 'same code as the ingredient SKU is a sure match');
+    assertEqualOrThrow(s5.kind, 'check', 'similar name is a check match');
+    assertEqualOrThrow(s5.supply_id, oilId, 'the 5L is suggested for Olive oil');
+    assertEqualOrThrow(sCap.kind, 'new', 'no similar ingredient means add new');
+    assertEqualOrThrow((db.prepare('SELECT COUNT(*) AS n FROM vendor_catalog_items WHERE supply_id = ?').get(oilId) as any).n, 0, 'suggestions link nothing by themselves');
+
+    const many = await api(baseUrl, `/api/vendors/${vendorId}/catalog/link-many`, { method: 'POST', body: { links: [
+      { item_id: s1.item_id, supply_id: oilId }, { item_id: s5.item_id, supply_id: oilId }, { item_id: sCap.item_id, create: true },
+    ] }, headers: authHeader });
+    assertEqualOrThrow(many.data.result.linked, 3, 'three suggestions accepted at once');
+    const listings = (await api(baseUrl, `/api/supplies/${oilId}/listings`, { headers: authHeader })).data.listings;
+    assertEqualOrThrow(listings.length, 2, 'Olive oil has two listings from the same vendor');
+    const l1 = listings.find((x: any) => x.code === 'EV01');
+    const l5 = listings.find((x: any) => x.code === 'EV05');
+    assertEqualOrThrow(l1.holds_quantity, 1000, '1L holds 1000 ml');
+    assertEqualOrThrow(l5.holds_quantity, 5000, '5L holds 5000 ml');
+    assertEqualOrThrow(l5.cost_per_unit, 0.0092, '5L costs $0.0092 per ml');
+    assertEqualOrThrow(l5.is_cheapest, 1, '5L marked cheapest');
+    assertEqualOrThrow(l1.is_main, 1, 'first linked listing is main');
+    assertEqualOrThrow((db.prepare('SELECT unit_cost FROM supply_vendors WHERE supply_id = ? AND vendor_id = ?').get(oilId, vendorId) as any).unit_cost, 0.0092, 'vendor row keeps the cheapest listing, not the last linked');
+    const capers = db.prepare("SELECT s.base_unit, s.unit_cost FROM supplies s JOIN vendor_catalog_items c ON c.supply_id = s.id WHERE c.code = 'CP13'").get() as any;
+    assertEqualOrThrow(capers.base_unit, 'g', 'capers jar added as a gram ingredient');
+    assertOrThrow(Math.abs(capers.unit_cost - 17 / 1950) < 1e-6, 'capers cost per gram from the jar price');
+
+    const main5 = await api(baseUrl, `/api/vendors/${vendorId}/catalog/${l5.id}`, { method: 'PUT', body: { is_main: true }, headers: authHeader });
+    assertEqualOrThrow(main5.data.item.is_main, 1, '5L made main');
+    assertEqualOrThrow((db.prepare('SELECT is_main FROM vendor_catalog_items WHERE id = ?').get(l1.id) as any).is_main, 0, 'only one main listing');
+
+    const received = await api(baseUrl, '/api/supplies/deliveries', { method: 'POST', body: { vendor_id: vendorId, lines: [{ supply_id: oilId, listing_id: l5.id, packs: 2 }] }, headers: authHeader });
+    assertEqualOrThrow(received.status, 201, `receive by listing works (${JSON.stringify(received.data).slice(0, 120)})`);
+    const oilAfter = db.prepare('SELECT stock_quantity, unit_cost FROM supplies WHERE id = ?').get(oilId) as any;
+    assertEqualOrThrow(oilAfter.stock_quantity, 10000, '2 × 5L adds 10,000 ml');
+    assertEqualOrThrow(oilAfter.unit_cost, 0.0092, 'cost per ml comes from the listing price');
+    const holdsEdit = await api(baseUrl, `/api/vendors/${vendorId}/catalog/${l1.id}`, { method: 'PUT', body: { holds: 0 }, headers: authHeader });
+    assertEqualOrThrow(holdsEdit.status, 400, 'holds must be above zero');
+
+    const noKey = await api(baseUrl, `/api/vendors/${vendorId}/catalog/${l1.id}/ai-suggest`, { method: 'POST', body: {}, headers: authHeader });
+    assertEqualOrThrow(noKey.status, 503, 'Ask AI says it is not set up when there is no key');
+    process.env.GOOGLE_AI_API_KEY = 'test-key';
+    let sentPrompt = '';
+    const oliveIndex = (db.prepare('SELECT name FROM supplies WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE LIMIT 400').all() as any[]).findIndex((r) => r.name === 'Olive oil') + 1;
+    const fakeFetch = async (_url: string, init: any) => {
+      sentPrompt = JSON.parse(init.body).contents[0].parts[0].text;
+      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({ item: oliveIndex, sure: true }) }] } }] }) };
+    };
+    const ai = await aiSuggestLink(db, vendorId, l5.id, fakeFetch);
+    assertEqualOrThrow(ai.supply_id, oilId, 'AI answer maps back to the ingredient');
+    assertOrThrow(sentPrompt.includes('Extra Virgin Olive Oil 5L PET') && sentPrompt.includes('Olive oil'), 'AI is given the item and the ingredient list');
+    delete process.env.GOOGLE_AI_API_KEY;
+
+    const fileRows = [
+      { vendor: 'Kampot Drinks Co', vendor_phone: '012 999 888', vendor_telegram: '@kampotdrinks', code: 'KD1', description: 'Soda water 24 x 325ml', packing: '24 x 325ml', retail_price_usd: '0.50', offer_price_usd: '7.20', retailer_price_usd: '7.00' },
+      { code: 'KD2', description: 'Tonic water 24 x 325ml', packing: '24 x 325ml', retail_price_usd: '0.60', offer_price_usd: '8.40', retailer_price_usd: '8.00' },
+    ];
+    const firstLook = await api(baseUrl, '/api/vendors/catalog/import', { method: 'POST', body: { rows: fileRows, dry_run: true }, headers: authHeader });
+    assertEqualOrThrow(firstLook.status, 200, 'import-first preview works without choosing a vendor');
+    assertEqualOrThrow(firstLook.data.detected_vendor.name, 'Kampot Drinks Co', 'vendor name read from the file');
+    assertEqualOrThrow(firstLook.data.detected_vendor.telegram, '@kampotdrinks', 'vendor Telegram read from the file');
+    assertEqualOrThrow(firstLook.data.matched_vendor_id, null, 'new vendor has no match yet');
+    assertEqualOrThrow(firstLook.data.result.added, 2, 'preview counts the products');
+    assertOrThrow(firstLook.data.price_columns.includes('offer_price_usd') && firstLook.data.price_columns.includes('retailer_price_usd'), 'price columns offered for choosing');
+    const saved = await api(baseUrl, '/api/vendors/catalog/import', { method: 'POST', body: { rows: fileRows, price_column: 'offer_price_usd', new_vendor: { ...firstLook.data.detected_vendor, phone_2: '097 111 222' } }, headers: authHeader });
+    assertEqualOrThrow(saved.status, 200, `vendor and catalogue saved together (${JSON.stringify(saved.data).slice(0, 120)})`);
+    const kd = db.prepare('SELECT * FROM vendors WHERE id = ?').get(saved.data.vendor_id) as any;
+    assertOrThrow(kd.name === 'Kampot Drinks Co' && kd.telegram === '@kampotdrinks' && kd.phone_2 === '097 111 222', 'new vendor has phone, phone 2 and Telegram');
+    assertEqualOrThrow((db.prepare("SELECT box_price FROM vendor_catalog_items WHERE code = 'KD1'").get() as any).box_price, 7.2, 'chosen price column (offer) used as the box price');
+    const again = await api(baseUrl, '/api/vendors/catalog/import', { method: 'POST', body: { rows: fileRows, dry_run: true }, headers: authHeader });
+    assertEqualOrThrow(again.data.matched_vendor_id, saved.data.vendor_id, 'next import of the same file finds the vendor');
+    assertEqualOrThrow(again.data.result.unchanged + again.data.result.updated, 2, 'next import matches existing items');
+    const clash = await api(baseUrl, '/api/vendors/catalog/import', { method: 'POST', body: { rows: fileRows, new_vendor: { name: 'kampot drinks co' } }, headers: authHeader });
+    assertEqualOrThrow(clash.status, 409, 'creating a duplicate vendor name is refused');
+    assertEqualOrThrow((db.prepare("SELECT COUNT(*) AS n FROM vendors WHERE name = 'Kampot Drinks Co' COLLATE NOCASE").get() as any).n, 1, 'refused import created nothing');
+
+    assertEqualOrThrow(kd.country_code, '+855', 'new vendor defaults to +855');
+    const tg = await api(baseUrl, `/api/vendors/${kd.id}`, { method: 'PUT', body: { telegram: 'https://t.me/Kampot_Drinks', country_code: '66' }, headers: authHeader });
+    assertEqualOrThrow(tg.data.vendor.telegram, '@Kampot_Drinks', 't.me link saved as @username');
+    assertEqualOrThrow(tg.data.vendor.country_code, '+66', 'country code saved with +');
+    const badTg = await api(baseUrl, `/api/vendors/${kd.id}`, { method: 'PUT', body: { telegram: 'not a name!' }, headers: authHeader });
+    assertEqualOrThrow(badTg.status, 400, 'bad Telegram username refused');
 
     const missing = await api(baseUrl, '/api/vendors/ven_missing/catalog', { headers: authHeader });
     assertEqualOrThrow(missing.status, 404, 'unknown vendor is a 404');

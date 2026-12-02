@@ -6221,6 +6221,28 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    version: 114,
+    name: 'add_catalogue_listing_sizes',
+    up: () => {
+      const columns = getColumns(db, 'vendor_catalog_items');
+      if (!columns.includes('holds_quantity')) db.exec(`ALTER TABLE vendor_catalog_items ADD COLUMN holds_quantity REAL DEFAULT NULL`);
+      if (!columns.includes('is_main')) db.exec(`ALTER TABLE vendor_catalog_items ADD COLUMN is_main INTEGER NOT NULL DEFAULT 0`);
+      const vendorColumns = getColumns(db, 'vendors');
+      if (!vendorColumns.includes('phone_2')) db.exec(`ALTER TABLE vendors ADD COLUMN phone_2 TEXT DEFAULT NULL`);
+      if (!vendorColumns.includes('country_code')) db.exec(`ALTER TABLE vendors ADD COLUMN country_code TEXT DEFAULT NULL`);
+      db.exec(`
+        UPDATE vendor_catalog_items SET holds_quantity = COALESCE(pack_size, 1)
+        WHERE supply_id IS NOT NULL AND holds_quantity IS NULL
+          AND supply_id IN (SELECT id FROM supplies WHERE base_unit = 'each');
+        UPDATE vendor_catalog_items SET is_main = 1
+        WHERE supply_id IS NOT NULL AND id IN (
+          SELECT MIN(c.id) FROM vendor_catalog_items c JOIN supplies s ON s.id = c.supply_id
+          WHERE c.vendor_id = s.vendor_id GROUP BY c.supply_id
+        );
+      `);
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {

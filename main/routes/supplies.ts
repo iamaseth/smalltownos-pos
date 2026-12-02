@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { getDatabase } from '../db';
 import { requirePermission } from '../services/authorization';
+import { listingsForSupply } from '../services/vendor-catalog';
 import {
   SupplyMovementType,
   buildOrderList,
@@ -125,6 +126,7 @@ router.post('/deliveries', requirePermission('supplies.manage'), (req: Request, 
       actorUserId: actorId,
       lines: lines.map((line: Record<string, unknown>) => ({
         supplyId: String(line.supply_id),
+        listingId: line.listing_id as string | undefined,
         packs: line.packs as number | undefined,
         packPrice: line.pack_price as number | undefined,
         quantity: line.quantity as number | undefined,
@@ -180,6 +182,14 @@ router.get('/:id', requirePermission('supplies.manage'), (req: Request, res: Res
   try {
     const supply = getSupply(getDatabase(), String(req.params.id));
     res.json({ supply });
+  } catch (error: unknown) {
+    sendError(res, error);
+  }
+});
+
+router.get('/:id/listings', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    res.json({ listings: listingsForSupply(getDatabase(), String(req.params.id)) });
   } catch (error: unknown) {
     sendError(res, error);
   }

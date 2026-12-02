@@ -2,7 +2,8 @@ import { Router, Request, Response } from 'express';
 import { randomBytes } from 'crypto';
 import { getDatabase, now } from '../db';
 import { requirePermission } from '../services/authorization';
-import { importCatalog, linkCatalogItem, listCatalog, rowsFromXlsx, unlinkCatalogItem } from '../services/vendor-catalog';
+import { aiSuggestLink, detectVendor, importCatalog, linkCatalogItem, linkMany, listCatalog, matchVendor, priceColumnsOf, rowsFromXlsx, suggestLinks, unlinkCatalogItem, updateListing } from '../services/vendor-catalog';
+import { withTxn } from '../db';
 
 const router = Router();
 
@@ -10,6 +11,9 @@ interface VendorRow {
   id: string;
   name: string;
   phone: string | null;
+  phone_2: string | null;
+  telegram: string | null;
+  country_code: string | null;
   contact_name: string | null;
   email: string | null;
   address: string | null;
@@ -30,6 +34,24 @@ function cleanText(value: unknown, max: number): string | null {
   return text ? text.slice(0, max) : null;
 }
 
+/** "@name", "name", "t.me/name" or "https://t.me/name" → "@name". */
+export function normalizeTelegram(value: unknown): string | null {
+  const raw = cleanText(value, 120);
+  if (!raw) return null;
+  const handle = raw.replace(/^https?:\/\//i, '').replace(/^(www\.)?(t|telegram)\.me\//i, '').replace(/^@+/, '').split(/[/?#]/)[0];
+  if (!/^[A-Za-z0-9_]{3,64}$/.test(handle)) throw Object.assign(new Error('Telegram username can only use letters, numbers and _'), { statusCode: 400 });
+  return `@${handle}`;
+}
+
+/** "+855", "855" or "00855" → "+855". */
+export function normalizeCountryCode(value: unknown): string | null {
+  const raw = cleanText(value, 8);
+  if (!raw) return null;
+  const digits = raw.replace(/^\+|^00/, '').replace(/\D/g, '');
+  if (!/^\d{1,4}$/.test(digits)) throw Object.assign(new Error('Country code must be like +855'), { statusCode: 400 });
+  return `+${digits}`;
+}
+
 function getVendor(id: string): VendorRow | undefined {
   return getDatabase().prepare('SELECT * FROM vendors WHERE id = ? AND deleted_at IS NULL').get(id) as VendorRow | undefined;
 }
@@ -44,46 +66,64 @@ router.get('/', requirePermission('supplies.manage'), (req: Request, res: Respon
   res.json({ vendors });
 });
 
-router.post('/', requirePermission('supplies.manage'), (req: Request, res: Response) => {
-  const body = req.body || {};
+/** Creates a vendor; throws a 409-style error object when the name is taken. */
+export function insertVendor(body: Record<string, unknown>): VendorRow {
   const name = cleanText(body.name, 200);
-  if (!name) return fail(res, 400, 'name is required');
+  if (!name) throw Object.assign(new Error('Vendor name is required'), { statusCode: 400 });
   const db = getDatabase();
   const duplicate = db.prepare('SELECT 1 FROM vendors WHERE deleted_at IS NULL AND name = ? COLLATE NOCASE').get(name);
-  if (duplicate) return fail(res, 409, 'A vendor with this name already exists');
+  if (duplicate) throw Object.assign(new Error('A vendor with this name already exists'), { statusCode: 409 });
   const id = `ven_${randomBytes(8).toString('hex')}`;
   const timestamp = now();
   db.prepare(`
-    INSERT INTO vendors (id, name, phone, contact_name, email, address, notes, is_active, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-  `).run(id, name, cleanText(body.phone, 60), cleanText(body.contact_name, 120), cleanText(body.email, 200), cleanText(body.address, 300), cleanText(body.notes, 500), timestamp, timestamp);
-  res.status(201).json({ vendor: getVendor(id) });
+    INSERT INTO vendors (id, name, phone, phone_2, telegram, country_code, contact_name, email, address, notes, is_active, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+  `).run(id, name, cleanText(body.phone, 60), cleanText(body.phone_2, 60), normalizeTelegram(body.telegram), normalizeCountryCode(body.country_code) ?? '+855', cleanText(body.contact_name, 120),
+    cleanText(body.email, 200), cleanText(body.address, 300), cleanText(body.notes, 500), timestamp, timestamp);
+  return getVendor(id) as VendorRow;
+}
+
+router.post('/', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    res.status(201).json({ vendor: insertVendor(req.body || {}) });
+  } catch (error) {
+    const status = (error as { statusCode?: number }).statusCode ?? 500;
+    fail(res, status, status === 500 ? 'Internal server error' : (error as Error).message);
+  }
 });
 
 router.put('/:id', requirePermission('supplies.manage'), (req: Request, res: Response) => {
-  const existing = getVendor(String(req.params.id));
-  if (!existing) return fail(res, 404, 'Vendor not found');
-  const body = req.body || {};
-  const name = body.name === undefined ? existing.name : cleanText(body.name, 200);
-  if (!name) return fail(res, 400, 'name is required');
-  const db = getDatabase();
-  const duplicate = db.prepare('SELECT 1 FROM vendors WHERE deleted_at IS NULL AND id != ? AND name = ? COLLATE NOCASE').get(existing.id, name);
-  if (duplicate) return fail(res, 409, 'A vendor with this name already exists');
-  db.prepare(`
-    UPDATE vendors SET name = ?, phone = ?, contact_name = ?, email = ?, address = ?, notes = ?, is_active = ?, updated_at = ?
-    WHERE id = ? AND deleted_at IS NULL
-  `).run(
-    name,
-    body.phone === undefined ? existing.phone : cleanText(body.phone, 60),
-    body.contact_name === undefined ? existing.contact_name : cleanText(body.contact_name, 120),
-    body.email === undefined ? existing.email : cleanText(body.email, 200),
-    body.address === undefined ? existing.address : cleanText(body.address, 300),
-    body.notes === undefined ? existing.notes : cleanText(body.notes, 500),
-    body.is_active === undefined ? existing.is_active : (body.is_active ? 1 : 0),
-    now(),
-    existing.id,
-  );
-  res.json({ vendor: getVendor(existing.id) });
+  try {
+    const existing = getVendor(String(req.params.id));
+    if (!existing) return fail(res, 404, 'Vendor not found');
+    const body = req.body || {};
+    const name = body.name === undefined ? existing.name : cleanText(body.name, 200);
+    if (!name) return fail(res, 400, 'name is required');
+    const db = getDatabase();
+    const duplicate = db.prepare('SELECT 1 FROM vendors WHERE deleted_at IS NULL AND id != ? AND name = ? COLLATE NOCASE').get(existing.id, name);
+    if (duplicate) return fail(res, 409, 'A vendor with this name already exists');
+    db.prepare(`
+      UPDATE vendors SET name = ?, phone = ?, phone_2 = ?, telegram = ?, country_code = ?, contact_name = ?, email = ?, address = ?, notes = ?, is_active = ?, updated_at = ?
+      WHERE id = ? AND deleted_at IS NULL
+    `).run(
+      name,
+      body.phone === undefined ? existing.phone : cleanText(body.phone, 60),
+      body.phone_2 === undefined ? existing.phone_2 : cleanText(body.phone_2, 60),
+      body.telegram === undefined ? existing.telegram : normalizeTelegram(body.telegram),
+      body.country_code === undefined ? existing.country_code : normalizeCountryCode(body.country_code),
+      body.contact_name === undefined ? existing.contact_name : cleanText(body.contact_name, 120),
+      body.email === undefined ? existing.email : cleanText(body.email, 200),
+      body.address === undefined ? existing.address : cleanText(body.address, 300),
+      body.notes === undefined ? existing.notes : cleanText(body.notes, 500),
+      body.is_active === undefined ? existing.is_active : (body.is_active ? 1 : 0),
+      now(),
+      existing.id,
+    );
+    res.json({ vendor: getVendor(existing.id) });
+  } catch (error) {
+    const status = (error as { statusCode?: number }).statusCode ?? 500;
+    fail(res, status, status === 500 ? 'Internal server error' : (error as Error).message);
+  }
 });
 
 router.delete('/:id', requirePermission('supplies.manage'), (req: Request, res: Response) => {
@@ -97,7 +137,7 @@ router.delete('/:id', requirePermission('supplies.manage'), (req: Request, res: 
 function sendCatalogError(res: Response, error: unknown): void {
   const details = error as { statusCode?: unknown; message?: unknown };
   const status = Number.isInteger(details.statusCode) ? details.statusCode as number : 500;
-  if (status >= 500) console.error('[API] Vendor catalogue error:', error);
+  if (status === 500) console.error('[API] Vendor catalogue error:', error);
   res.status(status).json({ error: status >= 500 ? 'Internal server error' : details.message });
 }
 
@@ -108,14 +148,78 @@ router.get('/:id/catalog', requirePermission('supplies.manage'), (req: Request, 
   } catch (error) { sendCatalogError(res, error); }
 });
 
+/**
+ * Import a catalogue file first and let it tell us the vendor. Dry run returns the
+ * preview plus the vendor found in the file (and an existing match); saving either
+ * uses vendor_id or creates new_vendor together with the catalogue.
+ */
+router.post('/catalog/import', requirePermission('supplies.manage'), async (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    const rows = typeof body.file_base64 === 'string' && body.file_base64.length > 0 ? await rowsFromXlsx(body.file_base64) : body.rows;
+    if (!Array.isArray(rows)) throw Object.assign(new Error('The file has no rows'), { statusCode: 400 });
+    const db = getDatabase();
+    const detected = detectVendor(rows);
+    const matched = matchVendor(db, detected);
+    const priceColumn = typeof body.price_column === 'string' && body.price_column ? body.price_column : null;
+    const chosen = typeof body.vendor_id === 'string' && body.vendor_id ? body.vendor_id : null;
+    if (body.dry_run === true) {
+      const vendorForPreview = chosen ?? matched;
+      res.json({
+        result: importCatalog(db, vendorForPreview, rows, true, priceColumn),
+        detected_vendor: detected,
+        matched_vendor_id: matched,
+        price_columns: priceColumnsOf(rows),
+        rows,
+      });
+      return;
+    }
+    const outcome = withTxn(() => {
+      const vendorId = chosen ?? (body.new_vendor ? insertVendor(body.new_vendor).id : null);
+      if (!vendorId) throw Object.assign(new Error('Choose a vendor or fill in the new vendor'), { statusCode: 400 });
+      return { vendor_id: vendorId, result: importCatalog(db, vendorId, rows, false, priceColumn) };
+    });
+    res.json(outcome);
+  } catch (error) { sendCatalogError(res, error); }
+});
+
 router.post('/:id/catalog/import', requirePermission('supplies.manage'), async (req: Request, res: Response) => {
   try {
     const body = req.body || {};
     const rows = typeof body.file_base64 === 'string' && body.file_base64.length > 0
       ? await rowsFromXlsx(body.file_base64)
       : body.rows;
-    const result = importCatalog(getDatabase(), String(req.params.id), rows, body.dry_run === true);
+    const result = importCatalog(getDatabase(), String(req.params.id), rows, body.dry_run === true, typeof body.price_column === 'string' ? body.price_column : null);
     res.json({ result });
+  } catch (error) { sendCatalogError(res, error); }
+});
+
+router.get('/:id/catalog/suggestions', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    res.json({ suggestions: suggestLinks(getDatabase(), String(req.params.id)) });
+  } catch (error) { sendCatalogError(res, error); }
+});
+
+router.post('/:id/catalog/link-many', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    const actorUserId = String((req as Request & { user?: { userId?: string } }).user?.userId || '') || undefined;
+    const links = Array.isArray(req.body?.links)
+      ? req.body.links.map((link: Record<string, unknown>) => ({ itemId: link.item_id, supplyId: link.supply_id, create: link.create }))
+      : req.body?.links;
+    res.json({ result: linkMany(getDatabase(), String(req.params.id), links, actorUserId) });
+  } catch (error) { sendCatalogError(res, error); }
+});
+
+router.post('/:id/catalog/:itemId/ai-suggest', requirePermission('supplies.manage'), async (req: Request, res: Response) => {
+  try {
+    res.json({ suggestion: await aiSuggestLink(getDatabase(), String(req.params.id), String(req.params.itemId)) });
+  } catch (error) { sendCatalogError(res, error); }
+});
+
+router.put('/:id/catalog/:itemId', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    res.json({ item: updateListing(getDatabase(), String(req.params.id), String(req.params.itemId), { holds: body.holds, isMain: body.is_main }) });
   } catch (error) { sendCatalogError(res, error); }
 });
 
@@ -126,6 +230,8 @@ router.post('/:id/catalog/:itemId/link', requirePermission('supplies.manage'), (
     const item = linkCatalogItem(getDatabase(), String(req.params.id), String(req.params.itemId), {
       supplyId: body.supply_id,
       create: body.create === true,
+      holds: body.holds,
+      baseUnit: body.base_unit,
       actorUserId,
     });
     res.json({ item });

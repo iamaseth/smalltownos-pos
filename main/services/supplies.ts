@@ -679,6 +679,8 @@ export function listSupplyMovements(
 
 export interface DeliveryLineInput {
   supplyId: string;
+  /** Vendor catalogue listing bought: stock rises by packs × what the listing holds, at the listing price. */
+  listingId?: string | null;
   packs?: number;
   packPrice?: number;
   quantity?: number;
@@ -722,11 +724,24 @@ export function receiveDelivery(
   return withTxn(() => {
     const results: DeliveryLineResult[] = [];
     for (const line of input.lines) {
-      const supply = getSupply(db, String(line.supplyId));
+      const listing = line.listingId
+        ? db.prepare('SELECT supply_id, holds_quantity, box_price, name FROM vendor_catalog_items WHERE id = ?').get(String(line.listingId)) as
+          { supply_id: string | null; holds_quantity: number | null; box_price: number | null; name: string } | undefined
+        : undefined;
+      if (line.listingId && (!listing || !listing.supply_id)) throw new SupplyServiceError(400, 'That listing is not linked to an ingredient');
+      const supply = getSupply(db, listing?.supply_id ?? String(line.supplyId));
       let baseQuantity: number;
       let totalCost: number | null = null;
 
-      if (line.packs !== undefined && line.packs !== null) {
+      if (listing) {
+        const packs = normalizeQuantity(line.packs, 'packs');
+        if (packs <= 0) throw new SupplyServiceError(400, 'packs must be greater than zero');
+        if (!listing.holds_quantity) throw new SupplyServiceError(400, `${listing.name}: set how much it holds first`);
+        baseQuantity = roundQuantity(packs * Number(listing.holds_quantity));
+        const packPrice = line.packPrice !== undefined && line.packPrice !== null ? normalizeQuantity(line.packPrice, 'pack_price') : listing.box_price;
+        if (packPrice !== null && packPrice < 0) throw new SupplyServiceError(400, 'pack_price must be non-negative');
+        totalCost = packPrice === null ? null : packs * packPrice;
+      } else if (line.packs !== undefined && line.packs !== null) {
         const packs = normalizeQuantity(line.packs, 'packs');
         if (packs <= 0) throw new SupplyServiceError(400, 'packs must be greater than zero');
         const vendorPack = vendorId === null ? undefined : db.prepare(
