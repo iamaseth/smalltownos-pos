@@ -53,6 +53,10 @@ export interface VendorForm {
   telegram: string;
   email: string;
   address: string;
+  /** Credit days as typed ("" = not set, "0" = cash). Only shown where showTerms is on. */
+  payment_terms_days?: string;
+  /** Supplier price level we buy at, e.g. "offer". */
+  price_tier?: string;
 }
 
 interface PendingImport {
@@ -112,11 +116,11 @@ async function fileToBody(file: File): Promise<{ rows?: Record<string, unknown>[
   };
 }
 
-export function VendorFields({ value, onChange }: { value: VendorForm; onChange: (next: VendorForm) => void }) {
+export function VendorFields({ value, onChange, showTerms = false }: { value: VendorForm; onChange: (next: VendorForm) => void; showTerms?: boolean }) {
   const field = (key: keyof VendorForm, label: string, placeholder = '') => (
     <label className="space-y-1 text-sm">
       <span className="text-muted-foreground">{label}</span>
-      <input type="text" value={value[key]} placeholder={placeholder} onChange={(e) => onChange({ ...value, [key]: e.target.value })} className={inputClass} />
+      <input type="text" value={value[key] ?? ''} placeholder={placeholder} onChange={(e) => onChange({ ...value, [key]: e.target.value })} className={inputClass} />
     </label>
   );
   const knownCode = COUNTRY_CODES.some(([code]) => code === value.country_code);
@@ -136,6 +140,16 @@ export function VendorFields({ value, onChange }: { value: VendorForm; onChange:
       {field('phone_2', 'Phone 2')}
       {field('email', 'Email')}
       {field('address', 'Address')}
+      {showTerms && (
+        <>
+          <label className="space-y-1 text-sm">
+            <span className="text-muted-foreground">Payment terms (days of credit, 0 = cash)</span>
+            <input type="number" min={0} max={365} inputMode="numeric" value={value.payment_terms_days ?? ''} placeholder="e.g. 7"
+              onChange={(e) => onChange({ ...value, payment_terms_days: e.target.value })} className={inputClass} />
+          </label>
+          {field('price_tier', 'Price tier we buy at', 'e.g. offer')}
+        </>
+      )}
     </div>
   );
 }

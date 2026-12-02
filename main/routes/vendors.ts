@@ -4,6 +4,7 @@ import { getDatabase, now } from '../db';
 import { requirePermission } from '../services/authorization';
 import { aiSuggestLink, detectVendor, importCatalog, linkCatalogItem, linkMany, listCatalog, matchVendor, priceColumnsOf, rowsFromXlsx, suggestLinks, unlinkCatalogItem, updateListing } from '../services/vendor-catalog';
 import { withTxn } from '../db';
+import { allCatalog, vendorProfile, vendorsOverview } from '../services/vendor-pages';
 
 const router = Router();
 
@@ -80,6 +81,24 @@ router.get('/', requirePermission('supplies.manage'), (req: Request, res: Respon
     ORDER BY name COLLATE NOCASE
   `).all();
   res.json({ vendors });
+});
+
+// Pages: the vendor list with what we owe, one vendor's profile, and every vendor's catalogue.
+router.get('/overview', requirePermission('supplies.manage'), (_req: Request, res: Response) => {
+  res.json({ vendors: vendorsOverview(getDatabase()) });
+});
+
+router.get('/catalog/all', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  res.json({ items: allCatalog(getDatabase(), { vendor_id: req.query.vendor_id, q: req.query.q, status: req.query.status }) });
+});
+
+router.get('/:id/profile', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    res.json(vendorProfile(getDatabase(), String(req.params.id)));
+  } catch (error) {
+    const status = (error as { statusCode?: number }).statusCode ?? 500;
+    fail(res, status, status === 500 ? 'Internal server error' : (error as Error).message);
+  }
 });
 
 /** Creates a vendor; throws a 409-style error object when the name is taken. */
