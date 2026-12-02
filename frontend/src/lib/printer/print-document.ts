@@ -123,11 +123,13 @@ function parsePaymentDetails(raw: Bill['payment_details']): PaymentSnapshot[] {
   return raw.map((entry) => {
     const tendered = optionalPaymentAmount(entry?.tendered_amount);
     const change = optionalPaymentAmount(entry?.change_amount);
+    const tip = optionalPaymentAmount(entry?.tip_amount);
     return {
       method: String(entry?.method ?? ''),
       amount: Number(entry?.amount) || 0,
       ...(tendered !== undefined ? { tendered } : {}),
       ...(change !== undefined ? { change } : {}),
+      ...(tip !== undefined ? { tip } : {}),
     };
   });
 }

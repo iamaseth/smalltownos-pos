@@ -403,6 +403,29 @@ console.log('\n▶ Backend PrintData normalization (main layer)');
 }
 
 // ---------------------------------------------------------------------------
+// 4a. QR/card tip rows
+// ---------------------------------------------------------------------------
+
+console.log('\n▶ QR/card tip rows');
+{
+  const { order, bill, business } = buildParityFixtures();
+  const tipBill = { ...bill, payment_details: JSON.stringify([{ method: 'card', amount: 3.5, tip_amount: 1.5 }, { method: 'card', amount: 2 }]) };
+  const tipData = buildBillPrintData(order, tipBill, business, false);
+  assert.deepEqual(tipData.bill.payments, [{ method: 'card', amount: 3.5, tip: 1.5 }, { method: 'card', amount: 2 }]);
+  const tipDocument = buildBillDocument(tipData, buildBillPrintContext({ columns: 42, language: 'en', business }));
+  const tipLines = blockOf(tipDocument, 'payments').lines;
+  assert.deepEqual(
+    paymentDisplayRows(tipLines[0]).map((row) => [row.label.primary, row.amount]),
+    [['Card', 3.5], ['Tip', 1.5], ['Total paid', 5]],
+    'a tipped payment prints the bill share, the tip and the total paid',
+  );
+  assert.deepEqual(paymentDisplayRows(tipLines[1]).map((row) => row.amount), [2], 'a payment without a tip prints one row');
+  const classic = renderBillDocumentToClassicLines(tipDocument, { columns: 42, language: 'en', locale: 'en-US', currencySymbol: '$', trimDecimals: false } as any).join('\n');
+  assert(/Tip/.test(classic) && /Total paid/.test(classic), 'classic receipt shows Tip and Total paid');
+  ok('tip and total-paid rows print only for tipped payments');
+}
+
+// ---------------------------------------------------------------------------
 // 4b. Cash tendered & change projection (#770)
 // ---------------------------------------------------------------------------
 
