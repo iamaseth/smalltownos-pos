@@ -17,6 +17,7 @@ interface CatalogRow {
   code: string | null;
   barcode: string | null;
   name: string;
+  name_km: string | null;
   category: string | null;
   packing: string | null;
   pack_size: number | null;
@@ -126,7 +127,7 @@ function VendorCatalogues() {
           <div className="mb-3 flex flex-wrap items-center gap-3">
             <div className="relative min-w-[240px] flex-1">
               <Search size={16} className="absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search product, vendor code, barcode or ingredient" className={`${inputClass} w-full ps-9`} />
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search product (English or Khmer), vendor code, barcode or ingredient" className={`${inputClass} w-full ps-9`} />
             </div>
             <select value={vendorId} onChange={(e) => setVendorId(e.target.value)} className={inputClass} aria-label="Vendor">
               <option value="">All vendors</option>
@@ -144,7 +145,7 @@ function VendorCatalogues() {
             <table className="w-full text-sm">
               <thead className="bg-muted/50 text-xs uppercase text-muted-foreground">
                 <tr>
-                  <th className="px-3 py-2 text-start">Product</th>
+                  <th className="px-3 py-2 text-start">Product (English / Khmer)</th>
                   <th className="px-3 py-2 text-start">Vendor</th>
                   <th className="px-3 py-2 text-start">Vendor code</th>
                   <th className="px-3 py-2 text-start">Package</th>
@@ -170,6 +171,7 @@ function VendorCatalogues() {
                     <tr key={row.id} className="border-t border-border">
                       <td className="px-3 py-2">
                         <div className="font-medium">{row.name}</div>
+                        {row.name_km && <div className="text-sm">{row.name_km}</div>}
                         {row.category && <div className="text-xs text-muted-foreground">{row.category}</div>}
                       </td>
                       <td className="px-3 py-2 whitespace-nowrap">{row.vendor_name}</td>

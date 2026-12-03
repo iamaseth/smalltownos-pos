@@ -6294,6 +6294,17 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    // Vendor products keep a Khmer name next to the English one (a separate
+    // column in price lists), so staff can read them. Nullable: nothing else changes.
+    version: 116,
+    name: 'add_vendor_catalog_khmer_name',
+    up: () => {
+      if (!getColumns(db, 'vendor_catalog_items').includes('name_km')) {
+        db.exec('ALTER TABLE vendor_catalog_items ADD COLUMN name_km TEXT DEFAULT NULL');
+      }
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {

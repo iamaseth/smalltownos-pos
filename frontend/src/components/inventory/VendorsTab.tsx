@@ -27,6 +27,7 @@ interface CatalogItem {
   code: string | null;
   barcode: string | null;
   name: string;
+  name_km?: string | null;
   category: string | null;
   packing: string | null;
   pack_size: number | null;
@@ -73,6 +74,7 @@ interface PendingImport {
 interface Suggestion {
   item_id: string;
   item_name: string;
+  item_name_km?: string | null;
   item_code: string | null;
   kind: 'sure' | 'check' | 'new';
   reason: string;
@@ -476,7 +478,7 @@ export default function VendorsTab({ vendors, supplies, onChanged, onVendorsChan
                     const choice = choices[s.item_id] ?? s.supply_id ?? '';
                     return (
                       <tr key={s.item_id} className="border-t border-border align-top">
-                        <td className="px-2 py-2">{s.item_code ? `${s.item_code} · ` : ''}{s.item_name}</td>
+                        <td className="px-2 py-2">{s.item_code ? `${s.item_code} · ` : ''}{s.item_name}{s.item_name_km && <div className="text-xs text-muted-foreground">{s.item_name_km}</div>}</td>
                         <td className="px-2 py-2">
                           <select value={choice} onChange={(e) => setChoices((c) => ({ ...c, [s.item_id]: e.target.value }))} aria-label={`Ingredient for ${s.item_name}`}
                             className="max-w-52 px-2 py-1 border border-border rounded-lg bg-card">
@@ -534,7 +536,7 @@ export default function VendorsTab({ vendors, supplies, onChanged, onVendorsChan
                   {shown.map((item) => (
                     <tr key={item.id} className="border-t border-border align-top">
                       <td className="px-3 py-2 whitespace-nowrap">{item.code || '—'}{item.barcode && <div className="text-xs text-muted-foreground">{item.barcode}</div>}</td>
-                      <td className="px-3 py-2">{item.name}{item.category && <div className="text-xs text-muted-foreground">{item.category}</div>}</td>
+                      <td className="px-3 py-2">{item.name}{item.name_km && <div className="text-sm">{item.name_km}</div>}{item.category && <div className="text-xs text-muted-foreground">{item.category}</div>}</td>
                       <td className="px-3 py-2 whitespace-nowrap">{item.packing || (item.pack_size ? `${item.pack_size} per box` : '—')}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{money(item.box_price)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{money(item.unit_price)}</td>
