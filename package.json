@@ -161,6 +161,7 @@
     "test:issue-255-cart": "ts-node --transpile-only -P tests/tsconfig.json tests/issue-255-pos-cart-retry.test.ts",
     "test:issue-255-append": "node tests/run-electron-node-test.cjs tests/issue-255-append-idempotency.test.ts",
     "test:issue-255": "npm run test:issue-255-cart && npm run test:issue-255-append",
+    "test:append-attempt-settle": "ts-node --transpile-only -P tests/tsconfig.json tests/append-attempt-settle.test.ts",
     "test:issue-788-order-attempt-storage": "ts-node --transpile-only -P tests/tsconfig.json tests/issue-788-order-attempt-storage.test.ts",
     "test:integration-lifecycle": "node tests/run-electron-node-test.cjs tests/integration-order-lifecycle.test.ts",
     "test:integration-reconciliation": "node tests/run-electron-node-test.cjs tests/integration-bill-reconciliation.test.ts",
