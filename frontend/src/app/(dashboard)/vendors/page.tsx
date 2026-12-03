@@ -25,6 +25,7 @@ interface VendorRow {
   notes: string | null;
   payment_terms_days: number | null;
   price_tier: string | null;
+  language: string | null;
   is_active: number;
   listing_count: number;
   linked_count: number;
@@ -110,7 +111,7 @@ function formFrom(v: VendorRow): VendorForm {
   return {
     name: v.name, contact_name: v.contact_name ?? '', country_code: v.country_code ?? '+855', phone: v.phone ?? '', phone_2: v.phone_2 ?? '',
     telegram: v.telegram ?? '', email: v.email ?? '', address: v.address ?? '',
-    payment_terms_days: v.payment_terms_days === null ? '' : String(v.payment_terms_days), price_tier: v.price_tier ?? '',
+    payment_terms_days: v.payment_terms_days === null ? '' : String(v.payment_terms_days), price_tier: v.price_tier ?? '', language: v.language ?? 'km',
   };
 }
 

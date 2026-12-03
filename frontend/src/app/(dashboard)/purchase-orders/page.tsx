@@ -4,13 +4,13 @@ import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
-import { ExternalLink } from 'lucide-react';
+import { Copy, ExternalLink, Send } from 'lucide-react';
 import api from '@/lib/api';
 import { useAuthStore } from '@/store/auth';
 import { tenantCan } from '@/lib/permissions';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
-import { PAY_STYLE, Pill, STATUS_LABEL, day, errorMessage, moneyTotal, payState } from '@/components/purchasing/format';
+import { PAY_STYLE, Pill, STATUS_LABEL, day, errorMessage, moneyTotal, payState, telegramContact } from '@/components/purchasing/format';
 
 interface OrderRow {
   id: number;
@@ -42,7 +42,12 @@ interface OrderLine {
   received_quantity: number | null;
   price_minor: number | null;
   price_currency: 'USD' | 'KHR' | null;
+  vendor_answer: 'have' | 'changed' | 'unavailable' | null;
+  vendor_quantity: number | null;
+  vendor_price_minor: number | null;
 }
+
+interface VendorLinkInfo { expires_at: string; opened_at: string | null; ready_at: string | null; note: string | null; live: boolean }
 
 interface OrderDetail extends OrderRow {
   note: string | null;
@@ -51,7 +56,7 @@ interface OrderDetail extends OrderRow {
   lines: OrderLine[];
 }
 
-interface VendorOption { id: string; name: string }
+interface VendorOption { id: string; name: string; telegram: string | null; phone_2: string | null; country_code: string | null }
 
 const STATUS_TABS: Array<[string, string]> = [
   ['', 'All'], ['draft,ordered,confirmed', 'Waiting to arrive'], ['received', 'Received'], ['cancelled', 'Cancelled'],
@@ -60,9 +65,15 @@ const PAYMENT_FILTERS: Array<[string, string]> = [['', 'Any payment'], ['unpaid'
 const KIND_LABEL: Record<string, string> = { order: 'Order', market: 'Market', other: 'Other spend' };
 const inputClass = 'px-3 py-2 border border-border rounded-lg bg-card outline-none focus:ring-2 focus:ring-brand';
 
-function linePrice(line: OrderLine): string {
-  if (line.price_minor === null || !line.price_currency) return '—';
-  return line.price_currency === 'USD' ? moneyTotal(line.price_minor, 0) : moneyTotal(0, line.price_minor);
+function priceText(minor: number | null, currency: 'USD' | 'KHR' | null): string {
+  if (minor === null || !currency) return '—';
+  return currency === 'USD' ? moneyTotal(minor, 0) : moneyTotal(0, minor);
+}
+
+/** The vendor's value, with ours crossed out (small and faded) when they changed it. */
+function Changed({ ours, theirs }: { ours: string; theirs: string | null }) {
+  if (theirs === null || theirs === ours) return <>{ours}</>;
+  return <><span className="font-semibold text-amber-700 dark:text-amber-300">{theirs}</span> <span className="text-xs text-muted-foreground line-through">{ours}</span></>;
 }
 
 export default function PurchaseOrdersPage() {
@@ -87,6 +98,9 @@ function PurchaseOrders() {
   const [openId, setOpenId] = useState<number | null>(() => initialOrderId(searchParams.get('order')));
   const [loadedDetail, setLoadedDetail] = useState<OrderDetail | null>(null);
   const [paying, setPaying] = useState(false);
+  const [link, setLink] = useState<{ orderId: number; info: VendorLinkInfo | null; url: string | null } | null>(null);
+  const [linking, setLinking] = useState(false);
+  const canOrder = tenantCan(currentTenant, 'purchasing.order');
 
   const listKey = `${status}|${payment}|${vendorId}|${reloadKey}`;
   const loading = loaded.key !== listKey;
@@ -115,7 +129,7 @@ function PurchaseOrders() {
     if (openId === null) return;
     let cancelled = false;
     api.get(`/purchasing/orders/${openId}`)
-      .then(({ data }) => { if (!cancelled) setLoadedDetail(data.order); })
+      .then(({ data }) => { if (!cancelled) { setLoadedDetail(data.order); setLink({ orderId: data.order.id, info: data.vendor_link ?? null, url: null }); } })
       .catch((err) => { if (!cancelled) toast.error(errorMessage(err, 'Could not open this order')); });
     return () => { cancelled = true; };
   }, [openId]);
@@ -136,6 +150,28 @@ function PurchaseOrders() {
   };
 
   const detailPay = detail ? payState(detail) : null;
+  const linkState = link && detail && link.orderId === detail.id ? link : null;
+  const detailVendor = detail ? vendors.find((v) => v.id === detail.vendor_id) ?? null : null;
+  const vendorTelegram = detailVendor ? telegramContact(detailVendor) : null;
+  const canLink = Boolean(detail && canOrder && detail.kind === 'order' && detail.vendor_id && ['draft', 'ordered', 'confirmed'].includes(detail.status));
+
+  const makeLink = async () => {
+    if (!detail) return;
+    if (linkState?.info?.live && !window.confirm('Make a new link? The old link in the group will stop working.')) return;
+    setLinking(true);
+    try {
+      const { data } = await api.post(`/purchasing/orders/${detail.id}/vendor-link`);
+      const url = `${window.location.origin}${data.path}`;
+      setLoadedDetail(data.order);
+      setLink({ orderId: detail.id, info: { expires_at: data.expires_at, opened_at: null, ready_at: null, note: null, live: true }, url });
+      try { await navigator.clipboard.writeText(url); toast.success('Link copied. Paste it in the vendor\'s Telegram group.'); } catch { toast.success('Link ready. Copy it below.'); }
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not make the link'));
+    } finally {
+      setLinking(false);
+    }
+  };
 
   return (
     <div>
@@ -228,6 +264,23 @@ function PurchaseOrders() {
                   </div>
                 </div>
 
+                {canLink && (
+                  <div className="space-y-2 rounded-lg border border-sky-300 bg-sky-50 p-3 text-sm dark:border-sky-800 dark:bg-sky-950/30">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="me-auto font-semibold">
+                        {!linkState?.info ? 'Vendor link: not sent yet'
+                          : linkState.info.ready_at ? `Vendor: ready to deliver ✓ (${day(linkState.info.ready_at)})`
+                          : linkState.info.opened_at ? 'Vendor has opened the link'
+                          : linkState.info.live ? `Link sent · works until ${day(linkState.info.expires_at)}` : 'Link expired'}
+                      </span>
+                      <Button size="sm" disabled={linking} onClick={() => void makeLink()}><Copy size={14} className="me-1" />{linkState?.info?.live ? 'New link' : 'Copy link for vendor'}</Button>
+                      {vendorTelegram && <a href={vendorTelegram.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2 py-1"><Send size={14} /> Open Telegram</a>}
+                    </div>
+                    {linkState?.url && <input readOnly value={linkState.url} onFocus={(e) => e.currentTarget.select()} className={`${inputClass} w-full text-xs`} />}
+                    {linkState?.info?.note && <p className="rounded bg-card p-2">Vendor note: {linkState.info.note}</p>}
+                  </div>
+                )}
+
                 {detailPay && detailPay !== 'paid' && canPay && (
                   <div className="flex flex-wrap gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-950/30">
                     <span className="me-auto self-center text-sm font-semibold">Pay this bill</span>
@@ -240,11 +293,18 @@ function PurchaseOrders() {
                   <thead className="text-xs text-muted-foreground"><tr><th className="py-1 pe-2 text-start">Item</th><th className="py-1 pe-2 text-end">Ordered</th><th className="py-1 pe-2 text-end">Arrived</th><th className="py-1 pe-2 text-end">Price</th></tr></thead>
                   <tbody>
                     {detail.lines.map((l) => (
-                      <tr key={l.id} className="border-t border-border">
-                        <td className="py-1 pe-2">{l.description}</td>
-                        <td className="py-1 pe-2 text-end tabular-nums">{l.quantity ?? '—'}{l.unit && l.unit !== 'each' ? ` ${l.unit}` : ''}</td>
+                      <tr key={l.id} className={`border-t border-border ${l.vendor_answer === 'unavailable' ? 'text-muted-foreground' : ''}`}>
+                        <td className="py-1 pe-2">
+                          <span className={l.vendor_answer === 'unavailable' ? 'line-through' : ''}>{l.description}</span>
+                          {l.vendor_answer === 'unavailable' && <span className="ms-1 text-xs">· vendor: not available</span>}
+                        </td>
+                        <td className="py-1 pe-2 text-end tabular-nums">
+                          <Changed ours={`${l.quantity ?? '—'}`} theirs={l.vendor_quantity === null ? null : `${l.vendor_quantity}`} />{l.unit && l.unit !== 'each' ? ` ${l.unit}` : ''}
+                        </td>
                         <td className="py-1 pe-2 text-end tabular-nums">{l.received_quantity ?? '—'}{l.received_quantity !== null && l.unit && l.unit !== 'each' ? ` ${l.unit}` : ''}</td>
-                        <td className="py-1 text-end tabular-nums">{linePrice(l)}</td>
+                        <td className="py-1 text-end tabular-nums">
+                          <Changed ours={priceText(l.price_minor, l.price_currency)} theirs={l.vendor_price_minor === null ? null : priceText(l.vendor_price_minor, l.price_currency ?? 'USD')} />
+                        </td>
                       </tr>
                     ))}
                   </tbody>

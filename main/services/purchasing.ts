@@ -757,7 +757,7 @@ export function searchPurchasableItems(db: Db, query: unknown, userId: string, l
 
 /* ── vendors and categories ───────────────────────────────────────────── */
 
-const VENDOR_COLUMNS = 'id, name, phone, telegram, contact_name, address, notes, send_via, is_active, created_at, updated_at';
+const VENDOR_COLUMNS = 'id, name, phone, phone_2, country_code, telegram, contact_name, address, notes, send_via, is_active, created_at, updated_at';
 
 export function listPurchasingVendors(db: Db, search: unknown) {
   const q = typeof search === 'string' ? search.trim().slice(0, 80) : '';

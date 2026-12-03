@@ -58,6 +58,8 @@ export interface VendorForm {
   payment_terms_days?: string;
   /** Supplier price level we buy at, e.g. "offer". */
   price_tier?: string;
+  /** Language of the vendor's order page: "" (Khmer, the default), "km" or "en". */
+  language?: string;
 }
 
 interface PendingImport {
@@ -150,6 +152,13 @@ export function VendorFields({ value, onChange, showTerms = false }: { value: Ve
               onChange={(e) => onChange({ ...value, payment_terms_days: e.target.value })} className={inputClass} />
           </label>
           {field('price_tier', 'Price tier we buy at', 'e.g. offer')}
+          <label className="space-y-1 text-sm">
+            <span className="text-muted-foreground">Order page language</span>
+            <select value={value.language || 'km'} onChange={(e) => onChange({ ...value, language: e.target.value })} className={inputClass}>
+              <option value="km">ខ្មែរ Khmer</option>
+              <option value="en">English</option>
+            </select>
+          </label>
         </>
       )}
     </div>

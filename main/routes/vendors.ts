@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { randomBytes } from 'crypto';
+import { vendorLanguage } from '../services/vendor-order-link';
 import { getDatabase, now } from '../db';
 import { requirePermission } from '../services/authorization';
 import { aiSuggestLink, detectVendor, importCatalog, linkCatalogItem, linkMany, listCatalog, matchVendor, priceColumnsOf, rowsFromXlsx, suggestLinks, unlinkCatalogItem, updateListing } from '../services/vendor-catalog';
@@ -9,6 +10,7 @@ import { allCatalog, vendorProfile, vendorsOverview } from '../services/vendor-p
 const router = Router();
 
 interface VendorRow {
+  language?: string | null;
   id: string;
   name: string;
   phone: string | null;
@@ -111,10 +113,10 @@ export function insertVendor(body: Record<string, unknown>): VendorRow {
   const id = `ven_${randomBytes(8).toString('hex')}`;
   const timestamp = now();
   db.prepare(`
-    INSERT INTO vendors (id, name, phone, phone_2, telegram, country_code, contact_name, email, address, notes, payment_terms_days, price_tier, is_active, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    INSERT INTO vendors (id, name, phone, phone_2, telegram, country_code, contact_name, email, address, notes, payment_terms_days, price_tier, language, is_active, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
   `).run(id, name, cleanText(body.phone, 60), cleanText(body.phone_2, 60), normalizeTelegram(body.telegram), normalizeCountryCode(body.country_code) ?? '+855', cleanText(body.contact_name, 120),
-    cleanText(body.email, 200), cleanText(body.address, 300), cleanText(body.notes, 500), cleanTermsDays(body.payment_terms_days), cleanPriceTier(body.price_tier), timestamp, timestamp);
+    cleanText(body.email, 200), cleanText(body.address, 300), cleanText(body.notes, 500), cleanTermsDays(body.payment_terms_days), cleanPriceTier(body.price_tier), vendorLanguage(body.language), timestamp, timestamp);
   return getVendor(id) as VendorRow;
 }
 
@@ -138,7 +140,7 @@ router.put('/:id', requirePermission('supplies.manage'), (req: Request, res: Res
     const duplicate = db.prepare('SELECT 1 FROM vendors WHERE deleted_at IS NULL AND id != ? AND name = ? COLLATE NOCASE').get(existing.id, name);
     if (duplicate) return fail(res, 409, 'A vendor with this name already exists');
     db.prepare(`
-      UPDATE vendors SET name = ?, phone = ?, phone_2 = ?, telegram = ?, country_code = ?, contact_name = ?, email = ?, address = ?, notes = ?, payment_terms_days = ?, price_tier = ?, is_active = ?, updated_at = ?
+      UPDATE vendors SET name = ?, phone = ?, phone_2 = ?, telegram = ?, country_code = ?, contact_name = ?, email = ?, address = ?, notes = ?, payment_terms_days = ?, price_tier = ?, language = ?, is_active = ?, updated_at = ?
       WHERE id = ? AND deleted_at IS NULL
     `).run(
       name,
@@ -152,6 +154,7 @@ router.put('/:id', requirePermission('supplies.manage'), (req: Request, res: Res
       body.notes === undefined ? existing.notes : cleanText(body.notes, 500),
       body.payment_terms_days === undefined ? existing.payment_terms_days : cleanTermsDays(body.payment_terms_days),
       body.price_tier === undefined ? existing.price_tier : cleanPriceTier(body.price_tier),
+      body.language === undefined ? existing.language ?? null : vendorLanguage(body.language),
       body.is_active === undefined ? existing.is_active : (body.is_active ? 1 : 0),
       now(),
       existing.id,

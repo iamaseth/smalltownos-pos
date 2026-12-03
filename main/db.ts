@@ -6305,6 +6305,21 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       }
     },
   },
+  {
+    // Live order link for vendors: the vendor can change a line's price (kept apart
+    // from our price so both can be shown), and each vendor has a page language
+    // (Khmer unless set to English). Nullable columns only: nothing else changes.
+    version: 117,
+    name: 'add_vendor_order_link_price_and_language',
+    up: () => {
+      if (!getColumns(db, 'purchase_order_lines').includes('vendor_price_minor')) {
+        db.exec('ALTER TABLE purchase_order_lines ADD COLUMN vendor_price_minor INTEGER DEFAULT NULL');
+      }
+      if (!getColumns(db, 'vendors').includes('language')) {
+        db.exec(`ALTER TABLE vendors ADD COLUMN language TEXT DEFAULT NULL CHECK (language IS NULL OR language IN ('km', 'en'))`);
+      }
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {
