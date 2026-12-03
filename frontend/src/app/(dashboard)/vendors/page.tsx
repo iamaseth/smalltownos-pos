@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { VendorFields, emptyVendor, vendorPayload, type VendorForm } from '@/components/inventory/VendorsTab';
-import { PAY_STYLE, Pill, STATUS_LABEL, day, dollars, errorMessage, moneyTotal, payState } from '@/components/purchasing/format';
+import { PAY_STYLE, Pill, STATUS_LABEL, day, dollars, errorMessage, moneyTotal, payState, telegramContact, withCountryCode } from '@/components/purchasing/format';
 
 interface VendorRow {
   id: string;
@@ -90,7 +90,20 @@ function termsLabel(days: number | null): string {
 }
 
 function phoneText(v: { country_code: string | null; phone: string | null }): string {
-  return v.phone ? `${v.country_code && !v.phone.startsWith('+') ? `${v.country_code} ` : ''}${v.phone}` : '';
+  return withCountryCode(v.phone, v.country_code);
+}
+
+function TelegramLink({ vendor, button = false }: { vendor: { telegram: string | null; phone_2: string | null; country_code: string | null }; button?: boolean }) {
+  const contact = telegramContact(vendor);
+  if (!contact) return button ? null : <>—</>;
+  return (
+    <a href={contact.href} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
+      className={button
+        ? 'inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1'
+        : 'inline-flex items-center gap-1 whitespace-nowrap text-sky-700 hover:underline dark:text-sky-300'}>
+      <Send size={14} /> {contact.label}
+    </a>
+  );
 }
 
 function formFrom(v: VendorRow): VendorForm {
@@ -142,7 +155,7 @@ export default function VendorsPage() {
   const shown = useMemo(() => {
     const term = search.trim().toLowerCase();
     return vendors.filter((v) => (showInactive || v.is_active)
-      && (!term || [v.name, v.contact_name, v.phone, v.telegram, v.email].some((x) => x && x.toLowerCase().includes(term))));
+      && (!term || [v.name, v.contact_name, v.phone, v.phone_2, v.telegram, v.email].some((x) => x && x.toLowerCase().includes(term))));
   }, [vendors, search, showInactive]);
 
   const owedTotal = useMemo(() => vendors.reduce((sum, v) => ({ usd: sum.usd + v.owed_usd_cents, khr: sum.khr + v.owed_khr_riel }), { usd: 0, khr: 0 }), [vendors]);
@@ -212,9 +225,9 @@ export default function VendorsPage() {
           <thead className="bg-muted/50 text-start text-xs uppercase text-muted-foreground">
             <tr>
               <th className="px-3 py-2 text-start">Vendor</th>
+              <th className="px-3 py-2 text-start">Telegram</th>
               <th className="px-3 py-2 text-start">Contact person</th>
               <th className="px-3 py-2 text-start">Phone</th>
-              <th className="px-3 py-2 text-start">Telegram</th>
               <th className="px-3 py-2 text-start">Email</th>
               <th className="px-3 py-2 text-start">Address</th>
               <th className="px-3 py-2 text-end">Catalogue</th>
@@ -231,9 +244,9 @@ export default function VendorsPage() {
             {shown.map((v) => (
               <tr key={v.id} onClick={() => setOpenId(v.id)} className="cursor-pointer border-t border-border hover:bg-muted/40">
                 <td className="px-3 py-2 font-semibold">{v.name}</td>
+                <td className="px-3 py-2"><TelegramLink vendor={v} /></td>
                 <td className="px-3 py-2">{v.contact_name || '—'}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{phoneText(v) || '—'}</td>
-                <td className="px-3 py-2">{v.telegram || '—'}</td>
                 <td className="px-3 py-2">{v.email || '—'}</td>
                 <td className="max-w-[180px] truncate px-3 py-2" title={v.address ?? ''}>{v.address || '—'}</td>
                 <td className="px-3 py-2 text-end tabular-nums">{v.listing_count}{v.listing_count ? <span className="text-xs text-muted-foreground"> ({v.linked_count} linked)</span> : null}</td>
@@ -269,7 +282,7 @@ export default function VendorsPage() {
               <div className="space-y-4 px-4 pb-6">
                 <div className="flex flex-wrap gap-2 text-sm">
                   {profile.vendor.phone && <a className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1" href={`tel:${phoneText(profile.vendor).replace(/\s/g, '')}`}><Phone size={14} /> {phoneText(profile.vendor)}</a>}
-                  {profile.vendor.telegram && <a className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1" href={`https://t.me/${profile.vendor.telegram.replace(/^@/, '')}`} target="_blank" rel="noreferrer"><Send size={14} /> {profile.vendor.telegram}</a>}
+                  <TelegramLink vendor={profile.vendor} button />
                   {profile.vendor.email && <a className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1" href={`mailto:${profile.vendor.email}`}><Mail size={14} /> {profile.vendor.email}</a>}
                   {profile.vendor.address && <span className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1"><MapPin size={14} /> {profile.vendor.address}</span>}
                   <Button variant="outline" size="sm" className="ms-auto" onClick={() => setEditing({ id: profile.vendor.id, form: formFrom(profile.vendor), active: Boolean(profile.vendor.is_active), notes: profile.vendor.notes ?? '' })}>

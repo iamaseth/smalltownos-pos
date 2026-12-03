@@ -127,7 +127,7 @@ export interface DetectedVendor {
 const VENDOR_ALIASES: Record<keyof DetectedVendor, string[]> = {
   name: ['vendor', 'vendor name', 'supplier', 'supplier name', 'distributor'],
   phone: ['vendor phone', 'supplier phone', 'phone'],
-  phone_2: ['vendor phone 2', 'supplier phone 2', 'phone 2', 'mobile'],
+  phone_2: ['vendor telegram number', 'telegram number', 'telegram phone', 'vendor phone 2', 'supplier phone 2', 'phone 2', 'mobile'],
   telegram: ['vendor telegram', 'supplier telegram', 'telegram', 'telegram username'],
   country_code: ['vendor country code', 'country code', 'dial code'],
   contact_name: ['vendor contact', 'supplier contact', 'contact', 'contact person'],
@@ -155,7 +155,8 @@ export function detectVendor(rows: Array<Record<string, unknown>>): DetectedVend
 /** An existing vendor with the same name or phone as the one in the file. */
 export function matchVendor(db: Db, detected: DetectedVendor | null): string | null {
   if (!detected) return null;
-  const digits = (value: string | null) => (value ?? '').replace(/\D/g, '');
+  // "+855 12 345 678", "855 12…" and "012 345 678" are the same number.
+  const digits = (value: string | null) => (value ?? '').replace(/\D/g, '').replace(/^855/, '').replace(/^0+/, '');
   const vendors = db.prepare('SELECT id, name, phone, phone_2 FROM vendors WHERE deleted_at IS NULL').all() as Array<{ id: string; name: string; phone: string | null; phone_2: string | null }>;
   const byName = vendors.find((v) => detected.name && v.name.trim().toLowerCase() === detected.name.trim().toLowerCase());
   if (byName) return byName.id;

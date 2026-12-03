@@ -19,7 +19,7 @@ Module._load = function (request: string, parent: unknown, isMain: boolean) {
 const { initTestDb, createApp, startServer, seedOwnerUser, api, assertOrThrow, assertEqualOrThrow, closeDatabase, now } = require('./helpers/test-setup');
 const { vendorRoutes } = require('../main/routes/vendors');
 const { supplyRoutes } = require('../main/routes/supplies');
-const { packSizeFromPacking, parseSize, holdsFor, guessBaseUnit, aiSuggestLink } = require('../main/services/vendor-catalog');
+const { packSizeFromPacking, parseSize, holdsFor, guessBaseUnit, aiSuggestLink, matchVendor } = require('../main/services/vendor-catalog');
 
 async function main() {
   const db = initTestDb();
@@ -221,6 +221,13 @@ async function main() {
     assertEqualOrThrow(tg.data.vendor.country_code, '+66', 'country code saved with +');
     const badTg = await api(baseUrl, `/api/vendors/${kd.id}`, { method: 'PUT', body: { telegram: 'not a name!' }, headers: authHeader });
     assertEqualOrThrow(badTg.status, 400, 'bad Telegram username refused');
+
+    // Phone numbers match whether written "097 111 222", "+855 97 111 222" or "85597111222".
+    assertEqualOrThrow(matchVendor(db, { name: 'Someone else', phone: '+855 97 111 222', phone_2: null, telegram: null, country_code: null, contact_name: null, email: null, address: null }), kd.id, '+855 number finds the vendor saved as 097…');
+    assertEqualOrThrow(matchVendor(db, { name: 'Someone else', phone: '85597111222', phone_2: null, telegram: null, country_code: null, contact_name: null, email: null, address: null }), kd.id, '855… without + also matches');
+    const telegramNumberRows = [{ Vendor: 'Mekong Ice', 'Telegram number': '+855 88 123 4567', 'Product name': 'Ice bag', Price: '1' }];
+    const tgNumber = await api(baseUrl, '/api/vendors/catalog/import', { method: 'POST', body: { rows: telegramNumberRows, dry_run: true }, headers: authHeader });
+    assertEqualOrThrow(tgNumber.data.detected_vendor.phone_2, '+855 88 123 4567', 'a "Telegram number" column is read into phone 2');
 
     const missing = await api(baseUrl, '/api/vendors/ven_missing/catalog', { headers: authHeader });
     assertEqualOrThrow(missing.status, 404, 'unknown vendor is a 404');
