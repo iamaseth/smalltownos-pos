@@ -43,6 +43,8 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
   if (req.path === '/api/auth' || req.path.startsWith('/api/auth/')) { next(); return; }
   // Allow unauthenticated GET requests for product images (so <img> tags work)
   if (req.path.startsWith('/api/products/') && req.path.endsWith('/image') && req.method === 'GET') { next(); return; }
+  // Ingredient and vendor-product photos, same reason (exact shapes, GET only; see item-photos.ts).
+  if (req.method === 'GET' && (/^\/api\/supplies\/[A-Za-z0-9_-]{1,64}\/photo$/.test(req.path) || /^\/api\/vendors\/catalog-photo\/[A-Za-z0-9_-]{1,64}$/.test(req.path))) { next(); return; }
   // Login-screen support-ticket paths, rate-limited in support-ticket.ts.
   // Matched exactly (not by prefix) so a lookalike path can't skip auth.
   // Phone receipt upload: the signed QR link in the body/query is the credential (see receipt-upload.ts).

@@ -3,12 +3,13 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { Search, Upload } from 'lucide-react';
+import { ImagePlus, Search, Upload } from 'lucide-react';
 import api from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import VendorsTab, { type SupplyOption, type VendorSummary } from '@/components/inventory/VendorsTab';
 import { Pill, day, dollars, errorMessage, perUnitLabel } from '@/components/purchasing/format';
+import { PhotoDialog, PhotoThumb, shrinkPhoto } from '@/components/purchasing/ItemPhoto';
 
 interface CatalogRow {
   id: string;
@@ -30,6 +31,7 @@ interface CatalogRow {
   updated_at: string;
   match_status: 'linked' | 'not_linked';
   price_per_base_unit: number | null;
+  photo_v: string | null;
 }
 
 const inputClass = 'px-3 py-2 border border-border rounded-lg bg-card outline-none focus:ring-2 focus:ring-brand';
@@ -57,6 +59,8 @@ function VendorCatalogues() {
   const [vendors, setVendors] = useState<VendorSummary[]>([]);
   const [supplies, setSupplies] = useState<SupplyOption[]>([]);
   const [reloadKey, setReloadKey] = useState(0);
+  const [photoRow, setPhotoRow] = useState<CatalogRow | null>(null);
+  const [uploading, setUploading] = useState(false);
 
   const loadVendors = useCallback(async () => {
     const { data } = await api.get('/vendors');
@@ -106,6 +110,24 @@ function VendorCatalogues() {
 
   const linkedCount = items.filter((i) => i.match_status === 'linked').length;
   const changed = () => setReloadKey((k) => k + 1);
+  const photoSrc = (row: CatalogRow) => (row.photo_v ? `${api.defaults.baseURL}/vendors/catalog-photo/${row.id}?v=${row.photo_v}` : null);
+
+  /** Many photos for the chosen vendor, matched by file name: barcode or vendor code (e.g. 8849300470845.jpg). */
+  const uploadPhotos = async (fileList: FileList | null) => {
+    if (!fileList?.length || !vendorId) return;
+    setUploading(true);
+    try {
+      const files = await Promise.all(Array.from(fileList).slice(0, 300).map(async (file) => ({ name: file.name, data: await shrinkPhoto(file) })));
+      const { data } = await api.post(`/vendors/${vendorId}/catalog/photos`, { files });
+      if (data.unmatched?.length) toast(`${data.matched} photos added. No product found for: ${data.unmatched.slice(0, 5).join(', ')}${data.unmatched.length > 5 ? '…' : ''}`, { duration: 8000 });
+      else toast.success(`${data.matched} photos added`);
+      changed();
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not add the photos'));
+    } finally {
+      setUploading(false);
+    }
+  };
 
   return (
     <div>
@@ -138,6 +160,12 @@ function VendorCatalogues() {
               <option value="linked">Linked to an ingredient</option>
               <option value="not_linked">Not linked yet</option>
             </select>
+            {vendorId ? (
+              <label className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border px-3 py-2 text-sm font-semibold ${uploading ? 'opacity-50' : ''}`} title="Name each photo with the product's barcode or vendor code, e.g. 8849300470845.jpg">
+                <ImagePlus size={16} /> {uploading ? 'Adding photos…' : 'Add photos (by barcode)'}
+                <input type="file" accept="image/*" multiple className="sr-only" disabled={uploading} onChange={(e) => { void uploadPhotos(e.target.files); e.target.value = ''; }} />
+              </label>
+            ) : <span className="text-xs text-muted-foreground">Choose a vendor to add photos in bulk</span>}
             <span className="text-sm text-muted-foreground">{items.length} products · {linkedCount} linked</span>
           </div>
 
@@ -170,9 +198,14 @@ function VendorCatalogues() {
                   return (
                     <tr key={row.id} className="border-t border-border">
                       <td className="px-3 py-2">
-                        <div className="font-medium">{row.name}</div>
-                        {row.name_km && <div className="text-sm">{row.name_km}</div>}
-                        {row.category && <div className="text-xs text-muted-foreground">{row.category}</div>}
+                        <div className="flex items-center gap-3">
+                          <PhotoThumb src={photoSrc(row)} size={44} onClick={() => setPhotoRow(row)} />
+                          <div>
+                            <div className="font-medium">{row.name}</div>
+                            {row.name_km && <div className="text-sm">{row.name_km}</div>}
+                            {row.category && <div className="text-xs text-muted-foreground">{row.category}</div>}
+                          </div>
+                        </div>
                       </td>
                       <td className="px-3 py-2 whitespace-nowrap">{row.vendor_name}</td>
                       <td className="px-3 py-2 font-mono text-xs">{row.code || '—'}</td>
@@ -206,6 +239,22 @@ function VendorCatalogues() {
           <VendorsTab vendors={vendors} supplies={supplies} onChanged={changed} onVendorsChanged={loadVendors} />
         </TabsContent>
       </Tabs>
+      {photoRow && (
+        <PhotoDialog
+          title={`${photoRow.name} · ${photoRow.vendor_name}`}
+          src={photoSrc(photoRow)}
+          onSave={async (data) => {
+            await api.put(`/vendors/${photoRow.vendor_id}/catalog/${photoRow.id}/photo`, { data });
+            toast.success(photoRow.supply_id ? 'Photo saved (also on the linked ingredient if it had none)' : 'Photo saved');
+            changed();
+          }}
+          onRemove={async () => {
+            await api.delete(`/vendors/${photoRow.vendor_id}/catalog/${photoRow.id}/photo`);
+            changed();
+          }}
+          onClose={() => setPhotoRow(null)}
+        />
+      )}
     </div>
   );
 }

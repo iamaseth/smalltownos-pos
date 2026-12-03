@@ -6319,6 +6319,23 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
         db.exec(`ALTER TABLE vendors ADD COLUMN language TEXT DEFAULT NULL CHECK (language IS NULL OR language IN ('km', 'en'))`);
       }
     },
+  },  {
+    // Photos for ingredients and vendor products, kept in their own table so the
+    // ingredient and catalogue lists stay small. One small JPEG/PNG/WebP data URI each.
+    version: 118,
+    name: 'add_item_photos',
+    up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS item_photos (
+          owner_type TEXT NOT NULL CHECK (owner_type IN ('supply', 'catalog')),
+          owner_id TEXT NOT NULL,
+          data TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          updated_by TEXT,
+          PRIMARY KEY (owner_type, owner_id)
+        )
+      `);
+    },
   },
 ];
 

@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { randomBytes } from 'crypto';
 import { vendorLanguage } from '../services/vendor-order-link';
+import { importVendorPhotos, readPhoto, removePhoto, setPhoto } from '../services/item-photos';
 import { getDatabase, now } from '../db';
 import { requirePermission } from '../services/authorization';
 import { aiSuggestLink, detectVendor, importCatalog, linkCatalogItem, linkMany, listCatalog, matchVendor, priceColumnsOf, rowsFromXlsx, suggestLinks, unlinkCatalogItem, updateListing } from '../services/vendor-catalog';
@@ -74,6 +75,57 @@ export function cleanPriceTier(value: unknown): string | null {
 function getVendor(id: string): VendorRow | undefined {
   return getDatabase().prepare('SELECT * FROM vendors WHERE id = ? AND deleted_at IS NULL').get(id) as VendorRow | undefined;
 }
+
+function sendPhoto(res: Response, photo: { mime: string; bytes: Buffer } | null): void {
+  if (!photo) { res.status(404).json({ error: 'No photo' }); return; }
+  res.setHeader('Content-Type', photo.mime);
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send(photo.bytes);
+}
+
+function photoFail(res: Response, error: unknown): void {
+  const status = (error as { statusCode?: number }).statusCode ?? 500;
+  if (status >= 500) console.error('[Vendors] photo error:', error);
+  res.status(status).json({ error: status >= 500 ? 'Internal server error' : (error as Error).message });
+}
+
+function actor(req: Request): string | null {
+  return (req as Request & { user?: { userId?: string } }).user?.userId ?? null;
+}
+
+/** Public like menu pictures; also shown on the vendor's order page. */
+router.get('/catalog-photo/:itemId', (req: Request, res: Response) => {
+  try { sendPhoto(res, readPhoto(getDatabase(), 'catalog', String(req.params.itemId))); } catch (error) { photoFail(res, error); }
+});
+
+router.put('/:id/catalog/:itemId/photo', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    const db = getDatabase();
+    const owned = db.prepare('SELECT 1 FROM vendor_catalog_items WHERE id = ? AND vendor_id = ?').get(String(req.params.itemId), String(req.params.id));
+    if (!owned) return fail(res, 404, 'Vendor product not found');
+    res.json(setPhoto(db, 'catalog', String(req.params.itemId), (req.body || {}).data, actor(req)));
+  } catch (error) { photoFail(res, error); }
+});
+
+router.delete('/:id/catalog/:itemId/photo', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    const db = getDatabase();
+    const owned = db.prepare('SELECT 1 FROM vendor_catalog_items WHERE id = ? AND vendor_id = ?').get(String(req.params.itemId), String(req.params.id));
+    if (!owned) return fail(res, 404, 'Vendor product not found');
+    removePhoto(db, 'catalog', String(req.params.itemId));
+    res.json({ ok: true });
+  } catch (error) { photoFail(res, error); }
+});
+
+/** Many photos at once, matched to products by file name (barcode or vendor code). */
+router.post('/:id/catalog/photos', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    const db = getDatabase();
+    if (!getVendor(String(req.params.id))) return fail(res, 404, 'Vendor not found');
+    res.json(importVendorPhotos(db, String(req.params.id), (req.body || {}).files, actor(req)));
+  } catch (error) { photoFail(res, error); }
+});
 
 router.get('/', requirePermission('supplies.manage'), (req: Request, res: Response) => {
   const includeInactive = req.query.include_inactive === 'true' || req.query.include_inactive === '1';

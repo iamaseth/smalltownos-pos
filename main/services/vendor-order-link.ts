@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'crypto';
 import { now, withTxn, type getDatabase } from '../db';
 import { PurchasingError } from './purchasing';
+import { photoUrl, photoVersions } from './item-photos';
 
 /**
  * Live order link for a vendor. We post the link in the vendor's Telegram group; the
@@ -120,6 +121,7 @@ export interface VendorOrderLine {
   vendor_answer: string | null;
   vendor_quantity: number | null;
   vendor_price_minor: number | null;
+  photo_url: string | null;
 }
 
 export interface VendorOrderView {
@@ -137,15 +139,22 @@ export interface VendorOrderView {
 }
 
 function readLines(db: Db, orderId: number): VendorOrderLine[] {
-  return db.prepare(`
-    SELECT l.id, COALESCE(c.name, l.description) AS name, COALESCE(c.name_km, s.name_km) AS name_km,
+  const rows = db.prepare(`
+    SELECT l.id, l.supply_id AS _supply_id, l.catalog_item_id AS _catalog_id, COALESCE(c.name, l.description) AS name, COALESCE(c.name_km, s.name_km) AS name_km,
       l.quantity, l.unit, l.price_minor, l.price_currency AS currency,
       l.vendor_answer, l.vendor_quantity, l.vendor_price_minor
     FROM purchase_order_lines l
     LEFT JOIN supplies s ON s.id = l.supply_id
     LEFT JOIN vendor_catalog_items c ON c.id = l.catalog_item_id
     WHERE l.order_id = ? ORDER BY l.sort_order, l.id
-  `).all(orderId) as VendorOrderLine[];
+  `).all(orderId) as Array<Omit<VendorOrderLine, 'photo_url'> & { _supply_id: string | null; _catalog_id: string | null }>;
+  const catalogPhotos = photoVersions(db, 'catalog');
+  const supplyPhotos = photoVersions(db, 'supply');
+  return rows.map(({ _supply_id: supplyId, _catalog_id: catalogId, ...line }) => ({
+    ...line,
+    photo_url: (catalogId ? photoUrl('catalog', catalogId, catalogPhotos.get(catalogId)) : null)
+      ?? (supplyId ? photoUrl('supply', supplyId, supplyPhotos.get(supplyId)) : null),
+  }));
 }
 
 function restaurantName(db: Db): string {

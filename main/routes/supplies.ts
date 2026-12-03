@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { getDatabase } from '../db';
 import { requirePermission } from '../services/authorization';
 import { listingsForSupply } from '../services/vendor-catalog';
+import { readPhoto, removePhoto, setPhoto } from '../services/item-photos';
 import {
   SupplyMovementType,
   buildOrderList,
@@ -35,6 +36,30 @@ function queryString(value: unknown, field: string): string | undefined {
   }
   return value.trim();
 }
+
+function sendPhoto(res: Response, photo: { mime: string; bytes: Buffer } | null): void {
+  if (!photo) { res.status(404).json({ error: 'No photo' }); return; }
+  res.setHeader('Content-Type', photo.mime);
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send(photo.bytes);
+}
+
+/** Public like menu pictures (an <img> cannot send a login); ?v= changes when the photo does. */
+router.get('/:id/photo', (req: Request, res: Response) => {
+  try { sendPhoto(res, readPhoto(getDatabase(), 'supply', String(req.params.id))); } catch (error) { sendError(res, error); }
+});
+
+router.put('/:id/photo', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    const user = (req as Request & { user?: { userId?: string } }).user;
+    res.json(setPhoto(getDatabase(), 'supply', String(req.params.id), (req.body || {}).data, user?.userId ?? null));
+  } catch (error) { sendError(res, error); }
+});
+
+router.delete('/:id/photo', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try { removePhoto(getDatabase(), 'supply', String(req.params.id)); res.json({ ok: true }); } catch (error) { sendError(res, error); }
+});
 
 router.get('/', requirePermission('supplies.manage'), (req: Request, res: Response) => {
   try {

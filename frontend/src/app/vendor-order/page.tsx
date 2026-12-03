@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from 'react';
 type Line = {
   id: number; name: string; name_km: string | null; quantity: number | null; unit: string | null;
   price_minor: number | null; currency: string | null; vendor_answer: string | null; vendor_quantity: number | null; vendor_price_minor: number | null;
+  photo_url: string | null;
 };
 type Order = {
   restaurant: string; vendor_name: string | null; number: string; date: string; language: 'km' | 'en'; terms_days: number | null;
@@ -151,9 +152,12 @@ export default function VendorOrderPage() {
           <div key={l.id} className={`grid grid-cols-[32px_minmax(0,1fr)_104px_72px] items-center gap-2 border-b border-neutral-100 px-1 py-2.5 ${d.ok ? '' : 'opacity-50'}`}>
             <button type="button" aria-label={d.ok ? 'Untick' : 'Tick'} onClick={() => setDraft(l.id, { ok: !d.ok })}
               className={`flex h-7 w-7 items-center justify-center rounded-md text-base font-bold ${d.ok ? 'bg-emerald-600 text-white' : 'border border-neutral-400 text-transparent'}`}>✓</button>
-            <div className="min-w-0">
-              <div className="line-clamp-2 break-words text-[15px] font-medium leading-snug">{primary}</div>
+            <div className="flex min-w-0 items-center gap-1.5">
+              {l.photo_url && <img src={l.photo_url} alt="" loading="lazy" className="h-9 w-9 shrink-0 rounded-md border border-neutral-200 bg-white object-contain" />}
+              <div className="min-w-0">
+              <div className="line-clamp-3 break-words text-[15px] font-medium leading-snug">{primary}</div>
               <div className="line-clamp-2 break-words text-xs text-neutral-500">{d.ok ? [secondary, l.unit].filter(Boolean).join(' · ') : w.notAvailable}</div>
+              </div>
             </div>
             <div className="flex flex-col items-center">
               <div className="flex w-full items-center overflow-hidden rounded-lg border border-neutral-300">

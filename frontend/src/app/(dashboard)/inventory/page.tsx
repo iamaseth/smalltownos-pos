@@ -16,6 +16,7 @@ import { parseCsv, downloadCsv } from '@/lib/csv-table';
 import Link from 'next/link';
 import { VendorFields } from '@/components/inventory/VendorsTab';
 import SupplyListings, { type SupplyListing } from '@/components/inventory/SupplyListings';
+import { PhotoDialog, PhotoThumb } from '@/components/purchasing/ItemPhoto';
 import MenuItemEditor, { SUPPLY_UNITS, type SupplyUnit, type Recipe, type MenuProduct as Product, type MenuCategory as Category } from '@/components/products/MenuItemEditor';
 
 interface Supply {
@@ -42,6 +43,7 @@ interface Supply {
   next_unit_cost?: number | null;
   is_active: number;
   is_low_stock?: number;
+  photo_v?: string | null;
 }
 
 interface SupplyVendor {
@@ -176,6 +178,7 @@ export default function InventoryPage() {
 
   const [showSupplyForm, setShowSupplyForm] = useState(false);
   const [editingSupply, setEditingSupply] = useState<Supply | null>(null);
+  const [photoSupply, setPhotoSupply] = useState<Supply | null>(null);
   const [supplyForm, setSupplyForm] = useState(emptySupplyForm);
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -781,10 +784,12 @@ export default function InventoryPage() {
                     <td className="p-4 font-medium text-foreground">
                       <div className="flex items-center gap-3">
                         {(() => {
+                          // The ingredient's own photo first; otherwise the matching menu item's picture.
                           const match = supplyProduct.get(s.id) ?? productByName.get(photoKey(s.name));
-                          return match?.has_image
-                            ? <img src={`${api.defaults.baseURL}/products/${match.id}/image?t=${match.updated_at ?? ''}`} alt="" className="w-10 h-10 rounded-lg object-cover shrink-0 border border-border" loading="lazy" />
-                            : <div className="w-10 h-10 rounded-lg bg-muted shrink-0 border border-border" />;
+                          const src = s.photo_v
+                            ? `${api.defaults.baseURL}/supplies/${s.id}/photo?v=${s.photo_v}`
+                            : match?.has_image ? `${api.defaults.baseURL}/products/${match.id}/image?t=${match.updated_at ?? ''}` : null;
+                          return <PhotoThumb src={src} onClick={canManage ? () => setPhotoSupply(s) : undefined} />;
                         })()}
                         <span>
                           {s.name}
@@ -1391,6 +1396,23 @@ export default function InventoryPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {photoSupply && (
+        <PhotoDialog
+          title={photoSupply.name}
+          src={photoSupply.photo_v ? `${api.defaults.baseURL}/supplies/${photoSupply.id}/photo?v=${photoSupply.photo_v}` : null}
+          onSave={async (data) => {
+            const { data: res } = await api.put(`/supplies/${photoSupply.id}/photo`, { data });
+            setSupplies((list) => list.map((x) => (x.id === photoSupply.id ? { ...x, photo_v: res.photo_v } : x)));
+            toast.success('Photo saved');
+          }}
+          onRemove={async () => {
+            await api.delete(`/supplies/${photoSupply.id}/photo`);
+            setSupplies((list) => list.map((x) => (x.id === photoSupply.id ? { ...x, photo_v: null } : x)));
+          }}
+          onClose={() => setPhotoSupply(null)}
+        />
       )}
 
       {deletingSupply && (

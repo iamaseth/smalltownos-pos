@@ -1,4 +1,5 @@
 import { supplyCostInUse } from './supply-cost';
+import { photoVersions } from './item-photos';
 import { nextSupplyProductNumber } from '../lib/supply-product-number';
 import { randomBytes } from 'crypto';
 import { getDatabase, now, withTxn } from '../db';
@@ -392,8 +393,10 @@ export function listSupplies(
   }
   const supplies = db.prepare(sql).all(...params) as SupplyRecord[];
   const vendorRows = vendorRowsFor(db, supplies.map((row) => row.id));
+  const photos = photoVersions(db, 'supply');
   for (const supply of supplies) {
     supply.vendors = vendorRows.get(supply.id) ?? [];
+    (supply as SupplyRecord & { photo_v?: string | null }).photo_v = photos.get(supply.id) ?? null;
     const cost = supplyCostInUse(db, supply.id, supply.stock_quantity, supply.unit_cost);
     supply.current_unit_cost = cost.current;
     supply.next_unit_cost = cost.next;
