@@ -20,6 +20,7 @@ Module._load = function (request: string) {
 const express = require('express');
 const request = require('supertest');
 const { initTestDb, createApp, startServer, seedOwnerUser, api, assertOrThrow, assertEqualOrThrow, closeDatabase, now } = require('./helpers/test-setup');
+const { rateLimit: expressRateLimit } = require('express-rate-limit');
 const { requireAuth } = require('../main/server');
 const { vendorRoutes } = require('../main/routes/vendors');
 const { purchasingRoutes } = require('../main/routes/purchasing');
@@ -36,6 +37,7 @@ async function main(): Promise<void> {
   // The public page goes through the real auth middleware, like production.
   const publicApp = express();
   publicApp.use(express.json());
+  publicApp.use(expressRateLimit({ windowMs: 60 * 1000, limit: 10000, standardHeaders: true, legacyHeaders: false }));
   publicApp.use(requireAuth);
   publicApp.use('/api/vendor-order', vendorOrderRoutes);
   publicApp.get('/api/other', (_req: unknown, res: { json: (v: unknown) => void }) => res.json({ ok: true }));

@@ -19,6 +19,7 @@ Module._load = function (request: string) {
 const express = require('express');
 const request = require('supertest');
 const { initTestDb, createApp, startServer, seedOwnerUser, api, assertOrThrow, assertEqualOrThrow, closeDatabase, now } = require('./helpers/test-setup');
+const { rateLimit: expressRateLimit } = require('express-rate-limit');
 const { requireAuth, isPublicItemPhotoPath } = require('../main/server');
 const { vendorRoutes } = require('../main/routes/vendors');
 const { supplyRoutes } = require('../main/routes/supplies');
@@ -38,6 +39,7 @@ async function main(): Promise<void> {
   const { baseUrl, server } = await startServer(app);
   const publicApp = express();
   publicApp.use(express.json());
+  publicApp.use(expressRateLimit({ windowMs: 60 * 1000, limit: 10000, standardHeaders: true, legacyHeaders: false }));
   publicApp.use(requireAuth);
   publicApp.use('/api/vendors', vendorRoutes);
   publicApp.use('/api/supplies', supplyRoutes);
