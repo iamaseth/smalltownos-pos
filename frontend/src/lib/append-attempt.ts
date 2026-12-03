@@ -776,3 +776,57 @@ export function clearAppendAttempt(
     return false;
   }
 }
+
+/** HTTP status from an API error, or null for a network failure (no reply). */
+export function appendErrorStatus(error: unknown): number | null {
+  const status = (error as { response?: { status?: unknown } } | null)?.response?.status;
+  return typeof status === 'number' ? status : null;
+}
+
+/**
+ * A saved attempt the server has definitely refused (4xx, e.g. the bill is closed or
+ * the order is gone) can never succeed: replaying it again would only block the till.
+ * 408 and 429 are temporary, so they are kept. Network errors and 5xx are kept too.
+ */
+export function isFinalAppendRefusal(error: unknown): boolean {
+  const status = appendErrorStatus(error);
+  return status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+/**
+ * Settles this user's saved attempt before a new append: replays it once with its own
+ * idempotency key (the server will not add the items twice). It is cleared when the
+ * replay succeeds or is refused for good. A network error leaves it in place and is
+ * thrown, so the till says the connection is the problem.
+ * Returns the settled attempt (or null when there was none).
+ */
+export async function settlePendingAppendAttempt(
+  storage: AppendAttemptStorage,
+  userId: string,
+  replay: (attempt: AppendAttempt) => Promise<void>,
+): Promise<AppendAttempt | null> {
+  const prior = readAppendAttempt(storage, { userId });
+  if (!prior) return null;
+  try {
+    await replay(prior);
+  } catch (error) {
+    if (!isFinalAppendRefusal(error)) throw error;
+  }
+  clearAppendAttempt(storage, prior);
+  return prior;
+}
+
+/** getOrCreateAppendAttempt, but a different saved attempt is settled first instead of blocking. */
+export async function getOrCreateAppendAttemptSettling(
+  storage: AppendAttemptStorage,
+  options: AppendAttemptOptions,
+  replay: (attempt: AppendAttempt) => Promise<void>,
+): Promise<AppendAttempt> {
+  try {
+    return getOrCreateAppendAttempt(storage, options);
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== 'A previous append attempt is still pending') throw error;
+  }
+  await settlePendingAppendAttempt(storage, options.userId, replay);
+  return getOrCreateAppendAttempt(storage, options);
+}
