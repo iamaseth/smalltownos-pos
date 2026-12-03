@@ -19,7 +19,7 @@ Module._load = function (request: string) {
 const express = require('express');
 const request = require('supertest');
 const { initTestDb, createApp, startServer, seedOwnerUser, api, assertOrThrow, assertEqualOrThrow, closeDatabase, now } = require('./helpers/test-setup');
-const { requireAuth } = require('../main/server');
+const { requireAuth, isPublicItemPhotoPath } = require('../main/server');
 const { vendorRoutes } = require('../main/routes/vendors');
 const { supplyRoutes } = require('../main/routes/supplies');
 const { createSupply } = require('../main/services/supplies');
@@ -97,6 +97,10 @@ async function main(): Promise<void> {
     assertEqualOrThrow((await request(publicApp).get(`/api/supplies/${fresh.id}/photo`)).status, 200, 'linking copies the vendor photo to the ingredient');
     assertEqualOrThrow((await api(baseUrl, `/api/vendors/${other.id}/catalog/${towel.id}/photo`, { method: 'PUT', headers: O, body: { data: PNG } })).status, 404, 'cannot set a photo on another vendor\'s product');
     assertEqualOrThrow((await request(publicApp).get('/api/vendors/catalog-photo/../../x')).status, 401, 'odd paths are not public');
+
+    assertOrThrow(isPublicItemPhotoPath('/api/supplies/sup_ab12/photo') && isPublicItemPhotoPath('/api/vendors/catalog-photo/vci_9f'), 'photo paths are public');
+    assertOrThrow(!isPublicItemPhotoPath('/api/supplies/sup_ab12') && !isPublicItemPhotoPath('/api/supplies/a.b/photo') && !isPublicItemPhotoPath('/api/supplies//photo')
+      && !isPublicItemPhotoPath('/api/vendors/catalog-photo/x/y') && !isPublicItemPhotoPath(`/api/supplies/${'a'.repeat(65)}/photo`), 'other paths are not public');
 
     console.log('\nitem-photos: all checks passed');
   } finally {

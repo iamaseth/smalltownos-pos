@@ -31,6 +31,24 @@ let stopPromise: Promise<void> | null = null;
 let startReject: ((error: Error) => void) | null = null;
 let stopping = false;
 
+/** Letters, digits, _ and - only, 1–64 long (no regex: checked one character at a time). */
+function isPlainId(value: string): boolean {
+  if (value.length < 1 || value.length > 64) return false;
+  for (const ch of value) {
+    const ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch === '_' || ch === '-';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+/** Exactly /api/supplies/<id>/photo or /api/vendors/catalog-photo/<id>. Exported for tests. */
+export function isPublicItemPhotoPath(path: string): boolean {
+  const parts = path.split('/');
+  if (parts.length === 5 && parts[0] === '' && parts[1] === 'api' && parts[2] === 'supplies' && parts[4] === 'photo') return isPlainId(parts[3]);
+  if (parts.length === 5 && parts[0] === '' && parts[1] === 'api' && parts[2] === 'vendors' && parts[3] === 'catalog-photo') return isPlainId(parts[4]);
+  return false;
+}
+
 /** JWT verification middleware protecting API routes from unauthenticated LAN access. Exported so tests can assert its path exemptions. */
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
   // Only protect API routes — static files and SPA fallback must pass through
@@ -44,7 +62,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
   // Allow unauthenticated GET requests for product images (so <img> tags work)
   if (req.path.startsWith('/api/products/') && req.path.endsWith('/image') && req.method === 'GET') { next(); return; }
   // Ingredient and vendor-product photos, same reason (exact shapes, GET only; see item-photos.ts).
-  if (req.method === 'GET' && (/^\/api\/supplies\/[A-Za-z0-9_-]{1,64}\/photo$/.test(req.path) || /^\/api\/vendors\/catalog-photo\/[A-Za-z0-9_-]{1,64}$/.test(req.path))) { next(); return; }
+  if (req.method === 'GET' && isPublicItemPhotoPath(req.path)) { next(); return; }
   // Login-screen support-ticket paths, rate-limited in support-ticket.ts.
   // Matched exactly (not by prefix) so a lookalike path can't skip auth.
   // Phone receipt upload: the signed QR link in the body/query is the credential (see receipt-upload.ts).

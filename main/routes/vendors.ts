@@ -4,6 +4,7 @@ import { vendorLanguage } from '../services/vendor-order-link';
 import { importVendorPhotos, readPhoto, removePhoto, setPhoto } from '../services/item-photos';
 import { getDatabase, now } from '../db';
 import { requirePermission } from '../services/authorization';
+import { rateLimit } from '../middleware/security';
 import { aiSuggestLink, detectVendor, importCatalog, linkCatalogItem, linkMany, listCatalog, matchVendor, priceColumnsOf, rowsFromXlsx, suggestLinks, unlinkCatalogItem, updateListing } from '../services/vendor-catalog';
 import { withTxn } from '../db';
 import { allCatalog, vendorProfile, vendorsOverview } from '../services/vendor-pages';
@@ -76,6 +77,9 @@ function getVendor(id: string): VendorRow | undefined {
   return getDatabase().prepare('SELECT * FROM vendors WHERE id = ? AND deleted_at IS NULL').get(id) as VendorRow | undefined;
 }
 
+/** Public photo reads: generous for a page of thumbnails, but bounded. */
+const photoReadLimit = rateLimit({ windowMs: 60 * 1000, max: 600, message: 'Too many requests. Please try again later.' });
+
 function sendPhoto(res: Response, photo: { mime: string; bytes: Buffer } | null): void {
   if (!photo) { res.status(404).json({ error: 'No photo' }); return; }
   res.setHeader('Content-Type', photo.mime);
@@ -95,7 +99,7 @@ function actor(req: Request): string | null {
 }
 
 /** Public like menu pictures; also shown on the vendor's order page. */
-router.get('/catalog-photo/:itemId', (req: Request, res: Response) => {
+router.get('/catalog-photo/:itemId', photoReadLimit, (req: Request, res: Response) => {
   try { sendPhoto(res, readPhoto(getDatabase(), 'catalog', String(req.params.itemId))); } catch (error) { photoFail(res, error); }
 });
 

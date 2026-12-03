@@ -14,7 +14,21 @@ export type PhotoOwner = 'supply' | 'catalog';
 
 /** About 300 KB of image after base64. The browser sends ~40–80 KB. */
 export const MAX_PHOTO_CHARS = 400_000;
-const DATA_URI = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/;
+const PREFIXES = ['data:image/jpeg;base64,', 'data:image/png;base64,', 'data:image/webp;base64,'];
+
+function isBase64Char(ch: string): boolean {
+  return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch === '+' || ch === '/' || ch === '=';
+}
+
+/** { mime, base64 } for a JPEG/PNG/WebP data URI, or null. Plain string checks, no regex. */
+function splitDataUri(value: string): { mime: string; base64: string } | null {
+  const prefix = PREFIXES.find((p) => value.startsWith(p));
+  if (!prefix) return null;
+  const base64 = value.slice(prefix.length);
+  if (!base64) return null;
+  for (const ch of base64) if (!isBase64Char(ch)) return null;
+  return { mime: prefix.slice(5, prefix.indexOf(';')), base64 };
+}
 
 export class PhotoError extends Error {
   readonly statusCode: number;
@@ -26,10 +40,10 @@ export class PhotoError extends Error {
 }
 
 export function cleanPhoto(data: unknown): string {
-  const value = typeof data === 'string' ? data.replace(/\s+/g, '') : '';
+  const value = typeof data === 'string' ? data.trim() : '';
   if (!value) throw new PhotoError(400, 'Choose a photo');
   if (value.length > MAX_PHOTO_CHARS) throw new PhotoError(400, 'Photo is too large. Use a smaller photo.');
-  if (!DATA_URI.test(value)) throw new PhotoError(400, 'Photo must be a JPEG, PNG or WebP image');
+  if (!splitDataUri(value)) throw new PhotoError(400, 'Photo must be a JPEG, PNG or WebP image');
   return value;
 }
 
@@ -80,9 +94,9 @@ export function shareCatalogPhotoWithSupply(db: Db, catalogItemId: string, suppl
 export function readPhoto(db: Db, owner: PhotoOwner, id: string): { mime: string; bytes: Buffer; version: string } | null {
   const row = db.prepare('SELECT data, updated_at FROM item_photos WHERE owner_type = ? AND owner_id = ?').get(owner, id) as { data: string; updated_at: string } | undefined;
   if (!row) return null;
-  const match = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(row.data);
-  if (!match) return null;
-  return { mime: match[1], bytes: Buffer.from(match[2], 'base64'), version: row.updated_at };
+  const parts = splitDataUri(row.data);
+  if (!parts) return null;
+  return { mime: parts.mime, bytes: Buffer.from(parts.base64, 'base64'), version: row.updated_at };
 }
 
 function versionOf(updatedAt: string): string {
@@ -125,8 +139,10 @@ export function importVendorPhotos(db: Db, vendorId: string, files: unknown, use
   const unmatched: string[] = [];
   withTxn(() => {
     for (const raw of files as PhotoFile[]) {
-      const name = String(raw?.name ?? '').split(/[\\/]/).pop() ?? '';
-      const key = name.replace(/\.[A-Za-z0-9]+$/, '').trim().toLowerCase();
+      const fullName = String(raw?.name ?? '').slice(0, 200);
+      const name = fullName.slice(Math.max(fullName.lastIndexOf('/'), fullName.lastIndexOf('\\')) + 1);
+      const dot = name.lastIndexOf('.');
+      const key = (dot > 0 ? name.slice(0, dot) : name).trim().toLowerCase();
       const itemId = byKey.get(key);
       if (!itemId) { unmatched.push(name.slice(0, 80) || '(no name)'); continue; }
       const photo = cleanPhoto(raw.data);

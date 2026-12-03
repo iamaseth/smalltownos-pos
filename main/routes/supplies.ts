@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { getDatabase } from '../db';
 import { requirePermission } from '../services/authorization';
+import { rateLimit } from '../middleware/security';
 import { listingsForSupply } from '../services/vendor-catalog';
 import { readPhoto, removePhoto, setPhoto } from '../services/item-photos';
 import {
@@ -37,6 +38,9 @@ function queryString(value: unknown, field: string): string | undefined {
   return value.trim();
 }
 
+/** Public photo reads: generous for a page of thumbnails, but bounded. */
+const photoReadLimit = rateLimit({ windowMs: 60 * 1000, max: 600, message: 'Too many requests. Please try again later.' });
+
 function sendPhoto(res: Response, photo: { mime: string; bytes: Buffer } | null): void {
   if (!photo) { res.status(404).json({ error: 'No photo' }); return; }
   res.setHeader('Content-Type', photo.mime);
@@ -46,7 +50,7 @@ function sendPhoto(res: Response, photo: { mime: string; bytes: Buffer } | null)
 }
 
 /** Public like menu pictures (an <img> cannot send a login); ?v= changes when the photo does. */
-router.get('/:id/photo', (req: Request, res: Response) => {
+router.get('/:id/photo', photoReadLimit, (req: Request, res: Response) => {
   try { sendPhoto(res, readPhoto(getDatabase(), 'supply', String(req.params.id))); } catch (error) { sendError(res, error); }
 });
 
