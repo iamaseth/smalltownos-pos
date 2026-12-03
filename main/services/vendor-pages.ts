@@ -5,6 +5,7 @@
  */
 import type Database from 'better-sqlite3';
 import { listCatalog } from './vendor-catalog';
+import { photoVersions } from './item-photos';
 
 type Db = Database.Database;
 
@@ -102,6 +103,8 @@ export function allCatalog(db: Db, filters: { vendor_id?: unknown; q?: unknown; 
     packing: string | null; pack_size: number | null; holds_quantity: number | null; box_price: number | null; retail_price: number | null;
     supply_id: string | null; supply_name: string | null; supply_unit: string | null; updated_at: string;
   }>;
+  const photos = photoVersions(db, 'catalog');
+  const supplyPhotos = photoVersions(db, 'supply');
   return rows.map((row) => {
     const linked = Boolean(row.supply_id && row.supply_name);
     const perBase = linked && row.box_price !== null && row.holds_quantity ? row.box_price / row.holds_quantity : null;
@@ -109,6 +112,8 @@ export function allCatalog(db: Db, filters: { vendor_id?: unknown; q?: unknown; 
       ...row,
       match_status: (linked ? 'linked' : 'not_linked') as MatchStatus,
       price_per_base_unit: perBase === null ? null : Math.round(perBase * 1000000) / 1000000,
+      photo_v: photos.get(row.id) ?? null,
+      supply_photo_v: row.supply_id ? supplyPhotos.get(row.supply_id) ?? null : null,
     };
   });
 }

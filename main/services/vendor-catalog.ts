@@ -1,6 +1,7 @@
 import { randomBytes } from 'crypto';
 import { getDatabase, now, withTxn } from '../db';
 import { createSupply, getSupply } from './supplies';
+import { photoVersions, shareCatalogPhotoWithSupply } from './item-photos';
 import type { SupplyUnit } from './units';
 
 type Db = ReturnType<typeof getDatabase>;
@@ -374,9 +375,10 @@ export function listCatalog(db: Db, vendorId: string, search?: string): CatalogI
     ORDER BY c.category COLLATE NOCASE, c.name COLLATE NOCASE
     LIMIT 2000
   `).all(vendorId, term, term, term, term, term) as CatalogItem[];
+  const photos = photoVersions(db, 'catalog');
   return rows.map((row) => {
     const unit = itemPrice(row.box_price, row.pack_size);
-    return { ...row, unit_price: unit === null ? null : Math.round(unit * 10000) / 10000 };
+    return { ...row, unit_price: unit === null ? null : Math.round(unit * 10000) / 10000, photo_v: photos.get(row.id) ?? null };
   });
 }
 
@@ -438,6 +440,7 @@ export function linkCatalogItem(
     const holds = positive(options.holds, 'holds') ?? holdsFor(item, baseUnit);
     const firstListing = !db.prepare('SELECT 1 FROM vendor_catalog_items WHERE supply_id = ? AND id != ? LIMIT 1').get(supplyId, item.id);
     db.prepare('UPDATE vendor_catalog_items SET supply_id = ?, holds_quantity = ?, updated_at = ? WHERE id = ?').run(supplyId, holds, now(), item.id);
+    shareCatalogPhotoWithSupply(db, item.id, supplyId);
     if (firstListing) setMain(db, supplyId, item.id, vendorId);
     syncSupplyVendor(db, supplyId, vendorId);
     return listCatalog(db, vendorId).find((row) => row.id === item.id) ?? getItem(db, vendorId, item.id);

@@ -1,7 +1,10 @@
 import { Router, Request, Response } from 'express';
 import { randomBytes } from 'crypto';
+import { vendorLanguage } from '../services/vendor-order-link';
+import { importVendorPhotos, readPhoto, removePhoto, setPhoto } from '../services/item-photos';
 import { getDatabase, now } from '../db';
 import { requirePermission } from '../services/authorization';
+import { rateLimit } from '../middleware/security';
 import { aiSuggestLink, detectVendor, importCatalog, linkCatalogItem, linkMany, listCatalog, matchVendor, priceColumnsOf, rowsFromXlsx, suggestLinks, unlinkCatalogItem, updateListing } from '../services/vendor-catalog';
 import { withTxn } from '../db';
 import { allCatalog, vendorProfile, vendorsOverview } from '../services/vendor-pages';
@@ -9,6 +12,7 @@ import { allCatalog, vendorProfile, vendorsOverview } from '../services/vendor-p
 const router = Router();
 
 interface VendorRow {
+  language?: string | null;
   id: string;
   name: string;
   phone: string | null;
@@ -73,6 +77,60 @@ function getVendor(id: string): VendorRow | undefined {
   return getDatabase().prepare('SELECT * FROM vendors WHERE id = ? AND deleted_at IS NULL').get(id) as VendorRow | undefined;
 }
 
+/** Public photo reads: generous for a page of thumbnails, but bounded. */
+const photoReadLimit = rateLimit({ windowMs: 60 * 1000, max: 600, message: 'Too many requests. Please try again later.' });
+
+function sendPhoto(res: Response, photo: { mime: string; bytes: Buffer } | null): void {
+  if (!photo) { res.status(404).json({ error: 'No photo' }); return; }
+  res.setHeader('Content-Type', photo.mime);
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send(photo.bytes);
+}
+
+function photoFail(res: Response, error: unknown): void {
+  const status = (error as { statusCode?: number }).statusCode ?? 500;
+  if (status >= 500) console.error('[Vendors] photo error:', error);
+  res.status(status).json({ error: status >= 500 ? 'Internal server error' : (error as Error).message });
+}
+
+function actor(req: Request): string | null {
+  return (req as Request & { user?: { userId?: string } }).user?.userId ?? null;
+}
+
+/** Public like menu pictures; also shown on the vendor's order page. */
+router.get('/catalog-photo/:itemId', photoReadLimit, (req: Request, res: Response) => {
+  try { sendPhoto(res, readPhoto(getDatabase(), 'catalog', String(req.params.itemId))); } catch (error) { photoFail(res, error); }
+});
+
+router.put('/:id/catalog/:itemId/photo', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    const db = getDatabase();
+    const owned = db.prepare('SELECT 1 FROM vendor_catalog_items WHERE id = ? AND vendor_id = ?').get(String(req.params.itemId), String(req.params.id));
+    if (!owned) return fail(res, 404, 'Vendor product not found');
+    res.json(setPhoto(db, 'catalog', String(req.params.itemId), (req.body || {}).data, actor(req)));
+  } catch (error) { photoFail(res, error); }
+});
+
+router.delete('/:id/catalog/:itemId/photo', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    const db = getDatabase();
+    const owned = db.prepare('SELECT 1 FROM vendor_catalog_items WHERE id = ? AND vendor_id = ?').get(String(req.params.itemId), String(req.params.id));
+    if (!owned) return fail(res, 404, 'Vendor product not found');
+    removePhoto(db, 'catalog', String(req.params.itemId));
+    res.json({ ok: true });
+  } catch (error) { photoFail(res, error); }
+});
+
+/** Many photos at once, matched to products by file name (barcode or vendor code). */
+router.post('/:id/catalog/photos', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    const db = getDatabase();
+    if (!getVendor(String(req.params.id))) return fail(res, 404, 'Vendor not found');
+    res.json(importVendorPhotos(db, String(req.params.id), (req.body || {}).files, actor(req)));
+  } catch (error) { photoFail(res, error); }
+});
+
 router.get('/', requirePermission('supplies.manage'), (req: Request, res: Response) => {
   const includeInactive = req.query.include_inactive === 'true' || req.query.include_inactive === '1';
   const vendors = getDatabase().prepare(`
@@ -111,10 +169,10 @@ export function insertVendor(body: Record<string, unknown>): VendorRow {
   const id = `ven_${randomBytes(8).toString('hex')}`;
   const timestamp = now();
   db.prepare(`
-    INSERT INTO vendors (id, name, phone, phone_2, telegram, country_code, contact_name, email, address, notes, payment_terms_days, price_tier, is_active, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    INSERT INTO vendors (id, name, phone, phone_2, telegram, country_code, contact_name, email, address, notes, payment_terms_days, price_tier, language, is_active, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
   `).run(id, name, cleanText(body.phone, 60), cleanText(body.phone_2, 60), normalizeTelegram(body.telegram), normalizeCountryCode(body.country_code) ?? '+855', cleanText(body.contact_name, 120),
-    cleanText(body.email, 200), cleanText(body.address, 300), cleanText(body.notes, 500), cleanTermsDays(body.payment_terms_days), cleanPriceTier(body.price_tier), timestamp, timestamp);
+    cleanText(body.email, 200), cleanText(body.address, 300), cleanText(body.notes, 500), cleanTermsDays(body.payment_terms_days), cleanPriceTier(body.price_tier), vendorLanguage(body.language), timestamp, timestamp);
   return getVendor(id) as VendorRow;
 }
 
@@ -138,7 +196,7 @@ router.put('/:id', requirePermission('supplies.manage'), (req: Request, res: Res
     const duplicate = db.prepare('SELECT 1 FROM vendors WHERE deleted_at IS NULL AND id != ? AND name = ? COLLATE NOCASE').get(existing.id, name);
     if (duplicate) return fail(res, 409, 'A vendor with this name already exists');
     db.prepare(`
-      UPDATE vendors SET name = ?, phone = ?, phone_2 = ?, telegram = ?, country_code = ?, contact_name = ?, email = ?, address = ?, notes = ?, payment_terms_days = ?, price_tier = ?, is_active = ?, updated_at = ?
+      UPDATE vendors SET name = ?, phone = ?, phone_2 = ?, telegram = ?, country_code = ?, contact_name = ?, email = ?, address = ?, notes = ?, payment_terms_days = ?, price_tier = ?, language = ?, is_active = ?, updated_at = ?
       WHERE id = ? AND deleted_at IS NULL
     `).run(
       name,
@@ -152,6 +210,7 @@ router.put('/:id', requirePermission('supplies.manage'), (req: Request, res: Res
       body.notes === undefined ? existing.notes : cleanText(body.notes, 500),
       body.payment_terms_days === undefined ? existing.payment_terms_days : cleanTermsDays(body.payment_terms_days),
       body.price_tier === undefined ? existing.price_tier : cleanPriceTier(body.price_tier),
+      body.language === undefined ? existing.language ?? null : vendorLanguage(body.language),
       body.is_active === undefined ? existing.is_active : (body.is_active ? 1 : 0),
       now(),
       existing.id,

@@ -6305,6 +6305,38 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       }
     },
   },
+  {
+    // Live order link for vendors: the vendor can change a line's price (kept apart
+    // from our price so both can be shown), and each vendor has a page language
+    // (Khmer unless set to English). Nullable columns only: nothing else changes.
+    version: 117,
+    name: 'add_vendor_order_link_price_and_language',
+    up: () => {
+      if (!getColumns(db, 'purchase_order_lines').includes('vendor_price_minor')) {
+        db.exec('ALTER TABLE purchase_order_lines ADD COLUMN vendor_price_minor INTEGER DEFAULT NULL');
+      }
+      if (!getColumns(db, 'vendors').includes('language')) {
+        db.exec(`ALTER TABLE vendors ADD COLUMN language TEXT DEFAULT NULL CHECK (language IS NULL OR language IN ('km', 'en'))`);
+      }
+    },
+  },  {
+    // Photos for ingredients and vendor products, kept in their own table so the
+    // ingredient and catalogue lists stay small. One small JPEG/PNG/WebP data URI each.
+    version: 118,
+    name: 'add_item_photos',
+    up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS item_photos (
+          owner_type TEXT NOT NULL CHECK (owner_type IN ('supply', 'catalog')),
+          owner_id TEXT NOT NULL,
+          data TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          updated_by TEXT,
+          PRIMARY KEY (owner_type, owner_id)
+        )
+      `);
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {

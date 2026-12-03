@@ -31,6 +31,24 @@ let stopPromise: Promise<void> | null = null;
 let startReject: ((error: Error) => void) | null = null;
 let stopping = false;
 
+/** Letters, digits, _ and - only, 1–64 long (no regex: checked one character at a time). */
+function isPlainId(value: string): boolean {
+  if (value.length < 1 || value.length > 64) return false;
+  for (const ch of value) {
+    const ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch === '_' || ch === '-';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+/** Exactly /api/supplies/<id>/photo or /api/vendors/catalog-photo/<id>. Exported for tests. */
+export function isPublicItemPhotoPath(path: string): boolean {
+  const parts = path.split('/');
+  if (parts.length === 5 && parts[0] === '' && parts[1] === 'api' && parts[2] === 'supplies' && parts[4] === 'photo') return isPlainId(parts[3]);
+  if (parts.length === 5 && parts[0] === '' && parts[1] === 'api' && parts[2] === 'vendors' && parts[3] === 'catalog-photo') return isPlainId(parts[4]);
+  return false;
+}
+
 /** JWT verification middleware protecting API routes from unauthenticated LAN access. Exported so tests can assert its path exemptions. */
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
   // Only protect API routes — static files and SPA fallback must pass through
@@ -43,11 +61,15 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
   if (req.path === '/api/auth' || req.path.startsWith('/api/auth/')) { next(); return; }
   // Allow unauthenticated GET requests for product images (so <img> tags work)
   if (req.path.startsWith('/api/products/') && req.path.endsWith('/image') && req.method === 'GET') { next(); return; }
+  // Ingredient and vendor-product photos, same reason (exact shapes, GET only; see item-photos.ts).
+  if (req.method === 'GET' && isPublicItemPhotoPath(req.path)) { next(); return; }
   // Login-screen support-ticket paths, rate-limited in support-ticket.ts.
   // Matched exactly (not by prefix) so a lookalike path can't skip auth.
   // Phone receipt upload: the signed QR link in the body/query is the credential (see receipt-upload.ts).
   if (req.method === 'GET' && req.path === '/api/receipt-upload/info') { next(); return; }
   if (req.method === 'POST' && (req.path === '/api/receipt-upload' || req.path === '/api/receipt-upload/')) { next(); return; }
+  // Vendor order link: the 7-day token in the query/body is the credential (see vendor-order.ts).
+  if ((req.method === 'GET' || req.method === 'POST') && (req.path === '/api/vendor-order' || req.path === '/api/vendor-order/')) { next(); return; }
   // BackStreet Register iPad: a device token, not a staff login. routes/mini.ts checks it on every request.
   if (req.path === '/api/mini' || req.path.startsWith('/api/mini/')) { next(); return; }
   // BackStreet: the laptop's daily backup fetch carries its own key (see backup-pull.ts).

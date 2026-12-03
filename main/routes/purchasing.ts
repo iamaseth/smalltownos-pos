@@ -3,6 +3,7 @@ import { getDatabase } from '../db';
 import { hasPermission, requireAnyPermission, requirePermission } from '../services/authorization';
 import { storeCashPhoto } from './cash-handover';
 import { PurchasingAiError, purchasingAiReady, understandSpoken } from '../services/purchasing-ai';
+import { createVendorLink, vendorLinkStatus } from '../services/vendor-order-link';
 import {
   PurchasingError,
   addVendorItems,
@@ -106,7 +107,16 @@ router.get('/orders', anyPurchasing, handle((req, res) => {
 }));
 
 router.get('/orders/:id', anyPurchasing, handle((req, res) => {
-  res.json({ order: getPurchaseOrder(getDatabase(), orderId(req.params.id)) });
+  const id = orderId(req.params.id);
+  const db = getDatabase();
+  res.json({ order: getPurchaseOrder(db, id), vendor_link: vendorLinkStatus(db, id) });
+}));
+
+/** A new 7-day link the vendor opens without a login (older links for this order stop working). */
+router.post('/orders/:id/vendor-link', requirePermission('purchasing.order'), handle((req, res) => {
+  const id = orderId(req.params.id);
+  const link = createVendorLink(getDatabase(), id);
+  res.status(201).json({ path: `/vendor-order?t=${link.token}`, expires_at: link.expires_at, order: getPurchaseOrder(getDatabase(), id) });
 }));
 
 router.post('/orders', requirePermission('purchasing.order'), handle((req, res) => {
