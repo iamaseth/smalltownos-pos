@@ -19,6 +19,7 @@ import { startNightlyBackup, stopNightlyBackup } from './services/nightly-backup
 import { cloudSync } from './services/cloud-sync';
 import { API_JSON_BODY_LIMIT } from './http-limits';
 import { buildCspHeader } from './csp';
+import { initServerSentry, sentryBrowserConfig } from './observability/sentry';
 import { resolveContainedPath } from './lib/path-containment';
 import { setServerPort } from './server-state';
 import { consumeExpiredRegisterSession, touchRegisterSession } from './services/register-session';
@@ -168,6 +169,8 @@ export function resolveStaticPage(frontendDir: string, reqPath: string): string 
 export function startServer(): Promise<void> {
   stopPromise = null;
   stopping = false;
+  // Error reports to Sentry when SENTRY_DSN is set (off otherwise).
+  initServerSentry();
   return new Promise((resolve, reject) => {
     startReject = reject;
     app = express();
@@ -230,6 +233,8 @@ export function startServer(): Promise<void> {
         training: process.env.FLO_DEMO_MODE === '1',
         version: process.env.npm_package_version || '2.4.7',
         timestamp: new Date().toISOString(),
+        // The till screens report their own errors with this (null when Sentry is off).
+        sentry: sentryBrowserConfig(),
       });
     });
 
