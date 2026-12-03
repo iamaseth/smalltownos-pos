@@ -57,3 +57,25 @@ export const STATUS_LABEL: Record<string, string> = {
 export function Pill({ className, children }: { className: string; children: React.ReactNode }) {
   return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap ${className}`}>{children}</span>;
 }
+
+/** "012 345 678" with country code "+855" → "+855 12 345 678"; numbers that already start with + are kept. */
+export function withCountryCode(number: string | null | undefined, countryCode: string | null | undefined): string {
+  const raw = (number ?? '').trim();
+  if (!raw) return '';
+  if (raw.startsWith('+')) return raw;
+  const code = (countryCode || '+855').trim();
+  return `${code} ${raw.replace(/^0+/, '')}`;
+}
+
+/**
+ * Where to open the vendor in Telegram: the @username when there is one, otherwise the
+ * Telegram number (stored in phone_2). Returns null when neither is set.
+ */
+export function telegramContact(v: { telegram: string | null; phone_2?: string | null; country_code: string | null }): { href: string; label: string } | null {
+  const handle = (v.telegram ?? '').trim().replace(/^@+/, '');
+  if (handle) return { href: `https://t.me/${encodeURIComponent(handle)}`, label: `@${handle}` };
+  const number = withCountryCode(v.phone_2, v.country_code);
+  const digits = number.replace(/\D/g, '');
+  if (digits.length < 8) return null;
+  return { href: `https://t.me/+${digits}`, label: number };
+}

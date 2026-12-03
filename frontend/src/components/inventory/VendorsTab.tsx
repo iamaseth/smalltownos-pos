@@ -137,9 +137,9 @@ export function VendorFields({ value, onChange, showTerms = false }: { value: Ve
           {COUNTRY_CODES.map(([code, country]) => <option key={code} value={code}>{code} {country}</option>)}
         </select>
       </label>
-      {field('telegram', 'Telegram username', '@username')}
-      {field('phone', 'Phone', '012 345 678')}
-      {field('phone_2', 'Phone 2')}
+      {field('telegram', 'Telegram username (if they have one)', '@username')}
+      {field('phone_2', 'Telegram number', '+855 12 345 678')}
+      {field('phone', 'Phone', '+855 12 345 678')}
       {field('email', 'Email')}
       {field('address', 'Address')}
       {showTerms && (
