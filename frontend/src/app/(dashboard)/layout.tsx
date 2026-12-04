@@ -13,12 +13,30 @@ import { useRegisterAccess } from '@/hooks/useRegisterAccess';
 import RegisterLockScreen from '@/components/pos/RegisterLockScreen';
 import { useAuthStore } from '@/store/auth';
 import { RegisterOperatorProvider } from '@/hooks/register-operator-context';
+import { usePosViewStore } from '@/store/pos-view';
+import { useEffect, useSyncExternalStore } from 'react';
+
+// Phones (under 768px) never show the full menu on the POS.
+const PHONE_QUERY = '(max-width: 767px)';
+const subscribePhone = (onChange: () => void) => {
+  const query = window.matchMedia(PHONE_QUERY);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+};
+const getPhone = () => window.matchMedia(PHONE_QUERY).matches;
+const getServerPhone = () => false;
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const normalizedPath = pathname?.replace(/\/+$/, '') || '/';
   const isPos = normalizedPath === '/pos' || normalizedPath === '/kds';
   const isSettings = normalizedPath === '/settings';
+  // Full view: on the POS only (always on phones), hide the left menu, the phone menu bar and the status bar.
+  const fullViewSaved = usePosViewStore((s) => s.fullView);
+  const loadFullView = usePosViewStore((s) => s.loadFullView);
+  useEffect(() => { loadFullView(); }, [loadFullView]);
+  const isPhone = useSyncExternalStore(subscribePhone, getPhone, getServerPhone);
+  const fullView = normalizedPath === '/pos' && (isPhone || fullViewSaved);
   // The staff PIN covers every page so one unlock lasts the shift until 5 idle minutes.
   // The kitchen display must never lock, or the kitchen loses sight of open tickets.
   const isRegister = normalizedPath !== '/kds';
@@ -37,15 +55,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <TitleBar />
         <TrainingBanner />
         <div className="flex min-h-0 flex-1 w-full overflow-hidden">
-          <AppSidebar />
+          {!fullView && <AppSidebar />}
           <SidebarInset className="h-full min-h-0 overflow-hidden flex flex-col">
             {/* Mobile-only app bar: below md the sidebar renders as a Sheet with
                 no opener, so expose the trigger here (Refs #241). */}
-            <div className="md:hidden flex items-center px-2 py-1.5 border-b border-border bg-card shrink-0">
+            {!fullView && <div className="md:hidden flex items-center px-2 py-1.5 border-b border-border bg-card shrink-0">
               <SidebarTrigger className="size-8" aria-label="Open navigation" />
-            </div>
+            </div>}
             {!isPos && <GlobalNotifications />}
-            <div className={isPos
+            <div className={fullView
+              ? 'flex-1 min-h-0 flex flex-col overflow-hidden p-0 sm:p-2'
+              : isPos
               ? 'flex-1 min-h-0 flex flex-col overflow-hidden p-4'
               : isSettings
               ? 'flex-1 min-h-0 p-4 overflow-auto md:overflow-hidden min-w-0'
@@ -53,7 +73,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             }>
               <RegisterOperatorProvider value={operatorInfo}>{children}</RegisterOperatorProvider>
             </div>
-            <StatusBar showUpdateBadge={false} />
+            {!fullView && <StatusBar showUpdateBadge={false} />}
           </SidebarInset>
           {/* On the POS the staff chip lives in the top bar; other pages get a small corner chip. */}
           {isRegister && normalizedPath !== '/pos' && registerAccess.operator && (

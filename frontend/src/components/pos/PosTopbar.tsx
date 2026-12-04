@@ -8,7 +8,7 @@ import CustomerSearch from './CustomerSearch';
 import { useCartStore } from '@/store/cart';
 import { useAuthStore } from '@/store/auth';
 import { usePosSettingsStore } from '@/store/pos-settings';
-import { Banknote, LayoutGrid, Maximize2, Minimize2, LockOpen, Lock, Menu, ChevronDown, UserRound, LogOut, ArrowUpDown, Image as ImageIcon, Zap, Check, Search, Printer, TrendingUp } from 'lucide-react';
+import { Banknote, LayoutGrid, Maximize2, Minimize2, LockOpen, Lock, Menu, ChevronDown, UserRound, LogOut, ArrowUpDown, Image as ImageIcon, Zap, Check, Search, Printer, TrendingUp, Expand, PanelLeft } from 'lucide-react';
 import { usePosViewStore } from '@/store/pos-view';
 import { useRegisterOperator } from '@/hooks/register-operator-context';
 import type { Table } from '@/lib/types';
@@ -51,7 +51,16 @@ export default function PosTopbar({ tables, onShowTablePicker, onShowCashMovemen
   return (
     <div className="pos-reference-font relative flex shrink-0 items-center justify-between gap-3 border-b border-[#1e293b] bg-[#0d1527] px-3 py-1.5 text-slate-100">
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <SidebarTrigger className="hidden size-9 shrink-0 md:inline-flex" aria-label="Show or hide menu" />
+        {view.fullView ? (
+          /* Full view hides the left menu; this brings it back (not on phones, which always use full view). */
+          <button type="button" onClick={() => view.setFullView(false)} aria-label="Show menu" title="Show menu"
+            data-testid="pos-exit-full-view"
+            className="hidden size-10 shrink-0 items-center justify-center rounded-lg border md:flex border-[#1e293b] bg-[#182234] hover:bg-[#243149]">
+            <PanelLeft size={20} />
+          </button>
+        ) : (
+          <SidebarTrigger className="hidden size-9 shrink-0 md:inline-flex" aria-label="Show or hide menu" />
+        )}
         {operator ? (
           /* Staff signed in by PIN: name chip with Switch staff + shift actions. */
           <div className="relative shrink-0">
@@ -135,6 +144,10 @@ export default function PosTopbar({ tables, onShowTablePicker, onShowCashMovemen
             </div>
             <div className="border-t border-slate-700 pt-2"><PrinterStatus /></div>
             <button type="button" onClick={() => {setActionsOpen(false);setPrinterOpen(true);}} className="flex w-full items-center gap-2 rounded-lg p-2 text-start text-sm hover:bg-slate-700"><Printer size={16}/>Printer settings</button>
+            <button type="button" data-testid="pos-toggle-full-view" onClick={() => {setActionsOpen(false);view.setFullView(!view.fullView);}} className="hidden md:flex w-full items-center gap-2 rounded-lg p-2 text-start text-sm hover:bg-slate-700">
+              {view.fullView ? <PanelLeft size={16}/> : <Expand size={16}/>}
+              {view.fullView ? 'Show menu' : 'Full view (hide menu)'}
+            </button>
             <button type="button" onClick={() => {setActionsOpen(false);onToggleFullscreen();}} className="flex w-full items-center gap-2 rounded-lg p-2 text-start text-sm hover:bg-slate-700">
               {fullscreen ? <Minimize2 size={16}/> : <Maximize2 size={16}/>}
               {fullscreen ? t('exitFullscreen') : t('enterFullscreen')}
