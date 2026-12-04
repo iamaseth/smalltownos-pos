@@ -235,23 +235,15 @@ test('Dashboard, POS, and orders screens render LTR in English and RTL in Persia
     await assertNoHorizontalOverflow(page, 'customer-display screen');
     await captureScreenshot(page, 'customer-display-rtl-fa.png');
 
-    // ── Mobile layout & SidebarTrigger on Persian dashboard ─────────────────
+    // ── Phones are POS-only: the dashboard sends them to the POS, with no menu ──
     await page.setViewportSize({ width: 375, height: 667 });
     await page.goto(`${BASE}/dashboard`);
+    await page.waitForURL('**/pos/**', { timeout: 20000 });
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
-    const mobileTrigger = page.locator('button[aria-label="Open navigation"]');
-    await expect(mobileTrigger).toBeVisible();
-    await captureScreenshot(page, 'mobile-dashboard-appbar-rtl-fa.png');
-
-    await mobileTrigger.click();
-    const sheetContent = page.locator('[data-mobile="true"]');
-    await expect(sheetContent).toBeVisible();
-    const sheetBox = await sheetContent.boundingBox();
-    expect(sheetBox).not.toBeNull();
-    // In RTL, side="left" (inline-start) is pinned to the right edge.
-    expect(sheetBox!.x + sheetBox!.width).toBeGreaterThan(360);
-    await captureScreenshot(page, 'mobile-sidebar-sheet-rtl-fa.png');
-    await page.keyboard.press('Escape');
+    await expect(page.locator('button[aria-label="Open navigation"]')).toHaveCount(0);
+    await expect(page.getByTestId('pos-product-grid')).toBeVisible();
+    await assertNoHorizontalOverflow(page, 'phone POS screen');
+    await captureScreenshot(page, 'mobile-pos-full-view-rtl-fa.png');
 
     // Restore desktop viewport
     await page.setViewportSize({ width: 1280, height: 720 });

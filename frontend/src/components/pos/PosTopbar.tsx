@@ -49,7 +49,7 @@ export default function PosTopbar({ tables, onShowTablePicker, onShowCashMovemen
   const showTableBtn = isRestaurant && cart.orderType === 'dine_in' && tablesRequired;
 
   return (
-    <div className="pos-reference-font relative flex shrink-0 items-center justify-between gap-3 border-b border-[#1e293b] bg-[#0d1527] px-3 py-1.5 text-slate-100">
+    <div className="pos-reference-font relative flex shrink-0 items-center justify-between gap-2 border-b border-[#1e293b] bg-[#0d1527] px-2 py-1 md:gap-3 md:px-3 md:py-1.5 text-slate-100">
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {view.fullView ? (
           /* Full view hides the left menu; this brings it back (not on phones, which always use full view). */
@@ -67,13 +67,13 @@ export default function PosTopbar({ tables, onShowTablePicker, onShowCashMovemen
             <button type="button" onClick={() => setStaffOpen(v => !v)} aria-expanded={staffOpen}
               aria-label={`Signed in as ${operator.name}. Staff menu`}
               style={{ backgroundColor: '#EAF3DE', borderColor: '#3B6D11', color: '#27500A' }}
-              className="flex h-10 max-w-64 items-center gap-1.5 rounded-lg border px-3 text-sm font-bold">
-              <UserRound size={18} className="shrink-0" />
-              <span className="truncate">Logged in: {operator.name}</span>
+              className="flex h-9 max-w-[8rem] items-center gap-1 rounded-lg border px-2 text-sm font-bold md:h-10 md:max-w-64 md:gap-1.5 md:px-3">
+              <UserRound size={18} className="hidden shrink-0 md:block" />
+              <span className="truncate"><span className="hidden md:inline">Logged in: </span>{operator.name}</span>
               {canUseShift && (shiftHasOpenSession
-                ? <Lock size={12} className="shrink-0" aria-label="Shift open" />
-                : <LockOpen size={12} className="shrink-0 text-amber-600" aria-label="No shift open" />)}
-              <ChevronDown size={14} className="shrink-0" />
+                ? <Lock size={12} className="hidden shrink-0 md:block" aria-label="Shift open" />
+                : <LockOpen size={12} className="hidden shrink-0 text-amber-600 md:block" aria-label="No shift open" />)}
+              <ChevronDown size={14} className="shrink-0 opacity-70" />
             </button>
             {staffOpen && <>
               <button type="button" className="fixed inset-0 z-40 cursor-default" aria-label="Close staff menu" onClick={() => setStaffOpen(false)} />
@@ -101,9 +101,9 @@ export default function PosTopbar({ tables, onShowTablePicker, onShowCashMovemen
           </div>
         ) : <>
           <span style={user ? { backgroundColor: '#EAF3DE', borderColor: '#3B6D11', color: '#27500A' } : { backgroundColor: '#FAEEDA', borderColor: '#BA7517', color: '#633806' }}
-            className="flex h-10 max-w-64 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-sm font-bold">
-            {user ? <UserRound size={18} className="shrink-0" /> : <Lock size={18} className="shrink-0" />}
-            <span className="truncate">{user ? `Logged in: ${user.name}` : 'POS locked'}</span>
+            className="flex h-9 max-w-[8rem] shrink-0 items-center gap-1 rounded-lg border px-2 text-sm font-bold md:h-10 md:max-w-64 md:gap-1.5 md:px-3">
+            {user ? <UserRound size={18} className="hidden shrink-0 md:block" /> : <Lock size={18} className="shrink-0" />}
+            <span className="truncate">{user ? <><span className="hidden md:inline">Logged in: </span>{user.name}</> : 'POS locked'}</span>
           </span>
           {canUseShift && <button type="button" disabled={shiftLoading} title={shiftError||undefined} onClick={openCashScreen} className="hidden md:flex items-center gap-2 rounded-lg border border-[#1e293b] bg-[#182234] px-2 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-[#243149] disabled:opacity-50">
           {shiftHasOpenSession ? <Lock size={15} className="text-emerald-400" /> : <LockOpen size={15} className="text-amber-400" />}
@@ -111,14 +111,16 @@ export default function PosTopbar({ tables, onShowTablePicker, onShowCashMovemen
         </button>}
         </>}
       </div>
-      <div className="flex items-center gap-2">
+      {/* Right side never shrinks, so search and ☰ always stay on screen. */}
+      <div className="flex shrink-0 items-center gap-1.5 md:gap-2">
         <button type="button" onClick={onOpenSearch} aria-label="Search menu" data-testid="pos-open-search"
           className="flex size-10 items-center justify-center rounded-lg border border-[#1e293b] bg-[#182234] hover:bg-[#243149]"><Search size={20} /></button>
         <PrintCenter open={printerOpen} onOpenChange={setPrinterOpen} />
         <div className="relative">
         <button type="button" onClick={() => setActionsOpen(v => !v)} aria-expanded={actionsOpen}
-          aria-label="Cashier actions" className="flex items-center gap-2 rounded-lg border border-[#1e293b] bg-[#182234] px-2 py-1.5 text-[11px] font-semibold hover:bg-[#243149]">
-          <Menu size={16}/> Actions <ChevronDown size={13} className="text-slate-400" />
+          aria-label="Cashier actions" className="flex size-10 items-center justify-center gap-2 rounded-lg border border-[#1e293b] bg-[#182234] text-[11px] font-semibold hover:bg-[#243149] md:size-auto md:px-2 md:py-1.5">
+          {/* Phones: just the ☰ icon. */}
+          <Menu size={20}/><span className="hidden md:inline">Actions</span><ChevronDown size={13} className="hidden text-slate-400 md:inline" />
         </button>
         {actionsOpen && <>
           <button type="button" className="fixed inset-0 z-40 cursor-default" aria-label="Close cashier actions" onClick={() => setActionsOpen(false)} />

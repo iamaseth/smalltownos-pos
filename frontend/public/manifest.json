@@ -2,7 +2,7 @@
   "name": "BackStreet Riverside POS",
   "short_name": "BackStreet POS",
   "description": "BackStreet Riverside restaurant point of sale",
-  "start_url": "/dashboard",
+  "start_url": "/pos",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#3248FF",

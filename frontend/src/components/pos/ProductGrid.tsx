@@ -371,7 +371,7 @@ export default function ProductGrid({
   });
 
   const searchPill = searchOpen && (
-    <div data-testid="pos-search-pill" className="flex h-12 shrink-0 items-center gap-1.5 rounded-xl border-2 border-blue-500 bg-card ps-2.5 pe-1 text-foreground">
+    <div data-testid="pos-search-pill" className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border-2 border-blue-500 bg-card ps-2 pe-1 text-foreground md:h-12 md:rounded-xl md:ps-2.5">
       <Search size={16} className="shrink-0 text-muted-foreground" />
       <input
         ref={searchInputRef}
@@ -406,7 +406,8 @@ export default function ProductGrid({
             {showMenuPhotos ? 'Compact cards' : 'Show photos'}
           </button>}
         </div>
-        <nav aria-label="Menu categories" className="flex flex-wrap gap-1.5 py-0.5 mb-1">
+        {/* Phones: small chips that wrap onto 2–3 slim rows, so every category stays in view. */}
+        <nav aria-label="Menu categories" className="flex flex-wrap gap-1 py-0.5 mb-1 md:gap-1.5">
           {searchPill}
           {(() => {
             // ALL: every item, most popular first (the menu opens here). Replaces the old FAV button.
@@ -414,8 +415,8 @@ export default function ProductGrid({
             const t = pastelTone('#334155');
             return <button type="button" aria-pressed={allOn} data-testid="menu-all"
               onClick={() => { closeSearch(); setFavoritesOnly(false); setSelectedCategory(null); setSelectedSubcategory(null); setArranging(false); }}
-              className="inline-flex h-12 flex-auto items-center justify-center gap-1.5 rounded-xl border-2 px-3 text-base font-extrabold uppercase transition-transform active:scale-95"
-              style={{ borderColor: t.edge, backgroundColor: allOn ? t.edge : t.soft, color: allOn ? '#ffffff' : t.ink }}><span aria-hidden="true" className="text-xl leading-none">▦</span>ALL</button>;
+              className="inline-flex h-8 flex-auto items-center justify-center gap-1 whitespace-nowrap rounded-lg border-2 md:h-12 md:gap-1.5 md:rounded-xl px-2 text-[11px] font-extrabold uppercase md:px-3 md:text-base transition-transform active:scale-95"
+              style={{ borderColor: t.edge, backgroundColor: allOn ? t.edge : t.soft, color: allOn ? '#ffffff' : t.ink }}><span aria-hidden="true" className="text-sm leading-none md:text-xl">▦</span>ALL</button>;
           })()}
           {visibleCategories.map(cat => {
             const selected = !favoritesOnly && selectedCategory === cat.id && scoped;
@@ -428,13 +429,13 @@ export default function ProductGrid({
                 if (searching) setSearchScoped(!selected);
                 setArranging(false);
               }}
-              className={`inline-flex h-12 flex-auto items-center justify-center gap-1.5 rounded-xl border-2 px-3 text-base font-extrabold uppercase transition-[filter,transform] active:scale-95 ${selected ? 'shadow-md' : 'hover:brightness-95'}`}
-              style={{ borderColor: tone.edge, backgroundColor: selected ? tone.edge : tone.soft, color: selected ? '#ffffff' : tone.ink }}><span aria-hidden="true" className="text-xl leading-none">{cat.icon || '▦'}</span>{cat.name}</button>;
+              className={`inline-flex h-8 flex-auto items-center justify-center gap-1 whitespace-nowrap rounded-lg border-2 md:h-12 md:gap-1.5 md:rounded-xl px-2 text-[11px] font-extrabold uppercase md:px-3 md:text-base transition-[filter,transform] active:scale-95 ${selected ? 'shadow-md' : 'hover:brightness-95'}`}
+              style={{ borderColor: tone.edge, backgroundColor: selected ? tone.edge : tone.soft, color: selected ? '#ffffff' : tone.ink }}><span aria-hidden="true" className="text-sm leading-none md:text-xl">{cat.icon || '▦'}</span>{cat.name}</button>;
           })}
           {specialItems && onAddSpecial && (
             <button type="button" data-testid="menu-special" onClick={() => { closeSearch(); setArranging(false); setSpecialOpen(true); }}
-              className="inline-flex h-12 flex-auto items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-orange-400 px-3 text-base font-extrabold uppercase text-orange-200 transition-transform hover:bg-orange-950/40 active:scale-95">
-              <span aria-hidden="true" className="text-xl leading-none">+</span>Special
+              className="inline-flex h-8 flex-auto items-center justify-center gap-1 whitespace-nowrap rounded-lg border-2 md:h-12 md:gap-1.5 md:rounded-xl border-dashed border-orange-400 px-2 text-[11px] font-extrabold uppercase md:px-3 md:text-base text-orange-200 transition-transform hover:bg-orange-950/40 active:scale-95">
+              <span aria-hidden="true" className="text-sm leading-none md:text-xl">+</span>Special
             </button>
           )}
         </nav>
@@ -446,7 +447,7 @@ export default function ProductGrid({
               return <button key={name} type="button" aria-pressed={active}
                 onClick={() => { setSelectedSubcategory(name === 'All' ? null : name); setArranging(false); }}
                 style={tone ? { borderColor: tone.edge, backgroundColor: active ? tone.edge : tone.soft, color: active ? '#ffffff' : tone.ink } : undefined}
-                className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border-2 px-3 text-sm font-bold ${tone ? '' : active ? 'border-blue-500 bg-blue-600 text-white' : 'border-border bg-card text-foreground hover:bg-muted'}`}>
+                className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border-2 px-2.5 text-xs font-bold md:h-10 md:px-3 md:text-sm ${tone ? '' : active ? 'border-blue-500 bg-blue-600 text-white' : 'border-border bg-card text-foreground hover:bg-muted'}`}>
                 {tone?.icon && <span aria-hidden className="text-base leading-none">{tone.icon}</span>}{name}
               </button>;
             })}
@@ -480,7 +481,7 @@ export default function ProductGrid({
             )}
             </div>
           </div>}
-          <div className={`grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 ${catalogView === 'photo' ? 'gap-2' : 'gap-1.5'} pb-8`}>
+          <div className={`grid grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 ${catalogView === 'photo' ? 'gap-2' : 'gap-1.5'} pb-8`}>
           {displayed.map((product) => {
             const inCartQty = cartQuantities.get(product.id) || 0;
             const sub = productSub(product);
@@ -517,7 +518,7 @@ export default function ProductGrid({
                 {editingFavorites && (
                   <Star aria-hidden size={18} className={`pointer-events-none absolute bottom-2.5 end-2.5 z-[2] ${favorites.includes(String(product.id)) ? 'fill-amber-400 text-amber-400' : 'text-slate-400'}`} />
                 )}
-                <div className={`pointer-events-none relative z-[1] ${catalogView === 'photo' ? 'p-2 min-h-0' : 'p-3 min-h-[104px]'} flex flex-col flex-1 justify-start`}><div className="mb-1 flex items-start justify-between gap-1 pe-10 empty:hidden">
+                <div className={`pointer-events-none relative z-[1] ${catalogView === 'photo' ? 'p-2 min-h-0' : 'p-2 min-h-[76px] md:p-3 md:min-h-[104px]'} flex flex-col flex-1 justify-start`}><div className="mb-1 flex items-start justify-between gap-1 pe-10 empty:hidden">
                   <div>
                     {!!product.track_inventory && product.stock_quantity <= 0 ? (
                       <span className="rounded-full border border-rose-800 bg-slate-800 px-2 py-0.5 text-[9px] font-black uppercase text-rose-400">{t('outOfStock')}</span>
@@ -562,20 +563,20 @@ export default function ProductGrid({
                         <TagBadge tag={product.tags[0]} />
                       </span>
                     )}
-                    <span data-testid="pos-product-price" style={{ color: product.special_normal_price != null && product.special_show ? '#993C1D' : '#000000', backgroundColor: '#ffffff' }} className="absolute top-1.5 end-1.5 z-10 rounded-md px-1.5 py-0.5 text-base font-black leading-tight tabular-nums shadow-md">
+                    <span data-testid="pos-product-price" style={{ color: product.special_normal_price != null && product.special_show ? '#993C1D' : '#000000', backgroundColor: '#ffffff' }} className="absolute top-1 end-1 z-10 rounded-md px-1 py-0.5 text-xs font-black md:top-1.5 md:end-1.5 md:px-1.5 md:text-base leading-tight tabular-nums shadow-md">
                       {product.special_normal_price != null && product.special_show && <span className="me-1 text-[11px] font-bold line-through opacity-80">{fmt(product.special_normal_price)}</span>}
                       {fmt(Number(product.price))}
                     </span>
                   </div>
                 )}
 
-                <h3 className={`${catalogView === 'photo' ? 'text-sm leading-[1.2] line-clamp-2' : 'text-[18px] leading-[1.18] line-clamp-3'} font-extrabold tracking-[-0.01em] text-slate-100 break-words ${inCartQty > 0 && catalogView !== 'photo' ? 'pe-9' : ''}`}>{product.name}</h3>
+                <h3 className={`${catalogView === 'photo' ? 'text-xs leading-[1.2] line-clamp-2 md:text-sm' : 'text-sm leading-[1.18] line-clamp-3 md:text-[18px]'} font-extrabold tracking-[-0.01em] text-slate-100 break-words ${inCartQty > 0 && catalogView !== 'photo' ? 'pe-9' : ''}`}>{product.name}</h3>
                 {catalogView === 'photo' ? (
                   product.special_normal_price != null && product.special_show && <span className="truncate text-[11px] font-bold uppercase tracking-wide text-orange-600">{product.special_event}</span>
                 ) : product.special_normal_price != null && product.special_show ? (
                   <p className="mt-auto pt-1 tabular-nums"><span className="me-1.5 text-sm font-semibold text-slate-400 line-through">{fmt(product.special_normal_price)}</span><span className="text-[18px] font-extrabold text-orange-600">{fmt(Number(product.price))}</span><span className="block truncate text-[11px] font-bold uppercase tracking-wide text-orange-600">{product.special_event}</span></p>
                 ) : (
-                  <p className="mt-auto pt-1 text-[18px] font-extrabold text-blue-400 tabular-nums">{fmt(Number(product.price))}</p>
+                  <p className="mt-auto pt-1 text-sm font-extrabold text-blue-400 tabular-nums md:text-[18px]">{fmt(Number(product.price))}</p>
                 )}
                 </div>
               </div>
@@ -584,7 +585,7 @@ export default function ProductGrid({
           </div></>}
       </div>
       {selectedCategory && subcategoryNames.length > 0 && !favoritesOnly && scoped && (
-        <div className="relative flex shrink-0">
+        <div className="relative hidden shrink-0 md:flex">
           <button type="button" aria-label={subcategoriesOpen ? 'Hide subcategories' : 'Show subcategories'} aria-expanded={subcategoriesOpen}
             onClick={() => setSubcategoriesOpen(!subcategoriesOpen)}
             className="absolute start-0 top-1/2 z-10 flex h-24 w-9 -translate-x-full -translate-y-1/2 items-center justify-center rounded-s-xl bg-blue-600 text-white shadow-lg hover:bg-blue-500 rtl:translate-x-full">
