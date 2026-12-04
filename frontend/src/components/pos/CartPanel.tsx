@@ -1,10 +1,7 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
-import {
-  Plus, Minus, Trash2, Pause, X, StickyNote,
-  Users, MoreHorizontal, Printer, GitMerge, ArrowLeftRight, BadgePercent, CreditCard,
-} from 'lucide-react';
+import { Plus, Minus, Trash2, Pause, X, StickyNote, Users, MoreHorizontal, Printer, GitMerge, ArrowLeftRight, BadgePercent, CreditCard, UtensilsCrossed, ReceiptText, ShoppingBag, Layers } from 'lucide-react';
 import { cartLineTotal, useCartStore } from '@/store/cart';
 import { useHeldOrdersStore } from '@/store/held-orders';
 import { useAuthStore } from '@/store/auth';
@@ -175,36 +172,38 @@ export default function CartPanel({ tables, submitting, onPlaceOrder, destinatio
   const combinedSubtotal = savedSubtotal + total; // Informational only; tax and payments are calculated at checkout.
   const menuItem = 'flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-[15px] font-semibold hover:bg-[#243049] disabled:opacity-40';
   const iconButton = 'flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border-2 active:scale-95';
-  const destinationPrompt = 'flex h-11 w-full items-center justify-center rounded-xl border-2 border-dashed border-[#f5b942] text-[16px] font-bold text-[#f5b942]';
+  const destinationPrompt = 'flex h-9 w-full items-center justify-center rounded-xl border-2 border-dashed border-[#f5b942] text-[14px] font-bold text-[#f5b942] md:h-11 md:text-[16px]';
   return (
     <div className={isDrawer ? 'relative flex w-full flex-col bg-[#0f1729] text-[#e5e9f2]' : 'relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#0f1729] text-[#e5e9f2]'}>
       {/* Exact reference hierarchy: header, scrollable rows, notes, fixed totals and actions. */}
-      <div className="relative shrink-0 border-b border-[#243049] px-3 py-[10px]">
+      <div className="relative shrink-0 border-b border-[#243049] px-2 py-1.5 md:px-3 md:py-[10px]">
         <div className="flex items-center gap-2">
           <div role="group" aria-label="Order type" className="flex min-w-0 flex-1 overflow-hidden rounded-xl border-2 border-[#3d4f7c]">
             {([
-              ...(showTableOption ? [['table', 'Table', onSelectTable] as const] : []),
-              ['tab', 'Tab', onSelectTab] as const,
-              ['togo', 'To Go', onSelectToGo] as const,
-            ]).map(([key, label, onSelect], index) => {
+              ...(showTableOption ? [['table', 'Table', onSelectTable, UtensilsCrossed] as const] : []),
+              ['tab', 'Tab', onSelectTab, ReceiptText] as const,
+              ['togo', 'To Go', onSelectToGo, ShoppingBag] as const,
+            ]).map(([key, label, onSelect, Icon], index) => {
               const active = destination === key;
               return (
                 <button key={key} type="button" aria-pressed={active} onClick={() => { setMoreOpen(false); onSelect(); }}
-                  title={label}
-                  className={`flex h-11 min-w-0 flex-1 items-center justify-center whitespace-nowrap px-1 text-[14px] font-extrabold uppercase ${index > 0 ? 'border-s-2 border-[#3d4f7c]' : ''} ${active ? 'bg-[#2563eb] text-white' : 'bg-[#22325a] hover:bg-[#2b3d68]'}`}>
-                  {label}
+                  title={label} aria-label={label}
+                  className={`flex h-9 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap px-1 text-[11px] font-extrabold uppercase md:h-11 md:text-[14px] ${index > 0 ? 'border-s-2 border-[#3d4f7c]' : ''} ${active ? 'bg-[#2563eb] text-white' : 'bg-[#22325a] hover:bg-[#2b3d68]'}`}>
+                  {/* Phones: icon with a small word; tablets and tills: the word only. */}
+                  <Icon size={16} className="shrink-0 md:hidden" aria-hidden="true" />{label}
                 </button>
               );
             })}
           </div>
           {onShowTabs && (
             <button type="button" onClick={() => { setMoreOpen(false); onShowTabs(); }}
-              className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl border-2 border-[#3d4f7c] bg-[#22325a] px-3 text-[14px] font-extrabold">
-              Open ({openTabCount})
+              aria-label={`Open tables and tabs (${openTabCount})`} title="Open tables and tabs"
+              className="flex h-9 shrink-0 items-center gap-1 rounded-xl border-2 border-[#3d4f7c] bg-[#22325a] px-2 text-[13px] font-extrabold md:h-11 md:gap-1.5 md:px-3 md:text-[14px]">
+              <Layers size={16} className="md:hidden" aria-hidden="true" /><span className="hidden md:inline">Open (</span>{openTabCount}<span className="hidden md:inline">)</span>
             </button>
           )}
         </div>
-        <div className="mt-2 flex min-h-11 items-center justify-between gap-2 text-[15px]">
+        <div className="mt-1.5 flex min-h-9 items-center justify-between gap-2 text-[14px] md:mt-2 md:min-h-11 md:text-[15px]">
           {destination === 'table' && (cart.tableId ? (
             <>
               <button type="button" onClick={onSelectTable} className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 text-start" title="Change table">
@@ -254,9 +253,9 @@ export default function CartPanel({ tables, submitting, onPlaceOrder, destinatio
               const line = (
                 <>
                   <div className="flex items-baseline gap-2 leading-tight">
-                    <span className="shrink-0 text-[18px] font-black tabular-nums">{item.quantity}×</span>
-                    <span className="min-w-0 flex-1 break-words text-[17px] font-extrabold" title={item.product.name}>{item.product.name}</span>
-                    <span className="shrink-0 text-[17px] font-extrabold tabular-nums">{fmt(cartLineTotal(item))}</span>
+                    <span className="shrink-0 text-[15px] font-black tabular-nums md:text-[18px]">{item.quantity}×</span>
+                    <span className="min-w-0 flex-1 break-words text-[15px] font-extrabold md:text-[17px]" title={item.product.name}>{item.product.name}</span>
+                    <span className="shrink-0 text-[15px] font-extrabold tabular-nums md:text-[17px]">{fmt(cartLineTotal(item))}</span>
                   </div>
                   {item.addons.map(a => <div key={a.id} className="mt-0.5 ps-7 text-[14px] leading-[1.3] text-[#8f9bb8]">+ {a.name}{(a.quantity || 1)>1 ? ' ×'+a.quantity : ''}{Number(a.price)>0 ? ' ('+fmt(Number(a.price)*(a.quantity||1))+')' : ''}</div>)}
                   {item.special_instructions && <div className="mt-0.5 ps-7 text-[14px] font-semibold leading-[1.3] text-[#8f9bb8]">{item.special_instructions}</div>}
@@ -271,14 +270,14 @@ export default function CartPanel({ tables, submitting, onPlaceOrder, destinatio
           </div>
         ))}
       </div>
-      <div className="shrink-0 border-t-2 border-[#243049] px-3 pb-3 pt-2">
+      <div className="shrink-0 border-t-2 border-[#243049] px-2 pb-2 pt-1.5 md:px-3 md:pb-3 md:pt-2">
         {cart.orderNotes && (
           <button type="button" onClick={() => { setMoreOpen(true); setEditingNote(true); }} className="mb-1.5 block w-full truncate text-start text-[14px] font-semibold text-[#8f9bb8]" title="Edit order note">
             Note: {cart.orderNotes}
           </button>
         )}
         {existingOrder && <div className="flex justify-between text-[14px] font-semibold text-[#8f9bb8]"><span>Already on the bill</span><span className="tabular-nums">{fmt(savedSubtotal)}</span></div>}
-        <div className="flex items-baseline justify-between gap-2 pb-2 text-[26px] font-black leading-tight" data-testid="cart-total"><span>Total</span><span className="tabular-nums">{fmt(existingOrder ? combinedSubtotal : total)}</span></div>
+        <div className="flex items-baseline justify-between gap-2 pb-1.5 text-[21px] font-black leading-tight md:pb-2 md:text-[26px]" data-testid="cart-total"><span>Total</span><span className="tabular-nums">{fmt(existingOrder ? combinedSubtotal : total)}</span></div>
         {(() => {
           const empty = submitting || cart.items.length === 0;
           const side = 'flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border-2 border-[#3d4f7c] bg-[#22325a] text-white disabled:opacity-40';
