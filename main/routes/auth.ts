@@ -15,6 +15,7 @@ import { normalizeOptionalPhone } from '../lib/phone';
 import { isSupportedCurrencyCode } from '../../shared/currencies';
 import { OPERATIONAL_ROLES } from '../../shared/role-permissions';
 import { effectivePermissionRevision, resolveEffectivePermissions } from '../services/authorization';
+import { phoneLinkProblem } from '../services/phone-access';
 
 const router = Router();
 
@@ -43,7 +44,7 @@ export { getJWTSecret, clearJWTSecretCache } from '../security/jwt-secret';
 export { seedSetupProfile, ENGLISH_IDENTICAL_SEED_LANGUAGES } from '../setup/seed-data';
 
 /** Build synthetic tenant object from local settings for frontend routing. */
-function buildLocalTenant(db: ReturnType<typeof getDatabase>, userId: string, userRole: string) {
+export function buildLocalTenant(db: ReturnType<typeof getDatabase>, userId: string, userRole: string) {
   const rows = db.prepare('SELECT key, value FROM settings').all() as { key: string; value: string }[];
   const s: Record<string, string> = Object.fromEntries(rows.map(r => [r.key, r.value]));
 
@@ -310,6 +311,8 @@ router.post('/tenants/select', (req: Request, res: Response) => {
       return res.status(401).json({ error: 'Invalid token' });
     }
     const decoded = jwt.verify(token, getJWTSecret()) as any;
+    // A staff phone's login can't be swapped for a normal one.
+    if (decoded.phoneLink) return res.status(403).json({ error: 'Not available on a phone', code: 'phone_not_allowed' });
 
     const db = getDatabase();
     const user = db.prepare('SELECT id, name, email, role, is_active, tokens_valid_after FROM users WHERE id = ?').get(decoded.userId) as any;
@@ -369,6 +372,8 @@ router.post('/refresh', (req: Request, res: Response) => {
       return res.status(401).json({ error: 'Invalid token' });
     }
     const decoded = jwt.verify(token, getJWTSecret()) as any;
+    // A staff phone's login can't be swapped for a normal one.
+    if (decoded.phoneLink) return res.status(403).json({ error: 'Not available on a phone', code: 'phone_not_allowed' });
 
     // Without this, a token minted before a password/PIN change (#173) could
     // keep refreshing itself into new tokens forever, bypassing revocation entirely.
@@ -409,6 +414,10 @@ router.get('/me', (req: Request, res: Response) => {
       return res.status(401).json({ error: 'Invalid token' });
     }
     const decoded = jwt.verify(token, getJWTSecret()) as any;
+    if (decoded.phoneLink) {
+      const problem = phoneLinkProblem(decoded.phoneLink, req.ip || req.socket.remoteAddress);
+      if (problem) return res.status(problem.statusCode).json({ error: problem.message, code: problem.code });
+    }
 
     const db = getDatabase();
     const user = db.prepare('SELECT id, name, email, role, is_active, tokens_valid_after FROM users WHERE id = ?').get(decoded.userId) as any;
@@ -444,6 +453,7 @@ router.post('/password/change', authRateLimit(), (req: Request, res: Response) =
       return res.status(401).json({ error: 'Invalid token' });
     }
     const decoded = jwt.verify(token, getJWTSecret()) as any;
+    if (decoded.phoneLink) return res.status(403).json({ error: 'Not available on a phone', code: 'phone_not_allowed' });
 
     const db = getDatabase();
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(decoded.userId) as any;

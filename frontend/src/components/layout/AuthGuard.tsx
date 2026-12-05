@@ -8,6 +8,7 @@ import api from '@/lib/api';
 import { showPrintLanguageLoadErrorsToast } from '@/lib/printer/warnings-toast';
 import { tenantCan } from '@/lib/permissions';
 import type { Tenant } from '@/lib/types';
+import { isPhoneLinked } from '@/lib/phone-mode';
 
 export function getLandingPage(tenant?: Tenant | null): string {
   const candidates = [
@@ -24,7 +25,7 @@ export function getLandingPage(tenant?: Tenant | null): string {
   return candidates.find(([permission]) => tenantCan(tenant, permission))?.[1] ?? '/auth/login';
 }
 
-const PUBLIC_PATHS = ['/kds', '/kds-standalone', '/server-standalone', '/receipt-upload', '/vendor-order', '/auth/login', '/auth/register', '/auth/recover', '/setup'];
+const PUBLIC_PATHS = ['/phone', '/kds', '/kds-standalone', '/server-standalone', '/receipt-upload', '/vendor-order', '/auth/login', '/auth/register', '/auth/recover', '/setup'];
 
 const PAGE_PERMISSIONS = [
   ['/pos', 'pos.use'],
@@ -112,7 +113,8 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
 
     // Auth loaded + setup status known + not on public path
     if (!user) {
-      router.push('/auth/login');
+      // A staff phone (QR card) goes back to its own screen, never to the email login.
+      router.push(isPhoneLinked() ? '/phone/' : '/auth/login');
     } else if (!currentTenant) {
       router.push('/auth/login?select_tenant=true');
     } else {
