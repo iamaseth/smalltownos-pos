@@ -526,9 +526,20 @@ router.patch('/:id/status', requirePermission('tables.manage'), (req: Request, r
     }
 
     const db = getDatabase();
-    const table = db.prepare('SELECT * FROM tables WHERE id = ?').get(req.params.id);
+    const table = db.prepare('SELECT * FROM tables WHERE id = ?').get(req.params.id) as { number?: string } | undefined;
     if (!table) {
       return res.status(404).json({ error: 'Table not found' });
+    }
+    // BackStreet: a table with an open order stays occupied. Setting it free, cleaning or
+    // reserved used to hide its order from the POS and let new guests be seated on top of it.
+    if (status !== 'occupied') {
+      const open = db.prepare(`SELECT order_number FROM orders WHERE table_id = ? AND ${ACTIVE_ORDER_STATUS_SQL} ORDER BY created_at LIMIT 1`).get(req.params.id) as { order_number: string } | undefined;
+      if (open) {
+        return res.status(409).json({
+          error: `Table ${table.number ?? ''} has an open order (#${String(open.order_number).split('-').pop()}). Pay, move or void it first.`,
+          code: 'table_has_open_order',
+        });
+      }
     }
 
     if (normalizedReservationCustomerId) {

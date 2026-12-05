@@ -133,6 +133,11 @@ async function main() {
 
   seedTable(db, 'tbl-252-1', 1, 4);
   seedTable(db, 'tbl-252-2', 2, 2);
+  // One open order per table (BackStreet): each still-open order below gets its own table.
+  seedTable(db, 'tbl-252-3', 3, 4);
+  seedTable(db, 'tbl-252-4', 4, 4);
+  seedTable(db, 'tbl-252-5', 5, 4);
+  seedTable(db, 'tbl-252-6', 6, 4);
 
   const { orderRoutes } = require('../main/routes/orders');
   const { orderItemRoutes } = require('../main/routes/order-items');
@@ -409,7 +414,7 @@ async function main() {
       headers: authHeader,
       body: {
         type: 'dine_in',
-        table_id: 'tbl-252-2',
+        table_id: 'tbl-252-3',
         items: [
           { product_id: 'prod-track-1', quantity: 1 },
           { product_id: 'prod-track-2', quantity: 1 },
@@ -522,7 +527,7 @@ async function main() {
       headers: authHeader,
       body: {
         type: 'dine_in',
-        table_id: 'tbl-252-1',
+        table_id: 'tbl-252-4',
         items: [
           { product_id: 'prod-track-1', quantity: 1 },
           { product_id: 'prod-track-2', quantity: 1 },
@@ -722,7 +727,7 @@ async function main() {
       headers: authHeader,
       body: {
         type: 'dine_in',
-        table_id: 'tbl-252-1',
+        table_id: 'tbl-252-5',
         items: [{ product_id: 'prod-track-2', quantity: 1 }],
       },
     });
@@ -754,7 +759,7 @@ async function main() {
     const orderConc = await api(baseUrl, '/api/orders', {
       method: 'POST',
       headers: authHeader,
-      body: { type: 'dine_in', table_id: 'tbl-252-2', items: [{ product_id: 'prod-concurrent', quantity: 2 }] },
+      body: { type: 'dine_in', table_id: 'tbl-252-6', items: [{ product_id: 'prod-concurrent', quantity: 2 }] },
     });
     const concOrderId = orderConc.data.order.id;
 
