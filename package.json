@@ -340,6 +340,7 @@
   },
   "dependencies": {
     "@point-of-sale/codepage-encoder": "3.0.2",
+    "@sentry/node": "^11.23.0",
     "@whiskeysockets/baileys": "^7.0.0-rc14",
     "bcryptjs": "^3.0.3",
     "better-sqlite3": "^13.0.3",
