@@ -175,7 +175,10 @@ export default function POSPage() {
   const refreshOpenTabs = useCallback(async () => {
     try {
       const { data } = await api.get('/orders', { params: { status: 'pending,preparing,ready,served', per_page: 500 } });
-      setOpenTabs(((data.orders || []) as Order[]).filter((o) => !o.table_id && o.tab_name));
+      // Named tabs, plus To Go orders sent to the kitchen before paying: without this they
+      // vanished from the POS and staff re-rang them (e.g. #0002 → #0003), leaving a duplicate.
+      const settled = (o: Order) => ['paid', 'refunded', 'partially_refunded'].includes(String(o.bill?.payment_status ?? ''));
+      setOpenTabs(((data.orders || []) as Order[]).filter((o) => !o.table_id && (o.tab_name || (o.type === 'takeaway' && !settled(o)))));
       setTabsNow(Date.now());
     } catch { /* the tab list is optional */ }
   }, []);
@@ -1211,7 +1214,9 @@ export default function POSPage() {
     cart.setTabName(order.tab_name || '');
     setPendingOrder(order);
     setShowOpenTabs(false);
-    toast.success(`Adding to tab: ${order.tab_name}. Pick items, then tap Add to tab.`);
+    toast.success(order.tab_name
+      ? `Adding to tab: ${order.tab_name}. Pick items, then tap Add to tab.`
+      : `Adding to To Go #${String(order.order_number).split('-').pop()}. Pick items, then send them.`);
   };
 
   const handlePayTab = async (order: Order) => {
