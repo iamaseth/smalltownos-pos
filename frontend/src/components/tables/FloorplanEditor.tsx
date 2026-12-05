@@ -697,8 +697,10 @@ export default function FloorplanEditor({ mode, canManage = false, tables, order
       toast.success(t(TABLE_STATUS_LABEL_KEYS[status]), { position: 'top-center' });
       setActionTable(null);
       onSaved?.();
-    } catch {
-      toast.error(t('tableUpdateFailed'), { position: 'top-center' });
+    } catch (error) {
+      // A table with an open order can't be freed: show why (pay, move or void it first).
+      const data = (error as { response?: { data?: { code?: string; error?: string } } })?.response?.data;
+      toast.error(data?.code === 'table_has_open_order' && data.error ? data.error : t('tableUpdateFailed'), { position: 'top-center' });
     }
   };
 
