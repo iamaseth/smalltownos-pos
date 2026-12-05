@@ -146,8 +146,10 @@ router.post('/unlock', pinLimiter, async (req: Request, res: Response) => {
     const sessionId = randomUUID();
     createRegisterSession(sessionId, matched.id);
     recordAccessEvent(req, 'unlock', matched.id, sessionId);
+    // A staff phone keeps its phone limits (shift, network, POS only) after the waiter's PIN.
+    const phoneLink = (req as Request & { user?: { phoneLink?: string } }).user?.phoneLink;
     const accessToken = jwt.sign(
-      { userId: matched.id, email: null, role: matched.role, tenantId: 1, registerSession: true, jti: sessionId },
+      { userId: matched.id, email: null, role: matched.role, tenantId: 1, registerSession: true, jti: sessionId, ...(phoneLink ? { phoneLink } : {}) },
       getJWTSecret(),
       { expiresIn: '8h' },
     );

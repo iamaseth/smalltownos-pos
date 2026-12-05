@@ -23,6 +23,7 @@ import { initServerSentry, sentryBrowserConfig } from './observability/sentry';
 import { resolveContainedPath } from './lib/path-containment';
 import { setServerPort } from './server-state';
 import { consumeExpiredRegisterSession, touchRegisterSession } from './services/register-session';
+import { noteTillAddress, phoneLinkProblem, phoneRequestProblem } from './services/phone-access';
 export { getServerPort, getLocalIP, getAllLocalIPs } from './server-state';
 
 let server: http.Server | null = null;
@@ -48,6 +49,8 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
   // Matched exactly (not by prefix) so a lookalike path can't skip auth.
   // Phone receipt upload: the signed QR link in the body/query is the credential (see receipt-upload.ts).
   if (req.method === 'GET' && req.path === '/api/receipt-upload/info') { next(); return; }
+  // BackStreet staff phones: the QR card key (and the cashier's PIN) in the body is the credential (see phone-access.ts).
+  if (req.method === 'POST' && (req.path === '/api/phone-access/check' || req.path === '/api/phone-access/approve')) { next(); return; }
   if (req.method === 'POST' && (req.path === '/api/receipt-upload' || req.path === '/api/receipt-upload/')) { next(); return; }
   // BackStreet Register iPad: a device token, not a staff login. routes/mini.ts checks it on every request.
   if (req.path === '/api/mini' || req.path.startsWith('/api/mini/')) { next(); return; }
@@ -86,6 +89,20 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
       }
       res.status(401).json({ error: 'Register session expired. Enter your staff PIN again.' });
       return;
+    }
+
+    // BackStreet staff phones (QR card): only while their shift is open, only on the till's
+    // network, and only the POS screens. Any other staff PIN session is the till: remember its
+    // network so phones next to it are recognised.
+    if (decoded.phoneLink) {
+      const problem = phoneLinkProblem(decoded.phoneLink, req.ip || req.socket.remoteAddress)
+        || phoneRequestProblem(req.method, req.path, decoded.registerSession === true);
+      if (problem) {
+        res.status(problem.statusCode).json({ error: problem.message, code: problem.code });
+        return;
+      }
+    } else if (decoded.registerSession === true) {
+      noteTillAddress(req.ip || req.socket.remoteAddress);
     }
 
     // Reject tokens for users deactivated (or deleted) since token was issued.
