@@ -21,6 +21,7 @@ import toast from 'react-hot-toast';
 import { Eye, EyeOff, LifeBuoy, MessageCircle, Ticket } from 'lucide-react';
 import { ROLE_LABEL_KEYS } from '@/lib/i18n-enums';
 import { SupportTicketForm, PRE_LOGIN_SUPPORT_ENDPOINTS } from '@/components/support/SupportTicketForm';
+import { useDemoMode } from '@/hooks/useDemoMode';
 
 const WHATSAPP_COMMUNITY_URL = 'https://chat.whatsapp.com/LxHobzv6d2X81NzrVfMjzo?mode=gi_t';
 
@@ -47,6 +48,8 @@ function LoginContent() {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [ticketDialogOpen, setTicketDialogOpen] = useState(false);
+  // Demo POS: yellow logo and tab icon so it is never mistaken for the live till.
+  const demo = useDemoMode();
   const tSupport = useTranslations('support');
 
   useEffect(() => {
@@ -176,7 +179,7 @@ function LoginContent() {
     <div className="min-h-screen flex items-center justify-center bg-background px-4">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
-          <img src="/logo.svg" alt="BackStreet Riverside POS" width={96} height={96} className="mx-auto mb-3" />
+          <img src={demo ? '/logo-demo.svg' : '/logo.svg'} alt={demo ? 'BackStreet Riverside POS (demo)' : 'BackStreet Riverside POS'} width={96} height={96} className="mx-auto mb-3" />
           <p className="text-muted-foreground mt-2">{t('signInTitle')}</p>
         </div>
         {dbError && (
