@@ -17,10 +17,12 @@ import { useAuthStore } from '@/store/auth';
 import { RegisterOperatorProvider } from '@/hooks/register-operator-context';
 import { usePosViewStore } from '@/store/pos-view';
 import { useEffect, useSyncExternalStore } from 'react';
+import { isPhoneLinked } from '@/lib/phone-mode';
 
 // Phones (under 768px) are POS-only: no menu on any page, and only the POS and the
 // screens it opens (shift open/close, orders) can be reached. Everything else goes to the POS.
 const PHONE_PAGES = ['/pos', '/cash', '/orders'];
+const PHONE_LINKED_PAGES = ['/pos', '/orders'];
 const PHONE_QUERY = '(max-width: 767px)';
 const subscribePhone = (onChange: () => void) => {
   const query = window.matchMedia(PHONE_QUERY);
@@ -29,6 +31,8 @@ const subscribePhone = (onChange: () => void) => {
 };
 const getPhone = () => window.matchMedia(PHONE_QUERY).matches;
 const getServerPhone = () => false;
+// Whether this browser came in with the staff phone card only changes on a page load.
+const subscribeNever = () => () => {};
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -39,10 +43,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const fullViewSaved = usePosViewStore((s) => s.fullView);
   const loadFullView = usePosViewStore((s) => s.loadFullView);
   useEffect(() => { loadFullView(); }, [loadFullView]);
-  const isPhone = useSyncExternalStore(subscribePhone, getPhone, getServerPhone);
+  const smallScreen = useSyncExternalStore(subscribePhone, getPhone, getServerPhone);
+  // A staff phone that came in with the QR card is POS-only on any screen size, and has no
+  // shift/cash screen (the server refuses those for phones too).
+  const phoneLinked = useSyncExternalStore(subscribeNever, isPhoneLinked, getServerPhone);
+  const isPhone = smallScreen || phoneLinked;
   const fullView = isPhone || (normalizedPath === '/pos' && fullViewSaved);
   const router = useRouter();
-  const phoneAllowed = PHONE_PAGES.includes(normalizedPath);
+  const phoneAllowed = (phoneLinked ? PHONE_LINKED_PAGES : PHONE_PAGES).includes(normalizedPath);
   useEffect(() => {
     if (isPhone && !phoneAllowed) router.replace('/pos');
   }, [isPhone, phoneAllowed, router]);

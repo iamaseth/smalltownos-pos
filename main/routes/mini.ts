@@ -25,6 +25,7 @@ import {
   MINI_DEVICE_USER_ID, authenticateDevice, claimPrint, createDevice, enqueuePrint, ensureDeviceUser,
   finishPrint, listDevices, removeDevice, waitingPrints,
 } from '../services/mini-register';
+import { noteTillAddress } from '../services/phone-access';
 
 const REMOVED_ITEM = ['cancelled', 'voided', 'void_adjustment', 'refunded'];
 const TOP_COUNT = 6;
@@ -47,6 +48,8 @@ device.use((req: Request, res: Response, next: NextFunction) => {
     return;
   }
   (req as Request & { miniDevice?: typeof found }).miniDevice = found;
+  // The Register iPad sits next to the till: staff phones on this network count as "with the till".
+  noteTillAddress(req.ip || req.socket.remoteAddress);
   next();
 });
 
