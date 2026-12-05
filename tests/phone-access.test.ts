@@ -101,9 +101,28 @@ async function main(): Promise<void> {
   assertEqual(phone.phoneRequestProblem('GET', '/api/reports/daily', true)?.code, 'phone_not_allowed', 'reports are not on phones');
   assertEqual(phone.phoneRequestProblem('POST', '/api/cash-sessions/open', true)?.code, 'phone_not_allowed', 'a phone cannot open or close a shift');
   assertEqual(phone.phoneRequestProblem('PUT', '/api/settings', true)?.code, 'phone_not_allowed', 'a phone cannot change settings');
-  assertEqual(phone.phoneRequestProblem('GET', '/api/staff', true)?.code, 'phone_not_allowed', 'a phone cannot list staff (no emails on phones)');
-  assertEqual(phone.phoneRequestProblem('GET', '/api/ordersx', true)?.code, 'phone_not_allowed', 'a lookalike path is not allowed');
+    assertEqual(phone.phoneRequestProblem('GET', '/api/ordersx', true)?.code, 'phone_not_allowed', 'a lookalike path is not allowed');
   assertEqual(phone.phoneRequestProblem('POST', '/api/register-access/unlock', false), null, 'the PIN screen works');
+  // Codex review: only the POS, nothing else readable either.
+  for (const [method, path] of [
+    ['GET', '/api/settings'], ['GET', '/api/settings/cloud'], ['GET', '/api/settings/telegram_bot_token'],
+    ['GET', '/api/authorization/roles'], ['GET', '/api/authorization/users'], ['GET', '/api/customers'],
+    ['GET', '/api/customers-search'], ['GET', '/api/customers/alerts'], ['GET', '/api/printers'],
+    ['GET', '/api/cash-sessions'], ['POST', '/api/cash-sessions/1/close'], ['GET', '/api/cash-handover/status'],
+    ['GET', '/api/refunds'], ['POST', '/api/refunds'], ['PUT', '/api/products/p-1'], ['DELETE', '/api/orders/5'],
+    ['GET', '/api/held-orders'], ['GET', '/api/reports/shift-report'], ['GET', '/api/staff'],
+  ]) {
+    assertEqual(phone.phoneRequestProblem(method, path, true)?.code, 'phone_not_allowed', `phones can't ${method} ${path}`);
+  }
+  for (const [method, path] of [
+    ['GET', '/api/settings/business'], ['GET', '/api/cash-sessions/gate'], ['GET', '/api/tables/tbl-1'],
+    ['POST', '/api/orders/12/items'], ['PATCH', '/api/orders/12/items/40/cancel'], ['POST', '/api/bills/generate'],
+    ['POST', '/api/bills/7/payments'], ['POST', '/api/tables/tbl-1/move-order'],
+  ]) {
+    assertEqual(phone.phoneRequestProblem(method, path, true), null, `the phone POS can ${method} ${path}`);
+  }
+  assertEqual(phone.phoneRequestProblem('POST', '/api/bills/7/payments', false)?.code, 'pin_first', 'taking a payment needs the waiter PIN');
+  assertEqual(phone.phoneRequestProblem('GET', '/api/bills/7', false)?.code, 'pin_first', 'even reading a bill needs the waiter PIN');
 
   const db = initTestDb();
   phone.resetTillAddressesForTests();

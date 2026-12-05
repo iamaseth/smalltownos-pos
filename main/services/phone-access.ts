@@ -288,30 +288,57 @@ export function currentShiftPhones(db: Db = getDatabase()) {
 }
 
 // ── What a phone may do ───────────────────────────────────────────────────
+//
+// An exact list of the requests the phone POS makes (taking orders, tables, bills and payments).
+// Everything else is refused for phones, whatever PIN is on them: no settings changes, staff,
+// permissions, customers (their phone numbers stay on the till), cash, shifts, reports or refunds.
 
-/** Read-only for phones. */
-const PHONE_READ = [
-  '/api/products', '/api/categories', '/api/addon-groups', '/api/settings', '/api/payment-methods',
-  '/api/special-prices', '/api/special-items', '/api/tax-packs', '/api/authorization', '/api/cash-sessions',
-  '/api/kitchen-stations', '/api/customers', '/api/printers', '/api/item-approvals',
-  '/api/phone-access/status',
+type Rule = { methods: string[]; path: RegExp; needsStaffPin: boolean };
+
+const READ = ['GET', 'HEAD'];
+const ID = '[A-Za-z0-9_-]+';
+/** Settings the POS screen reads (shop name, discounts, printing switches, theme, exchange rate). */
+const POS_SETTINGS = ['business', 'discount', 'loyalty', 'kds_enabled', 'kot_printing_enabled', 'split_checks_enabled', 'theme_mode', 'usd_khr_exchange_rate'];
+
+const PHONE_RULES: Rule[] = [
+  // The menu and the shop.
+  { methods: READ, path: /^\/api\/(products|categories|special-items|special-prices|payment-methods)$/, needsStaffPin: false },
+  { methods: READ, path: /^\/api\/products\/popularity$/, needsStaffPin: false },
+  { methods: READ, path: new RegExp(`^/api/settings/(${POS_SETTINGS.join('|')})$`), needsStaffPin: false },
+  { methods: READ, path: /^\/api\/cash-sessions\/(gate|current)$/, needsStaffPin: false },
+  { methods: READ, path: /^\/api\/printers\/runtime$/, needsStaffPin: false },
+  { methods: READ, path: /^\/api\/phone-access\/status$/, needsStaffPin: false },
+  { methods: READ, path: /^\/api\/item-approvals\/config$/, needsStaffPin: false },
+  // Tables and orders.
+  { methods: READ, path: new RegExp(`^/api/tables(/${ID})?$`), needsStaffPin: false },
+  { methods: READ, path: new RegExp(`^/api/orders(/${ID})?$`), needsStaffPin: false },
+  { methods: ['POST'], path: /^\/api\/orders$/, needsStaffPin: true },
+  { methods: ['POST'], path: new RegExp(`^/api/orders/${ID}/(items|move-items)$`), needsStaffPin: true },
+  { methods: ['PATCH'], path: new RegExp(`^/api/orders/${ID}/(status|discount|convert-to-takeaway)$`), needsStaffPin: true },
+  { methods: ['PATCH'], path: new RegExp(`^/api/orders/${ID}/items/${ID}/(cancel|comp|discount|note|restore)$`), needsStaffPin: true },
+  { methods: ['POST'], path: new RegExp(`^/api/tables/${ID}/move-order$`), needsStaffPin: true },
+  { methods: ['POST'], path: /^\/api\/tax\/preview$/, needsStaffPin: true },
+  // Voids that need a manager's approval.
+  { methods: ['POST'], path: /^\/api\/item-approvals$/, needsStaffPin: true },
+  { methods: [...READ, 'DELETE'], path: new RegExp(`^/api/item-approvals/${ID}$`), needsStaffPin: true },
+  // Bills and payments.
+  { methods: READ, path: new RegExp(`^/api/bills/(${ID}|order/${ID}|${ID}/print-history)$`), needsStaffPin: true },
+  { methods: ['POST'], path: /^\/api\/bills\/generate$/, needsStaffPin: true },
+  { methods: ['POST'], path: new RegExp(`^/api/bills/${ID}/(payment|payments|print|split-check|unsplit)$`), needsStaffPin: true },
+  { methods: READ, path: new RegExp(`^/api/coupons/for-bill/${ID}$`), needsStaffPin: true },
+  { methods: ['POST'], path: new RegExp(`^/api/coupons/for-bill/${ID}/(apply|remove)$`), needsStaffPin: true },
+  { methods: ['POST'], path: /^\/api\/printers\/(print-bill|print-kot)$/, needsStaffPin: true },
+  // The staff PIN screen itself.
+  { methods: READ, path: /^\/api\/register-access\/status$/, needsStaffPin: false },
+  { methods: ['POST'], path: /^\/api\/register-access\/(unlock|lock|activity)$/, needsStaffPin: false },
 ];
-/** Phones may also change these (after the waiter's PIN). */
-const PHONE_WRITE = ['/api/orders', '/api/order-items', '/api/held-orders', '/api/tables', '/api/bills', '/api/coupons/validate'];
-/** Allowed before the waiter's PIN, any method: the PIN screen itself. */
-const PHONE_PIN_SCREEN = ['/api/register-access/status', '/api/register-access/unlock', '/api/register-access/lock', '/api/register-access/activity'];
-
-function under(path: string, prefixes: string[]): boolean {
-  return prefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
-}
 
 /** Null when a phone may make this request; otherwise the reason. */
 export function phoneRequestProblem(method: string, path: string, withStaffPin: boolean): PhoneAccessError | null {
-  if (under(path, PHONE_PIN_SCREEN)) return null;
-  const read = method === 'GET' || method === 'HEAD';
-  if (read && (under(path, PHONE_READ) || under(path, PHONE_WRITE))) return null;
-  if (!read && under(path, PHONE_WRITE)) {
-    return withStaffPin ? null : new PhoneAccessError(401, 'pin_first', 'Enter your staff PIN first.');
-  }
-  return new PhoneAccessError(403, 'phone_not_allowed', 'Not available on a phone. Use the till.');
+  const verb = method.toUpperCase();
+  const rule = PHONE_RULES.find((r) => r.methods.includes(verb) && r.path.test(path));
+  if (!rule) return new PhoneAccessError(403, 'phone_not_allowed', 'Not available on a phone. Use the till.');
+  if (rule.needsStaffPin && !withStaffPin) return new PhoneAccessError(401, 'pin_first', 'Enter your staff PIN first.');
+  return null;
 }
+
