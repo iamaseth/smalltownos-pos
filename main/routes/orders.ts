@@ -656,6 +656,20 @@ router.post('/', orderWriteRateLimit, requirePermission('orders.create'), (req: 
           }
         }
       }
+      // BackStreet: one open order per table. A second order on a busy table (two devices at
+      // once, or a table list that had not refreshed) used to open quietly and hide the first
+      // bill. Checked inside the transaction so two devices can't both get through.
+      if (table_id && type === 'dine_in') {
+        const busy = db.prepare(`
+          SELECT o.id, o.order_number, t.number AS table_number FROM orders o JOIN tables t ON t.id = o.table_id
+          WHERE o.table_id = ? AND o.status NOT IN ('completed', 'cancelled') ORDER BY o.created_at LIMIT 1
+        `).get(table_id) as { id: number; order_number: string; table_number: string } | undefined;
+        if (busy) {
+          throw Object.assign(new Error(`Table ${busy.table_number} already has an open order (#${String(busy.order_number).split('-').pop()}). Add the items to that order instead.`), {
+            statusCode: 409, code: 'table_has_open_order', orderId: busy.id, orderNumber: busy.order_number, tableNumber: busy.table_number,
+          });
+        }
+      }
       // Generate order number inside transaction to prevent race conditions
       const orderNumber = generateOrderNumber();
 
@@ -869,7 +883,10 @@ router.post('/', orderWriteRateLimit, requirePermission('orders.create'), (req: 
       Array.isArray(req.body?.items) ? req.body.items.length : 0,
       error.message === 'Insufficient stock' ? 'inventory_validation' : 'order_insert',
     );
-    res.status(statusCode).json({ error: error.statusCode ? error.message : "Internal server error" });
+    res.status(statusCode).json({
+      error: error.statusCode ? error.message : "Internal server error",
+      ...(error.code === 'table_has_open_order' ? { code: error.code, order_id: error.orderId, order_number: error.orderNumber, table_number: error.tableNumber } : {}),
+    });
   }
 });
 

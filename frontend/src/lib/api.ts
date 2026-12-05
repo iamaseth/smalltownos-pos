@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { reportHandledError, stripQuery } from './sentry';
+import { PHONE_STOP_CODES, isPhoneLinked } from './phone-mode';
 
 let authRedirectInProgress = false;
 export const REGISTER_IDLE_TIMEOUT_MS = 20 * 60 * 1000;
@@ -78,6 +79,21 @@ api.interceptors.response.use(
     // That is a wrong PIN, not an expired login, so it must never sign the device out.
     const requestUrl = String(error.config?.url || '');
     const isPinCheck = requestUrl.endsWith('/register-access/unlock');
+    // BackStreet staff phone (QR card): the shift closed, a new card was made or the phone left the
+    // till's Wi-Fi. Go back to the phone screen, which says what to do; never to the email login.
+    const code = error.response?.data?.code;
+    if (error.response?.status === 401 && typeof window !== 'undefined' && PHONE_STOP_CODES.includes(code)) {
+      registerSessionToken = null;
+      try { window.sessionStorage.removeItem(REGISTER_SESSION_KEY); } catch { /* ignore */ }
+      if (code === 'phone_link_ended') localStorage.removeItem('token');
+      if (!window.location.pathname.startsWith('/phone') && !authRedirectInProgress) {
+        authRedirectInProgress = true;
+        window.location.href = '/phone/';
+      }
+      return Promise.reject(error);
+    }
+    // A phone without a waiter PIN yet: not an expired login, the PIN screen handles it.
+    if (error.response?.status === 401 && code === 'pin_first') return Promise.reject(error);
     if (error.response?.status === 401 && typeof window !== 'undefined' && !isPinCheck) {
       if (registerSessionToken || (error.config && sentWithRegisterSession.has(error.config))) {
         if (registerSessionToken) {
@@ -94,7 +110,7 @@ api.interceptors.response.use(
       if (!window.location.pathname.includes('/auth/login') && !authRedirectInProgress) {
         authRedirectInProgress = true;
         localStorage.removeItem('tenant');
-        window.location.href = '/auth/login';
+        window.location.href = isPhoneLinked() ? '/phone/' : '/auth/login';
       }
     }
     // BackStreet: server failures (5xx) are reported to Sentry when it is on; the page still shows its own message.

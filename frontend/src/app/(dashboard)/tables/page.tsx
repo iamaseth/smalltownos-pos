@@ -360,8 +360,10 @@ export default function TablesPage() {
     try {
       await api.patch(`/tables/${id}/status`, { status });
       fetchTables();
-    } catch {
-      toast.error(tTables('tableUpdateFailed'));
+    } catch (error) {
+      // A table with an open order can't be freed: show why (pay, move or void it first).
+      const data = (error as { response?: { data?: { code?: string; error?: string } } })?.response?.data;
+      toast.error(data?.code === 'table_has_open_order' && data.error ? data.error : tTables('tableUpdateFailed'));
     }
   };
 
