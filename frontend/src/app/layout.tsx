@@ -7,6 +7,7 @@ import { HtmlLangSync } from "@/components/layout/HtmlLangSync";
 import { ThemeSync } from "@/components/layout/ThemeSync";
 import { NumberInputWheelGuard } from "@/components/layout/NumberInputWheelGuard";
 import { ChunkErrorReloader } from "@/components/layout/ChunkErrorReloader";
+import { SentryReporter } from "@/components/layout/SentryReporter";
 import { DirectionalToaster } from "@/components/layout/DirectionalToaster";
 import DesktopDragSurface from "@/components/layout/DesktopDragSurface";
 import { I18nProvider } from "@/components/providers/I18nProvider";
@@ -88,6 +89,7 @@ export default function RootLayout({
           <ThemeSync />
           <NumberInputWheelGuard />
           <ChunkErrorReloader />
+          <SentryReporter />
           <AuthGuard>{children}</AuthGuard>
           <DirectionalToaster />
         </I18nProvider>

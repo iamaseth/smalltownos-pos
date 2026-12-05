@@ -41,7 +41,8 @@ import {
   buildAppendItemsFingerprint,
   clearAppendAttempt,
   createSafeAppendAttemptStorage,
-  getOrCreateAppendAttempt,
+  getOrCreateAppendAttemptSettling,
+  isFinalAppendRefusal,
   readAppendAttempt,
   type AppendAttempt,
   type AppendAttemptStorage,
@@ -102,6 +103,15 @@ interface DiscountModal {
   type: DiscountType;
   value: number;
   reason: string;
+}
+
+
+/** The server's own words when it refused (e.g. "Open a shift first"); otherwise the usual message. */
+function addItemsErrorText(error: unknown, fallback: string): string {
+  const server = (error as { response?: { data?: { error?: unknown } } } | null)?.response?.data?.error;
+  if (typeof server === 'string' && server.trim()) return server;
+  if (!(error as { response?: unknown } | null)?.response) return `${fallback} (no connection, try again)`;
+  return fallback;
 }
 
 export default function OrdersPage() {
@@ -347,7 +357,14 @@ export default function OrdersPage() {
       addItemsAttemptRef.current = null;
       toast.success(tOrders('itemsAdded', { count: pendingAttempt!.items.length }));
       fetchOrders();
-    }).catch(() => {
+    }).catch((error: unknown) => {
+      // A replay the server refused for good (bill closed, order gone) can never succeed:
+      // forget it so it does not block this till; only a connection problem keeps it.
+      if (isFinalAppendRefusal(error)) {
+        clearAppendAttempt(getAppendAttemptStorage(), pendingAttempt!);
+        if (addItemsAttemptRef.current?.idempotencyKey === pendingAttempt!.idempotencyKey) addItemsAttemptRef.current = null;
+        return;
+      }
       toast.error(tOrders('addItemsFailed'));
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -881,7 +898,7 @@ export default function OrdersPage() {
       }));
       const fingerprint = buildAppendItemsFingerprint(addItemsOrder.id, items);
       const storage = getAppendAttemptStorage();
-      const attempt = getOrCreateAppendAttempt(storage, {
+      const attempt = await getOrCreateAppendAttemptSettling(storage, {
         userId: activeUserId || '',
         orderId: addItemsOrder.id,
         fingerprint,
@@ -890,7 +907,7 @@ export default function OrdersPage() {
           : `items-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         items,
         orderNumber: addItemsOrder.order_number,
-      });
+      }, (prior) => api.post(`/orders/${prior.orderId}/items`, { items: prior.items, special_instructions: prior.specialInstructions }, { headers: { 'Idempotency-Key': prior.idempotencyKey } }).then(() => undefined));
       addItemsAttemptRef.current = attempt;
       await api.post(`/orders/${addItemsOrder.id}/items`, {
         items,
@@ -900,8 +917,8 @@ export default function OrdersPage() {
       toast.success(tOrders('itemsAdded', { count: selectedItems.length }));
       openAddItemsModal(null);
       fetchOrders();
-    } catch {
-      toast.error(tOrders('addItemsFailed'));
+    } catch (error: unknown) {
+      toast.error(addItemsErrorText(error, tOrders('addItemsFailed')));
     } finally {
       setAddingItems(false);
     }

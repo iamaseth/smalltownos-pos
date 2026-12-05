@@ -28,6 +28,7 @@ import { recordTillPayOut, SPENT_RECEIPT_TAG } from '../services/till-payout';
 import { getJWTSecret } from '../security/jwt-secret';
 import QRCode from 'qrcode';
 import { closeSessionTxn, openSessionTxn } from './cash-sessions';
+import { addOwnerReview, listOwnerReview, ownerReviewAlertText, ownerReviewOrderIds } from '../services/owner-review';
 import { listCashDrawerMovementsForSession, sessionExpectedCash, tenantTimezone } from './cash-closures';
 import {
   normalizeCashCount, combinedUsdCents, CashCountError, type CashCountTotals,
@@ -390,8 +391,8 @@ function parseAmountPair(raw: unknown, label: string): { usd_cents: number; khr_
 // manager PIN, never passed on.
 const ALL_FREE_SQL = `(COALESCE(b.total, 0) <= 0 AND COALESCE(b.paid_amount, 0) = 0 AND b.payment_status NOT IN ('refunded', 'partially_refunded'))`;
 
-export function openTickets(db: Db) {
-  return db.prepare(`
+export function openTickets(db: Db, options: { includeOwnerReview?: boolean } = {}) {
+  const rows = db.prepare(`
     SELECT o.id AS order_id, o.order_number, COALESCE(t.number, o.tab_name) AS table_label, o.total, o.status AS order_status,
       o.user_id AS original_user_id, u.name AS original_user_name, o.created_at,
       COALESCE(b.balance, o.total) AS balance, COALESCE(b.paid_amount, 0) AS paid_amount,
@@ -404,6 +405,68 @@ export function openTickets(db: Db) {
       AND (b.id IS NULL OR b.payment_status NOT IN ('paid', 'refunded', 'partially_refunded') OR ${ALL_FREE_SQL})
     ORDER BY o.created_at
   `).all() as Array<Record<string, unknown>>;
+  if (options.includeOwnerReview) return rows;
+  // Bills sent to the owner no longer block a close or a handover; they stay open in Orders.
+  const ownerIds = ownerReviewOrderIds(db);
+  return ownerIds.size ? rows.filter((t) => !ownerIds.has(Number(t.order_id))) : rows;
+}
+
+const LIVE_ITEM_SQL = `status NOT IN ('cancelled', 'voided', 'void_adjustment', 'refunded')`;
+
+/** What is on each ticket (name × quantity), so staff can read the whole ticket before deciding. */
+export function ticketItems(db: Db, orderIds: number[]): Map<number, Array<{ name: string; quantity: number }>> {
+  const out = new Map<number, Array<{ name: string; quantity: number }>>();
+  if (orderIds.length === 0) return out;
+  const rows = db.prepare(`
+    SELECT order_id, product_name AS name, SUM(quantity) AS quantity FROM order_items
+    WHERE order_id IN (${orderIds.map(() => '?').join(',')}) AND ${LIVE_ITEM_SQL}
+    GROUP BY order_id, product_id, product_name ORDER BY MIN(id)
+  `).all(...orderIds) as { order_id: number; name: string; quantity: number }[];
+  for (const r of rows) {
+    const list = out.get(Number(r.order_id)) ?? [];
+    list.push({ name: String(r.name), quantity: Number(r.quantity) });
+    out.set(Number(r.order_id), list);
+  }
+  return out;
+}
+
+/**
+ * A hint for staff: an open ticket whose items were all rung up again on an order that was paid
+ * within the next hour (e.g. #0002 re-made as #0003 with one more drink). Only a hint: a manager
+ * still decides and voids it with a PIN.
+ */
+export function likelyDuplicateOf(db: Db, ticket: Record<string, unknown>): string | null {
+  const orderId = Number(ticket.order_id);
+  const createdAt = String(ticket.created_at || '');
+  if (!createdAt) return null;
+  const mine = db.prepare(`SELECT product_id, SUM(quantity) AS q FROM order_items WHERE order_id = ? AND ${LIVE_ITEM_SQL} GROUP BY product_id`)
+    .all(orderId) as { product_id: string; q: number }[];
+  if (mine.length === 0) return null;
+  const candidates = db.prepare(`
+    SELECT o.id, o.order_number FROM orders o
+    WHERE o.id != ? AND o.created_at >= ? AND o.created_at <= datetime(?, '+60 minutes')
+      AND (o.status = 'completed' OR EXISTS (SELECT 1 FROM bills b WHERE b.order_id = o.id AND b.payment_status = 'paid'))
+    ORDER BY o.created_at LIMIT 20
+  `).all(orderId, createdAt, createdAt) as { id: number; order_number: string }[];
+  const itemsOf = db.prepare(`SELECT product_id, SUM(quantity) AS q FROM order_items WHERE order_id = ? AND ${LIVE_ITEM_SQL} GROUP BY product_id`);
+  for (const c of candidates) {
+    const theirs = new Map((itemsOf.all(c.id) as { product_id: string; q: number }[]).map((r) => [String(r.product_id), Number(r.q)]));
+    if (mine.every((m) => (theirs.get(String(m.product_id)) ?? 0) >= Number(m.q))) return String(c.order_number);
+  }
+  return null;
+}
+
+function shortNumber(orderNumber: unknown): string {
+  return String(orderNumber ?? '').split('-').pop() || String(orderNumber ?? '');
+}
+
+/** Telegram line for the owner: bills sent to them, with the notes. */
+function alertOwner(db: Db, title: string, entries: ReturnType<typeof addOwnerReview>, dedupe: string): void {
+  if (entries.length === 0) return;
+  try {
+    const { enqueueAlert } = require('../services/telegram') as typeof import('../services/telegram');
+    enqueueAlert(title, `${ownerReviewAlertText(entries)}\nThey stay open in Orders until you pay or void them.`, dedupe, db);
+  } catch { /* Telegram is optional */ }
 }
 
 /** Hour (0-23) in the restaurant's time zone. */
@@ -488,7 +551,17 @@ router.get('/status', requirePermission('cash.shifts.view'), (req: AuthedRequest
       FROM ticket_handover_items i JOIN ticket_handovers th ON th.id = i.ticket_handover_id
       WHERE th.cash_handover_id = ? ORDER BY i.order_number
     `);
-    const awaitingWithTickets = awaitingIncoming.map((h) => ({ ...h, tickets: ticketsFor.all(h.id) }));
+    const passNoteFor = db.prepare(`
+      SELECT n.body FROM cash_reconciliation_notes n JOIN cash_reconciliations r ON r.id = n.reconciliation_id
+      WHERE r.session_id = ? AND n.kind = 'cashier_explanation' AND n.body LIKE 'Open tickets passed to %' ORDER BY n.id DESC LIMIT 1
+    `);
+    const awaitingWithTickets = (awaitingIncoming as Array<{ id: number; from_session_id: number }>).map((h) => {
+      const tickets = ticketsFor.all(h.id) as Array<{ order_id: number }>;
+      const items = ticketItems(db, tickets.map((t) => Number(t.order_id)));
+      const note = (passNoteFor.get(h.from_session_id) as { body?: string } | undefined)?.body ?? null;
+      return { ...h, pass_note: note ? note.replace(/^Open tickets passed to [^:]*: /, '') : null,
+        tickets: tickets.map((t) => ({ ...t, items: items.get(Number(t.order_id)) ?? [] })) };
+    });
     res.json({
       rate_khr_per_usd: exchangeRate(),
       standard_float: standardFloat(),
@@ -506,6 +579,7 @@ router.get('/status', requirePermission('cash.shifts.view'), (req: AuthedRequest
       } : null,
       pending_counts: pendingCounts,
       awaiting_incoming: awaitingWithTickets,
+      owner_review: canResolve(me.id) ? listOwnerReview(db) : [],
     });
   } catch (error) { sendError(res, error, 'Failed to read cash status'); }
 });
@@ -552,6 +626,12 @@ router.post('/sessions/:id/closing-count', requirePermission('cash.shifts.close'
     const passToRaw = (req.body || {}).pass_to_user_id;
     const passTo = typeof passToRaw === 'string' && passToRaw.trim() ? passToRaw.trim() : null;
     const ownerPin = (req.body || {}).owner_pin;
+    const passNote = optionalText((req.body || {}).pass_note, 300);
+    // Send the open bills to the owner (manager PIN + note): the shift closes anyway.
+    const sendToOwner = (req.body || {}).send_to_owner === true;
+    const ownerNote = optionalText((req.body || {}).owner_note, 300);
+    const managerPin = (req.body || {}).manager_pin;
+    let sentToOwner: ReturnType<typeof addOwnerReview> = [];
     const result = withTxn(() => {
       const session = loadSession(db, sessionId);
       if (session.status !== 'open') throw httpError('Shift is already closed', 409);
@@ -566,17 +646,31 @@ router.post('/sessions/:id/closing-count', requirePermission('cash.shifts.close'
         throw httpError(`Close the $0 bill${allFree.length > 1 ? 's' : ''} where everything is free first (manager PIN): ${labels}`, 409, 'all_free_open');
       }
       const unpaid = { c: tickets.length };
+      if (unpaid.c > 0 && sendToOwner) {
+        if (!ownerNote) throw httpError('Write a short note for the owner', 400, 'owner_note_required');
+        const approver = approverByPin(db, req, managerPin, false, 'send-tickets-to-owner');
+        const items = ticketItems(db, tickets.map((t) => Number(t.order_id)));
+        sentToOwner = addOwnerReview(db, tickets.map((t) => ({
+          order_id: Number(t.order_id), order_number: shortNumber(t.order_number), table_label: (t.table_label as string | null) ?? null,
+          balance: Number(t.balance || 0), source: 'close', session_id: session.id,
+          note: `${ownerNote}${(items.get(Number(t.order_id)) ?? []).length ? ` (${(items.get(Number(t.order_id)) ?? []).map((i) => `${i.quantity}× ${i.name}`).join(', ')})` : ''}`,
+          sent_by: me.id, sent_by_name: (db.prepare('SELECT name FROM users WHERE id = ?').get(me.id) as { name?: string } | undefined)?.name ?? null,
+          approved_by: approver.id, approved_by_name: approver.name,
+        })));
+        unpaid.c = 0;
+      }
       if (unpaid.c > 0 && !passOpenTickets) {
-        throw httpError(`Cannot close: ${unpaid.c} open ticket(s). Take payment, cancel, or pass them on.`, 409, 'open_tickets');
+        throw httpError(`Cannot close: ${unpaid.c} open ticket(s). Take payment, void them (manager PIN), pass them on, or send them to the owner.`, 409, 'open_tickets');
       }
       let lateApprover: { id: string; name: string } | null = null;
       if (unpaid.c > 0) {
         if (!passTo) throw httpError('Choose who takes the open tickets', 400, 'pass_to_required');
+        if (!passNote) throw httpError('Write a short note for the next cashier about the open tickets', 400, 'pass_note_required');
         const receiver = db.prepare('SELECT id, name FROM users WHERE id = ? AND is_active = 1').get(passTo) as { id: string; name: string } | undefined;
         if (!receiver || !hasPermission(receiver.id, 'cash.shifts.open')) throw httpError('That person cannot take over tickets', 400);
         if (isLateClose()) {
           if (ownerPin == null || ownerPin === '') {
-            throw httpError('Last close of the night: every ticket must be paid or cancelled. Only the owner PIN can pass them on.', 409, 'late_close');
+            throw httpError('Last close of the night: take payment, void (manager PIN), or send them to the owner. Only the owner PIN can pass them on.', 409, 'late_close');
           }
           lateApprover = approverByPin(db, req, ownerPin, true, 'late-ticket-pass');
         }
@@ -595,6 +689,18 @@ router.post('/sessions/:id/closing-count', requirePermission('cash.shifts.close'
       if (lateApprover) {
         db.prepare(`INSERT INTO cash_reconciliation_notes (reconciliation_id, kind, body, author_id, author_role, created_at) VALUES (?, 'manager_acknowledgement', ?, ?, 'owner', ?)`)
           .run(done.id, `Owner PIN allowed ${unpaid.c} open ticket(s) to stay open overnight`, lateApprover.id, now());
+      }
+      if (unpaid.c > 0 && passNote) {
+        const receiverName = (db.prepare('SELECT name FROM users WHERE id = ?').get(passTo) as { name?: string } | undefined)?.name ?? 'next cashier';
+        db.prepare(`INSERT INTO cash_reconciliation_notes (reconciliation_id, kind, body, author_id, author_role, created_at) VALUES (?, 'cashier_explanation', ?, ?, ?, ?)`)
+          .run(done.id, `Open tickets passed to ${receiverName}: ${passNote}`, me.id, me.role, now());
+      }
+      if (sentToOwner.length > 0) {
+        // On the Z report (notes) so the night's figures show the money still owed.
+        const total = sentToOwner.reduce((sum, e) => sum + Number(e.balance || 0), 0);
+        db.prepare(`INSERT INTO cash_reconciliation_notes (reconciliation_id, kind, body, author_id, author_role, created_at) VALUES (?, 'manager_explanation', ?, ?, 'manager', ?)`)
+          .run(done.id, `Open bills sent to owner: ${sentToOwner.length} · $${total.toFixed(2)} — ${sentToOwner.map((e) => e.table_label || `#${e.order_number}`).join(', ')}. Note: ${ownerNote}`,
+            sentToOwner[0].approved_by ?? me.id, now());
       }
       let passedTo: { handover_id: number; tickets: number } | null = null;
       if (Number(unpaid.c) > 0 && passOpenTickets) {
@@ -616,8 +722,10 @@ router.post('/sessions/:id/closing-count', requirePermission('cash.shifts.close'
     res.json({
       reconciliation: shapeReconciliation(result.done, true), notes: notesFor(db, result.done.id),
       needs_explanation: result.done.status === 'pending_review' && !explanation, passed_to_next_cashier: result.passedTo,
+      sent_to_owner: sentToOwner.length,
     });
     notifyTelegram('shift_close', { sessionId });
+    alertOwner(db, `Shift close: ${sentToOwner.length} open bill${sentToOwner.length > 1 ? 's' : ''} sent to you`, sentToOwner, `owner-review|close|${sessionId}`);
   } catch (error) { sendError(res, error, 'Failed to submit closing count'); }
 });
 
@@ -668,6 +776,7 @@ router.post('/handovers/:id/receive', requirePermission('cash.shifts.open'), (re
     const totals = normalizeCashCount((req.body || {}).count, exchangeRate());
     const comment = optionalText((req.body || {}).comment);
     const disputes = Array.isArray((req.body || {}).disputed_orders) ? (req.body.disputed_orders as unknown[]) : [];
+    let disputedToOwner: ReturnType<typeof addOwnerReview> = [];
     const result = withTxn(() => {
       const handover = db.prepare(`SELECT * FROM cash_handovers WHERE id = ?`).get(handoverId) as HandoverRow | undefined;
       if (!handover) throw httpError('Handover not found', 404);
@@ -695,6 +804,15 @@ router.post('/handovers/:id/receive', requirePermission('cash.shifts.open'), (re
           if (Number.isSafeInteger(orderId)) disputed += disputeStmt.run(reason, ticketHandover.id, orderId).changes;
         }
         db.prepare(`UPDATE ticket_handover_items SET item_status = 'accepted' WHERE ticket_handover_id = ? AND item_status = 'pending'`).run(ticketHandover.id);
+        // A bill the incoming cashier does not accept goes to the owner to sort out.
+        const disputedRows = db.prepare(`SELECT order_id, order_number, table_label, balance, dispute_reason FROM ticket_handover_items WHERE ticket_handover_id = ? AND item_status = 'disputed'`)
+          .all(ticketHandover.id) as { order_id: number; order_number: string; table_label: string | null; balance: number; dispute_reason: string | null }[];
+        const meName = (db.prepare('SELECT name FROM users WHERE id = ?').get(me.id) as { name?: string } | undefined)?.name ?? null;
+        disputedToOwner = addOwnerReview(db, disputedRows.map((d) => ({
+          order_id: Number(d.order_id), order_number: shortNumber(d.order_number), table_label: d.table_label, balance: Number(d.balance || 0),
+          note: `Not accepted by ${meName ?? 'the next cashier'}: ${d.dispute_reason || 'no reason given'}`, source: 'disputed',
+          session_id: handover.from_session_id, sent_by: me.id, sent_by_name: meName, approved_by: null, approved_by_name: null,
+        })));
         db.prepare(`UPDATE ticket_handovers SET status = ?, accepted_by = ?, accepted_at = ? WHERE id = ?`)
           .run(disputed > 0 ? 'disputed' : 'accepted', me.id, now(), ticketHandover.id);
       }
@@ -704,8 +822,9 @@ router.post('/handovers/:id/receive', requirePermission('cash.shifts.open'), (re
           counted: { usd_cents: totals.usd_cents, khr_riel: totals.khr_riel }, diff: { usd_cents: diffUsd, khr_riel: diffKhr } },
       };
     });
-    res.json(result);
+    res.json({ ...result, disputed_to_owner: disputedToOwner.length });
     notifyTelegram('shift_open', { sessionId: result.session.id });
+    alertOwner(db, `Handover: ${disputedToOwner.length} bill${disputedToOwner.length > 1 ? 's' : ''} not accepted, sent to you`, disputedToOwner, `owner-review|receive|${handoverId}`);
   } catch (error) { sendError(res, error, 'Failed to receive drawer'); }
 });
 
@@ -1217,7 +1336,12 @@ router.get('/open-tickets', requirePermission('cash.shifts.view'), (req: AuthedR
     const shiftOwner = getOpenSession(db)?.opened_by ?? me.id;
     const staff = (db.prepare(`SELECT id, name FROM users WHERE is_active = 1 ORDER BY name COLLATE NOCASE`).all() as { id: string; name: string }[])
       .filter((u) => u.id !== shiftOwner && hasPermission(u.id, 'cash.shifts.open'));
-    res.json({ tickets: openTickets(db), late_close: isLateClose(), staff });
+    const tickets = openTickets(db);
+    const items = ticketItems(db, tickets.map((t) => Number(t.order_id)));
+    res.json({
+      tickets: tickets.map((t) => ({ ...t, items: items.get(Number(t.order_id)) ?? [], duplicate_of: Number(t.all_free) === 1 ? null : likelyDuplicateOf(db, t) })),
+      late_close: isLateClose(), staff,
+    });
   } catch (error) { sendError(res, error, 'Failed to read open tickets'); }
 });
 
@@ -1231,7 +1355,7 @@ router.post('/open-tickets/:orderId/close-free', requirePermission('cash.shifts.
     const me = actor(req);
     const orderId = parseId(req.params.orderId, 'order id');
     const result = withTxn(() => {
-      const ticket = openTickets(db).find((t) => Number(t.order_id) === orderId);
+      const ticket = openTickets(db, { includeOwnerReview: true }).find((t) => Number(t.order_id) === orderId);
       if (!ticket) throw httpError('This ticket is no longer open', 409);
       if (Number(ticket.all_free) !== 1) throw httpError('This ticket still has something to pay', 409);
       const approver = approverByPin(db, req, (req.body || {}).pin, false, 'close-free-ticket');

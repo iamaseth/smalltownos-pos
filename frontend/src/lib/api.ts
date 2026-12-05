@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { reportHandledError, stripQuery } from './sentry';
 
 let authRedirectInProgress = false;
 export const REGISTER_IDLE_TIMEOUT_MS = 20 * 60 * 1000;
@@ -95,6 +96,10 @@ api.interceptors.response.use(
         localStorage.removeItem('tenant');
         window.location.href = '/auth/login';
       }
+    }
+    // BackStreet: server failures (5xx) are reported to Sentry when it is on; the page still shows its own message.
+    if (typeof error.response?.status === 'number' && error.response.status >= 500) {
+      reportHandledError(error, 'api', { method: String(error.config?.method || '').toUpperCase(), url: String(stripQuery(requestUrl)), status: error.response.status });
     }
     if (error.response?.status === 403 && error.response?.data?.code === 'permission_denied' && typeof window !== 'undefined') {
       window.dispatchEvent(new Event('flo:authorization-denied'));

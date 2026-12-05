@@ -31,8 +31,61 @@ interface Status {
   pending_counts: { id: number; opened_by: string; opened_by_name: string; cutoff_at: string }[];
   awaiting_incoming: {
     id: number; from_session_id: number; cutoff_at: string; from_cashier: string; passed_to?: string | null;
-    tickets: { order_id: number; order_number: string; table_label: string | null; total: number; balance: number }[];
+    pass_note?: string | null;
+    tickets: { order_id: number; order_number: string; table_label: string | null; total: number; balance: number; items?: TicketItem[] }[];
   }[];
+  owner_review?: OwnerReviewEntry[];
+}
+
+interface TicketItem { name: string; quantity: number }
+interface OwnerReviewEntry {
+  order_id: number; order_number: string; table_label: string | null; balance: number; note: string;
+  source: 'close' | 'disputed'; sent_by_name: string | null; approved_by_name: string | null; sent_at: string;
+}
+
+/** Server times are UTC ("2026-12-04 10:19:46"); show them in the restaurant's local time. */
+function localTime(ts: string | null | undefined): string {
+  if (!ts) return '';
+  const d = new Date(String(ts).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(ts)) ? '' : 'Z'));
+  return Number.isNaN(d.getTime()) ? String(ts) : d.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+function ticketLabel(t: { table_label?: string | null; order_number: string }): string {
+  const short = '#' + (String(t.order_number).split('-').pop() || t.order_number);
+  return t.table_label ? `${t.table_label} · ${short}` : short;
+}
+
+/** One open ticket, big enough to read everything on it before deciding. */
+function TicketCard({ t, children, tone = 'default' }: {
+  t: { order_number: string; table_label?: string | null; balance: number; items?: TicketItem[]; original_user_name?: string | null; created_at?: string; duplicate_of?: string | null };
+  children?: React.ReactNode;
+  tone?: 'default' | 'warn' | 'muted';
+}) {
+  return (
+    <div data-testid="ticket-card" className={'flex flex-col rounded-xl border-2 p-3 ' + (tone === 'warn' ? 'border-orange-400 bg-orange-50' : tone === 'muted' ? 'border-slate-300 bg-slate-50 opacity-80' : 'border-slate-300 bg-white')}>
+      <div className="flex flex-wrap items-start justify-between gap-x-3">
+        <div className="min-w-0">
+          <div className="text-xl font-black">{ticketLabel(t)}</div>
+          <div className="text-sm text-muted-foreground">
+            {t.original_user_name ? <>by {t.original_user_name}</> : null}
+            {t.created_at ? <> · {localTime(t.created_at)}</> : null}
+          </div>
+        </div>
+        <div className="text-2xl font-black tabular-nums">{formatUsdCents(Math.round(Number(t.balance || 0) * 100))}</div>
+      </div>
+      {t.items && t.items.length > 0 && (
+        <ul className="mt-2 space-y-0.5 border-t pt-2 text-base">
+          {t.items.map((i, n) => <li key={n}><b className="tabular-nums">{i.quantity}×</b> {i.name}</li>)}
+        </ul>
+      )}
+      {t.duplicate_of && (
+        <p className="mt-2 rounded-lg bg-orange-100 px-3 py-2 text-sm font-bold text-orange-900">
+          Looks like a duplicate of #{String(t.duplicate_of).split('-').pop()}: the same items were paid on that order.
+        </p>
+      )}
+      <div className="mt-auto">{children}</div>
+    </div>
+  );
 }
 
 interface Reconciliation {
@@ -232,7 +285,7 @@ export default function CashPage() {
         {header('Cash')}
         {s ? (
           <div className="space-y-3 rounded-xl border p-4 text-sm">
-            <div>Shift open: <b>{s.opened_by_name}</b> since {s.opened_at}</div>
+            <div>Shift open: <b>{s.opened_by_name}</b> since {localTime(s.opened_at)}</div>
             <div>
               <div className="mb-1 text-xs font-semibold text-muted-foreground">X-report (shift so far — does not close it)</div>
               <ReportOutputButtons target={{ kind: 'shift', sessionId: s.id }} size="sm" />
@@ -258,6 +311,26 @@ export default function CashPage() {
         )}
         {s && (s.is_mine || status.can_resolve || status.can_close) && (
           <BigButton onClick={() => go({ name: 'close', sessionId: s.id })}>Close shift</BigButton>
+        )}
+        {(status.owner_review?.length ?? 0) > 0 && (
+          <section data-testid="owner-review" className="space-y-2 rounded-xl border-2 border-red-300 bg-red-50 p-4">
+            <h2 className="text-lg font-black text-red-900">Owner to resolve · {status.owner_review!.length}</h2>
+            <p className="text-sm text-red-900">Open bills staff could not sort out. Pay or void them in Orders; they drop off this list by themselves.</p>
+            {status.owner_review!.map((e) => (
+              <div key={e.order_id} className="rounded-lg border bg-white p-3 text-sm">
+                <div className="flex justify-between gap-2 text-base font-bold">
+                  <span>{ticketLabel(e)}</span><span className="tabular-nums">{formatUsdCents(Math.round(Number(e.balance || 0) * 100))}</span>
+                </div>
+                <p className="mt-1">{e.note}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {e.source === 'disputed' ? 'Not accepted at handover' : 'Sent at shift close'}
+                  {e.sent_by_name ? ` by ${e.sent_by_name}` : ''}{e.approved_by_name ? ` · approved by ${e.approved_by_name}` : ''} · {localTime(e.sent_at)}
+                </p>
+                <button type="button" onClick={() => router.push('/orders?search=' + encodeURIComponent(String(e.order_number)))}
+                  className="mt-2 w-full rounded-lg border-2 border-red-700 px-3 py-2 text-sm font-bold text-red-800">Open in Orders</button>
+              </div>
+            ))}
+          </section>
         )}
         {myPending.length > 0 && (
           <div className="space-y-2 pt-2">
@@ -297,41 +370,59 @@ export default function CashPage() {
   }
 
   if (view.name === 'receive') {
-    const tickets = status.awaiting_incoming.find((h) => h.id === view.handoverId)?.tickets ?? [];
+    const incoming = status.awaiting_incoming.find((h) => h.id === view.handoverId);
+    const tickets = incoming?.tickets ?? [];
+    const passNote = incoming?.pass_note ?? null;
     const disputedOrders = Object.entries(disputes).map(([orderId, reason]) => ({ order_id: Number(orderId), reason: reason.trim() }));
     const steps = tickets.length > 0 ? ['Open bills', 'Float', 'POS'] : ['Float', 'POS'];
     const step = tickets.length > 0 && openStep === 'bills' ? 'bills' : 'float';
     const owed = tickets.reduce((sum, t) => sum + Number(t.balance || 0), 0);
     const openTotals = cashCountTotals(count, rate);
     body = (
-      <div className="mx-auto w-full max-w-xl space-y-4">
+      <div className={'mx-auto w-full space-y-4 ' + (step === 'bills' ? 'max-w-3xl' : 'max-w-xl')}>
         {header('Open shift')}
         <StepDots steps={steps} current={step === 'bills' ? 0 : steps.length - 2} />
         {step === 'bills' && (
           <>
             <h2 className="text-2xl font-bold">Take these open bills?</h2>
-            <p className="text-base text-muted-foreground">From {view.fromCashier} · {formatUsdCents(Math.round(owed * 100))}</p>
-            <ul className="space-y-2">
-              {tickets.map((ticket) => (
-                <li key={ticket.order_id} className="flex items-center justify-between rounded-xl border-2 px-4 py-3 text-lg">
-                  <span className="font-semibold">{ticket.table_label || `#${String(ticket.order_number).split('-').pop()}`}</span>
-                  <span className="tabular-nums">{formatUsdCents(Math.round(ticket.balance * 100))}</span>
-                </li>
-              ))}
-            </ul>
-            <BigButton tone="primary" onClick={() => { setDisputes({}); setOpenStep('float'); }}>Yes, I take them</BigButton>
-            <BigButton onClick={() => {
-              setDisputes(Object.fromEntries(tickets.map((t) => [t.order_id, 'Not right: call manager'])));
+            <p className="text-base text-muted-foreground">From {view.fromCashier} · {tickets.length} bill{tickets.length > 1 ? 's' : ''} · {formatUsdCents(Math.round(owed * 100))}</p>
+            {passNote && (
+              <p data-testid="pass-note" className="rounded-xl border-2 border-sky-300 bg-sky-50 px-4 py-3 text-base"><b>{view.fromCashier}&apos;s note:</b> {passNote}</p>
+            )}
+            <div data-testid="receive-ticket-grid" className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
+              {tickets.map((ticket) => {
+                const disputed = disputes[ticket.order_id] !== undefined;
+                return (
+                  <TicketCard key={ticket.order_id} t={ticket} tone={disputed ? 'warn' : 'default'}>
+                    {disputed ? (
+                      <div className="mt-3 space-y-2">
+                        <p className="text-sm font-bold text-orange-900">Not taking this one: it goes to the owner to sort out.</p>
+                        <input value={disputes[ticket.order_id]} onChange={(e) => setDisputes((d) => ({ ...d, [ticket.order_id]: e.target.value }))}
+                          aria-label="Why not" placeholder="Why? e.g. already paid, not my table"
+                          className="w-full rounded-lg border bg-white px-3 py-2 text-base" />
+                        <button type="button" onClick={() => setDisputes((d) => { const n = { ...d }; delete n[ticket.order_id]; return n; })}
+                          className="w-full rounded-lg border-2 px-3 py-2 text-sm font-bold">Take it after all</button>
+                      </div>
+                    ) : (
+                      <button type="button" onClick={() => setDisputes((d) => ({ ...d, [ticket.order_id]: '' }))}
+                        className="mt-3 w-full rounded-lg border-2 border-orange-500 px-3 py-2 text-sm font-bold text-orange-800">Not right: don&apos;t take it</button>
+                    )}
+                  </TicketCard>
+                );
+              })}
+            </div>
+            <BigButton tone="primary" disabled={Object.values(disputes).some((r) => !r.trim())} onClick={() => {
               setOpenStep('float');
-              toast('The manager will check these bills.', { icon: '⚠️' });
-            }}>Not right: call manager</BigButton>
+              if (disputedOrders.length) toast(`${disputedOrders.length} bill${disputedOrders.length > 1 ? 's' : ''} will go to the owner.`, { icon: '⚠️' });
+            }}>{disputedOrders.length === 0 ? 'Yes, I take them all' : `Take ${tickets.length - disputedOrders.length}, send ${disputedOrders.length} to the owner`}</BigButton>
+            {Object.values(disputes).some((r) => !r.trim()) && <p className="text-center text-sm font-semibold text-orange-800">Write why for each bill you don&apos;t take.</p>}
           </>
         )}
         {step === 'float' && (
           <>
             <h2 className="text-2xl font-bold">Count the float</h2>
             <p className="text-base text-muted-foreground">Count the money {view.fromCashier} left in the drawer.</p>
-            {disputedOrders.length > 0 && <p className="rounded-lg bg-orange-50 px-3 py-2 text-sm font-semibold text-orange-800">The manager will check the open bills.</p>}
+            {disputedOrders.length > 0 && <p className="rounded-lg bg-orange-50 px-3 py-2 text-sm font-semibold text-orange-800">{disputedOrders.length} bill{disputedOrders.length > 1 ? 's' : ''} you didn&apos;t take will go to the owner.</p>}
             <div className="rounded-xl border border-emerald-300 bg-card p-3">
               <CashCounter value={count} onChange={setCount} rate={rate} title="Float" />
             </div>
@@ -463,7 +554,8 @@ export default function CashPage() {
 
 interface OpenTicket {
   order_id: number; order_number: string; table_label: string | null; balance: number;
-  all_free?: number; original_user_name?: string | null;
+  all_free?: number; original_user_name?: string | null; created_at?: string;
+  items?: TicketItem[]; duplicate_of?: string | null;
 }
 interface SpentItem { id: number; reason: string | null; amount_cents: number; amount_khr_riel: number; media_id: number | null }
 
@@ -698,33 +790,54 @@ function drawerCountPayload(cash: CashCountValue, float: CashCountValue) {
   return { method: 'manual' as const, usd_cents: a.usd + b.usd, khr_riel: a.khr + b.khr };
 }
 
-const USE_COUNTER_KEY = 'flo.close.useCounter';
-function readUseCounter(): boolean {
-  try { return typeof window === 'undefined' ? true : localStorage.getItem(USE_COUNTER_KEY) !== '0'; } catch { return true; }
-}
-
-/** USD and KHR boxes typed straight into a Step 2 line (counter switched off). */
-function TotalsInput({ label, value, onChange }: { label: string; value: CashCountValue; onChange: (v: CashCountValue) => void }) {
-  // A line filled by the counter shows its totals; typing turns it into a typed total.
-  const shown = value.method === 'manual' ? value : (() => {
-    const t = cashCountTotals(value, 4100);
-    return { ...value, manualUsd: t.usd ? String(t.usd / 100) : '', manualKhr: t.khr ? String(t.khr) : '' };
-  })();
-  const set = (patch: Partial<CashCountValue>) => onChange({ ...shown, ...patch, method: 'manual' });
+/**
+ * One cash line in Step 2 (Float, Cash on hand). Tap it to make it the line the note counter fills,
+ * or type the USD and KHR totals straight in. The big number is the combined total; USD and KHR
+ * sit underneath. Typing makes it a typed total; tapping a note goes back to counting notes.
+ */
+function CountField({ n, label, hint, value, onChange, rate, active, onActivate, testId }: {
+  n: number; label: string; hint?: string; value: CashCountValue; onChange: (v: CashCountValue) => void;
+  rate: number; active: boolean; onActivate: () => void; testId: string;
+}) {
+  const t = cashCountTotals(value, rate);
+  const typed = value.method === 'manual';
+  const shownUsd = typed ? value.manualUsd : (t.usd ? String(t.usd / 100) : '');
+  const shownKhr = typed ? value.manualKhr : (t.khr ? String(t.khr) : '');
+  // Typing replaces any counted notes for this line, so the counter shows zeros again.
+  const type = (patch: Partial<CashCountValue>) => onChange({
+    ...emptyCashCount('manual'), manualUsd: shownUsd, manualKhr: shownKhr, ...patch, method: 'manual',
+  });
   return (
-    <div className="grid grid-cols-2 gap-2 border-b px-4 pb-3 ps-[3.75rem]">
-      <label className="block">
-        <span className="mb-1 block text-xs font-semibold uppercase text-emerald-700">{label} USD</span>
-        <input inputMode="decimal" value={shown.manualUsd} placeholder="0.00" aria-label={label + ' USD'}
-          onChange={(e) => set({ manualUsd: e.target.value.replace(/[^\d.]/g, '') })}
-          className="w-full rounded-lg border-2 border-emerald-300 bg-emerald-50 px-3 py-2 text-xl font-bold tabular-nums" />
-      </label>
-      <label className="block">
-        <span className="mb-1 block text-xs font-semibold uppercase text-orange-600">{label} KHR</span>
-        <input inputMode="numeric" value={shown.manualKhr} placeholder="0" aria-label={label + ' KHR'}
-          onChange={(e) => set({ manualKhr: e.target.value.replace(/\D/g, '') })}
-          className="w-full rounded-lg border-2 border-orange-300 bg-orange-50 px-3 py-2 text-xl font-bold tabular-nums" />
-      </label>
+    <div data-testid={testId} onClick={onActivate} onFocus={onActivate}
+      className={'cursor-pointer border-b px-4 py-3 ' + (active ? 'bg-sky-50 outline outline-2 -outline-offset-2 outline-sky-600' : '')}>
+      <div className="flex items-start gap-3">
+        <span className="mt-1 flex size-8 shrink-0 items-center justify-center rounded-full bg-slate-800 text-sm font-bold text-white">{n}</span>
+        <div className="min-w-0 flex-1">
+          <div className="text-lg font-bold">{label}{hint && <span className="ms-2 text-sm font-normal text-muted-foreground">{hint}</span>}</div>
+          <div className="text-xs text-muted-foreground">{active ? (typed ? 'Typed in · or tap notes on the right' : 'Counting notes on the right · or type below') : 'Tap to count or type'}</div>
+        </div>
+        <div className="text-end">
+          <div className="text-3xl font-black tabular-nums" data-testid={testId + '-total'}>{formatUsdCents(t.combined)}</div>
+          <div className="text-sm tabular-nums text-muted-foreground">
+            <span className="text-emerald-700">{formatUsdCents(t.usd)}</span> · <span className="text-orange-600">{formatKhr(t.khr)}</span>
+          </div>
+        </div>
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-2 ps-11">
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold uppercase text-emerald-700">USD</span>
+          <input inputMode="decimal" value={shownUsd} placeholder="0.00" aria-label={label + ' USD'}
+            onChange={(e) => type({ manualUsd: e.target.value.replace(/[^\d.]/g, '') })}
+            className="w-full rounded-lg border-2 border-emerald-300 bg-white px-3 py-2 text-lg font-bold tabular-nums" />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold uppercase text-orange-600">KHR</span>
+          <input inputMode="numeric" value={shownKhr} placeholder="0" aria-label={label + ' KHR'}
+            onChange={(e) => type({ manualKhr: e.target.value.replace(/\D/g, '') })}
+            className="w-full rounded-lg border-2 border-orange-300 bg-white px-3 py-2 text-lg font-bold tabular-nums" />
+        </label>
+      </div>
+      {typed && t.khr % 100 !== 0 && <p className="mt-1 ps-11 text-xs text-red-600">KHR must be a multiple of 100៛.</p>}
     </div>
   );
 }
@@ -745,12 +858,15 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
   const [lateClose, setLateClose] = useState(false);
   const [passTo, setPassTo] = useState('');
   const [ownerPin, setOwnerPin] = useState('');
+  // What happens to open tickets nobody can pay now: pass to the next shift, or send to the owner.
+  const [ticketPlan, setTicketPlan] = useState<'' | 'pass' | 'owner'>('');
+  const [passNote, setPassNote] = useState('');
+  const [ownerNote, setOwnerNote] = useState('');
+  const [managerPin, setManagerPin] = useState('');
   const [freeId, setFreeId] = useState<number | null>(null);
   const [freePin, setFreePin] = useState('');
-  // Counter ON: count notes on the right, then press "Use for Float" / "Use for Cash on hand".
-  // Counter OFF: type the totals straight into Step 2. Remembered on this device.
-  const [useCounter, setUseCounterState] = useState<boolean>(() => readUseCounter());
-  const [scratch, setScratch] = useState<CashCountValue>(emptyCashCount());
+  // The line the note counter fills: tap Float or Cash on hand to switch.
+  const [activeLine, setActiveLine] = useState<'float' | 'cash'>('float');
   const [floatCount, setFloatCount] = useState<CashCountValue>(emptyCashCount('manual'));
   const [count, setCount] = useState<CashCountValue>(emptyCashCount('manual'));
   const [spent, setSpent] = useState<SpentItem[]>([]);
@@ -841,7 +957,9 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
   const freeTickets = tickets.filter((t) => Number(t.all_free) === 1);
   const owedTickets = tickets.filter((t) => Number(t.all_free) !== 1);
   const openOwed = owedTickets.reduce((sum, ticket) => sum + Number(ticket.balance || 0), 0);
-  const ticketsBlock = freeTickets.length > 0 || (owedTickets.length > 0 && (!passTo || (lateClose && !ownerPin.trim())));
+  const passReady = ticketPlan === 'pass' && !!passTo && !!passNote.trim() && (!lateClose || !!ownerPin.trim());
+  const ownerReady = ticketPlan === 'owner' && !!ownerNote.trim() && !!managerPin.trim();
+  const ticketsBlock = freeTickets.length > 0 || (owedTickets.length > 0 && !passReady && !ownerReady);
   const floatCountCombined = combinedUsdCents(floatPayload.usd_cents, floatPayload.khr_riel, rate);
   const floatGap = floatCountCombined - openingCombined;
   const difference = countTotals.combined + floatCountCombined - expected;
@@ -859,12 +977,10 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
       toast.error('Close the $0 bills where everything is free first (manager PIN).');
       return;
     }
-    if (owedTickets.length > 0 && !passTo) {
-      toast.error('Take payment for the open tickets, or choose who takes them.');
-      return;
-    }
-    if (owedTickets.length > 0 && lateClose && !ownerPin.trim()) {
-      toast.error('Last close of the night: take payment for every ticket, or enter the owner PIN.');
+    if (owedTickets.length > 0 && !passReady && !ownerReady) {
+      toast.error(ticketPlan === 'pass' ? 'Choose who takes the tickets and write a note for them.'
+        : ticketPlan === 'owner' ? 'Write a note for the owner and enter a manager PIN.'
+        : 'Step 1 first: take payment, void in Orders, pass the tickets on, or send them to the owner.');
       return;
     }
     if (openingCombined > 0 && floatCountCombined === 0) {
@@ -881,13 +997,19 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
         float_retained: floatPayload,
         explanation: reason.trim() || undefined,
         device: 'pos',
-        pass_open_tickets: owedTickets.length > 0 || undefined,
-        pass_to_user_id: owedTickets.length > 0 ? passTo : undefined,
-        owner_pin: owedTickets.length > 0 && lateClose ? ownerPin.trim() : undefined,
+        ...(owedTickets.length > 0 && ownerReady ? {
+          send_to_owner: true, owner_note: ownerNote.trim(), manager_pin: managerPin.trim(),
+        } : {}),
+        ...(owedTickets.length > 0 && passReady ? {
+          pass_open_tickets: true, pass_to_user_id: passTo, pass_note: passNote.trim(),
+          owner_pin: lateClose ? ownerPin.trim() : undefined,
+        } : {}),
       });
       const passed = res.data?.passed_to_next_cashier;
       const passedName = staff.find((u) => u.id === passTo)?.name ?? 'the next cashier';
-      toast.success(passed?.tickets ? 'Shift closed. ' + passed.tickets + ' tickets passed to ' + passedName + '.' : 'Shift closed', { duration: 6000 });
+      const toOwner = Number(res.data?.sent_to_owner || 0);
+      toast.success(passed?.tickets ? 'Shift closed. ' + passed.tickets + ' tickets passed to ' + passedName + '.'
+        : toOwner ? `Shift closed. ${toOwner} open bill${toOwner > 1 ? 's' : ''} sent to the owner.` : 'Shift closed', { duration: 6000 });
       try {
         await printReportReceipt({ kind: 'shift', sessionId }, { auto: true });
       } catch (printError) {
@@ -899,23 +1021,12 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
       requestRegisterLock();
     } catch (error) {
       setOwnerPin('');
+      setManagerPin('');
       toast.error(errorText(error, 'Could not close the shift'));
       void reloadTickets().catch(() => {});
     }
   });
 
-  const setUseCounter = (on: boolean) => {
-    setUseCounterState(on);
-    try { localStorage.setItem(USE_COUNTER_KEY, on ? '1' : '0'); } catch { /* storage may be unavailable */ }
-  };
-  // Copies the counted notes into Float or Cash on hand. It replaces that line, never adds to it.
-  const applyCountTo = (target: 'float' | 'cash') => {
-    const totals = cashCountTotals(scratch, rate);
-    if (totals.usd === 0 && totals.khr === 0) { toast.error('Count the notes first.'); return; }
-    (target === 'float' ? setFloatCount : setCount)({ ...scratch, method: 'denominations' });
-    setScratch(emptyCashCount());
-    toast.success((target === 'float' ? 'Float' : 'Cash on hand') + ' set to ' + formatUsdCents(totals.usd) + (totals.khr ? ' + ' + formatKhr(totals.khr) : ''));
-  };
   const sales = report?.sales;
 
   return (
@@ -926,7 +1037,7 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
         {closingAs && <> — Closing: <b>{closingAs}</b></>}
       </p>
       {loading && <p className="text-sm text-muted-foreground">Loading shift figures…</p>}
-      <div className="grid min-h-0 grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(220px,0.9fr)_minmax(390px,1.2fr)_minmax(360px,1fr)]">
+      <div className="grid min-h-0 grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(200px,0.7fr)_minmax(380px,1.1fr)_minmax(440px,1.15fr)]">
         <aside className="space-y-3">
           <section className="rounded-xl border bg-card p-4">
             <h2 className="mb-2 text-lg font-bold">Shift Summary</h2>
@@ -992,53 +1103,82 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
                   </div>
                 ))}
                 {owedTickets.length > 0 && (
-                  <div className="rounded-lg border bg-white p-3">
-                    <div className="mb-1 flex items-center justify-between font-bold">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between text-lg font-black">
                       <span>{owedTickets.length} open ticket{owedTickets.length > 1 ? 's' : ''}</span>
                       <span className="tabular-nums">{formatUsdCents(Math.round(openOwed * 100))}</span>
                     </div>
-                    <ul className="mb-2 text-sm">
+                    <p className="text-sm text-muted-foreground">Read each ticket. Take payment, or a manager voids it in Orders. What can&apos;t be sorted out now is passed on or sent to the owner below.</p>
+                    <div data-testid="open-ticket-grid" className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3">
                       {owedTickets.map((t) => (
-                        <li key={t.order_id} className="flex justify-between border-t py-1">
-                          <span>{t.table_label || t.order_number}{t.original_user_name ? <span className="text-muted-foreground"> · {t.original_user_name}</span> : null}</span>
-                          <span className="tabular-nums">{formatUsdCents(Math.round(Number(t.balance || 0) * 100))}</span>
-                        </li>
+                        <TicketCard key={t.order_id} t={t} tone={t.duplicate_of ? 'warn' : 'default'}>
+                          <button type="button" onClick={() => router.push('/orders?search=' + encodeURIComponent(String(t.order_number)))}
+                            className="mt-3 w-full rounded-lg border-2 border-emerald-700 px-2 py-2 text-sm font-bold text-emerald-800">
+                            {t.duplicate_of ? 'Void in Orders (manager PIN)' : 'Pay or void in Orders'}
+                          </button>
+                        </TicketCard>
                       ))}
-                    </ul>
-                    <button type="button" onClick={() => router.push('/orders')} className="mb-2 w-full rounded-lg border-2 border-emerald-700 px-3 py-2 text-sm font-bold text-emerald-800">Take payment now</button>
-                    {lateClose ? (
-                      <div className="rounded-lg bg-red-50 p-2 text-sm text-red-900">
-                        <p className="font-bold">Last close of the night: every ticket must be paid or cancelled.</p>
-                        <p className="mb-2 text-xs">Only the owner can let them stay open overnight.</p>
-                        <select value={passTo} onChange={(e) => setPassTo(e.target.value)} aria-label="Pass tickets to"
-                          className="mb-2 w-full rounded-lg border bg-white px-2 py-2 text-base text-foreground">
-                          <option value="">Pass them to…</option>
-                          {staff.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-                        </select>
-                        <input type="password" inputMode="numeric" value={ownerPin} onChange={(e) => setOwnerPin(e.target.value)} aria-label="Owner PIN"
-                          placeholder="Owner PIN" className="w-full rounded-lg border bg-white px-3 py-2 text-base text-foreground" />
+                    </div>
+                    <div className="rounded-xl border-2 border-slate-300 bg-white p-3">
+                      <p className="mb-2 text-base font-bold">Can&apos;t sort them out now?</p>
+                      <div className={'grid gap-2 ' + (lateClose ? 'grid-cols-1' : 'grid-cols-2')}>
+                        {!lateClose && (
+                          <button type="button" data-testid="plan-pass" onClick={() => setTicketPlan('pass')}
+                            className={'rounded-xl border-2 px-3 py-3 text-base font-bold ' + (ticketPlan === 'pass' ? 'border-sky-700 bg-sky-700 text-white' : 'border-sky-700 text-sky-800')}>
+                            ➡ Pass to next shift
+                          </button>
+                        )}
+                        <button type="button" data-testid="plan-owner" onClick={() => setTicketPlan('owner')}
+                          className={'rounded-xl border-2 px-3 py-3 text-base font-bold ' + (ticketPlan === 'owner' ? 'border-red-700 bg-red-700 text-white' : 'border-red-700 text-red-800')}>
+                          👤 Send to owner (manager PIN)
+                        </button>
                       </div>
-                    ) : (
-                      <label className="block text-sm font-semibold">
-                        Or pass them to
-                        <select value={passTo} onChange={(e) => setPassTo(e.target.value)} aria-label="Pass tickets to"
-                          className="mt-1 w-full rounded-lg border bg-white px-2 py-2 text-base">
-                          <option value="">Choose a person…</option>
-                          {staff.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-                        </select>
-                      </label>
-                    )}
+                      {lateClose && ticketPlan !== 'pass' && (
+                        <p className="mt-2 text-sm text-muted-foreground">
+                          Last close of the night: nothing is passed to the morning. Send what&apos;s left to the owner; the shift still closes and the Z report prints.{' '}
+                          <button type="button" className="underline" onClick={() => setTicketPlan('pass')}>Owner is here: pass on with owner PIN</button>
+                        </p>
+                      )}
+                      {ticketPlan === 'pass' && (
+                        <div className="mt-3 space-y-2">
+                          <select value={passTo} onChange={(e) => setPassTo(e.target.value)} aria-label="Pass tickets to"
+                            className="w-full rounded-lg border bg-white px-2 py-2 text-base">
+                            <option value="">Who takes them?</option>
+                            {staff.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+                          </select>
+                          <textarea value={passNote} onChange={(e) => setPassNote(e.target.value)} rows={2} aria-label="Note for the next cashier"
+                            placeholder="Note for them (required), e.g. F3 still drinking, will pay later"
+                            className="w-full rounded-lg border bg-white px-3 py-2 text-base" />
+                          {lateClose && (
+                            <input type="password" inputMode="numeric" value={ownerPin} onChange={(e) => setOwnerPin(e.target.value)} aria-label="Owner PIN"
+                              placeholder="Owner PIN" className="w-full rounded-lg border bg-white px-3 py-2 text-base" />
+                          )}
+                          <p className="text-xs text-muted-foreground">They see every ticket and your note when they open their shift, and can refuse a ticket: then it goes to the owner.</p>
+                        </div>
+                      )}
+                      {ticketPlan === 'owner' && (
+                        <div className="mt-3 space-y-2">
+                          <textarea value={ownerNote} onChange={(e) => setOwnerNote(e.target.value)} rows={2} aria-label="Note for the owner"
+                            placeholder="What happened? (required), e.g. not sure if it's a duplicate"
+                            className="w-full rounded-lg border bg-white px-3 py-2 text-base" />
+                          <input type="password" inputMode="numeric" value={managerPin} onChange={(e) => setManagerPin(e.target.value)} aria-label="Manager PIN"
+                            placeholder="Manager PIN" className="w-full rounded-lg border bg-white px-3 py-2 text-base" />
+                          <p className="text-xs text-muted-foreground">The bills stay open in Orders for the owner, show on the Z report, and the owner gets a Telegram message. Your shift closes normally.</p>
+                        </div>
+                      )}
+                    </div>
+                    {!ticketsBlock && <p className="text-base font-semibold text-emerald-700">✓ Step 1 done</p>}
                   </div>
                 )}
               </div>
             )}
           </section>
 
-          <section className="overflow-hidden rounded-xl border bg-card">
-            <h2 className="bg-emerald-50 px-4 py-3 text-lg font-bold">Step 2 · Count the cash</h2>
+          <section className={'overflow-hidden rounded-xl border bg-card ' + (ticketsBlock ? 'pointer-events-none opacity-50' : '')}>
+            <h2 className="bg-emerald-50 px-4 py-3 text-lg font-bold">Step 2 · Count the cash{ticketsBlock ? ' (finish Step 1 first)' : ''}</h2>
             <CloseLine n={1} label="Cash sales" hint="(from POS)" value={formatUsdCents(cashSales)} />
-            <CloseLine n={2} label="Float" hint={`(start ${formatUsdCents(openingCombined)})`} value={formatUsdCents(floatCountCombined)} />
-            {!useCounter && <TotalsInput label="Float" value={floatCount} onChange={setFloatCount} />}
+            <CountField n={2} label="Float" hint={`(start ${formatUsdCents(openingCombined)})`} value={floatCount} onChange={setFloatCount}
+              rate={rate} active={activeLine === 'float'} onActivate={() => setActiveLine('float')} testId="close-float" />
             <div className="border-b">
               <CloseLine n={3} label="Cash payouts" value={'−' + formatUsdCents(payoutTotal)} tone="minus">
                 <button type="button" onClick={() => setAddingPayout(true)}
@@ -1059,10 +1199,8 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
                 </ul>
               )}
             </div>
-            <div className="bg-emerald-50">
-              <CloseLine n={4} label="Cash on hand" hint="(without float)" value={formatUsdCents(countTotals.combined)} />
-              {!useCounter && <TotalsInput label="Cash on hand" value={count} onChange={setCount} />}
-            </div>
+            <CountField n={4} label="Cash on hand" hint="(without float)" value={count} onChange={setCount}
+              rate={rate} active={activeLine === 'cash'} onActivate={() => setActiveLine('cash')} testId="close-cash" />
             <CloseLine n={5} label="Difference" value={signedUsd(difference)} tone={difference === 0 ? 'good' : 'bad'} />
             <p className="-mt-2 px-4 pb-3 ps-[3.75rem] text-sm text-muted-foreground">
               Should be {formatUsdCents(expected - floatCountCombined)} · counted {formatUsdCents(countTotals.combined)}
@@ -1087,40 +1225,28 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
           </button>
         </main>
 
-        <aside className="rounded-xl border border-emerald-300 bg-card p-3">
-          <button type="button" role="switch" aria-checked={useCounter} onClick={() => setUseCounter(!useCounter)}
-            data-testid="close-use-counter"
-            className="mb-3 flex w-full items-center justify-between gap-3 rounded-xl border-2 border-slate-300 bg-white px-4 py-3 text-start">
-            <span>
-              <span className="block text-lg font-bold">{useCounter ? 'Count notes' : 'Type totals'}</span>
-              <span className="block text-sm text-muted-foreground">{useCounter ? 'Turn off to type the totals in Step 2' : 'Turn on to count note by note'}</span>
-            </span>
-            <span className="flex shrink-0 items-center gap-2">
-              <span className="text-sm font-bold">Counter</span>
-              <span className={'relative inline-flex h-8 w-14 items-center rounded-full transition-colors ' + (useCounter ? 'bg-emerald-600' : 'bg-slate-300')}>
-                <span className={'inline-block size-6 rounded-full bg-white shadow transition-transform ' + (useCounter ? 'translate-x-7' : 'translate-x-1')} />
-              </span>
-              <span className={'w-9 text-sm font-extrabold ' + (useCounter ? 'text-emerald-700' : 'text-slate-500')}>{useCounter ? 'ON' : 'OFF'}</span>
-            </span>
-          </button>
-          {useCounter ? (
-            <>
-              <CashCounter value={scratch} onChange={setScratch} rate={rate} title="Count the notes" allowManual={false} />
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                <button type="button" onClick={() => applyCountTo('float')} data-testid="close-use-for-float"
-                  className="rounded-xl bg-sky-700 px-3 py-3 text-base font-bold text-white">Use for Float</button>
-                <button type="button" onClick={() => applyCountTo('cash')} data-testid="close-use-for-cash"
-                  className="rounded-xl bg-emerald-700 px-3 py-3 text-base font-bold text-white">Use for Cash on hand</button>
-              </div>
-              <p className="mt-2 rounded-lg bg-muted/50 p-2 text-xs text-muted-foreground">
-                Count the float that stays in the drawer, press Use for Float. Then count the cash you take out, press Use for Cash on hand. Each press replaces that line.
-              </p>
-            </>
-          ) : (
-            <p className="rounded-lg bg-muted/50 p-3 text-sm text-muted-foreground">
-              Type the Float and Cash on hand totals in Step 2.
-            </p>
-          )}
+        <aside className={'rounded-xl border-2 bg-card p-3 ' + (activeLine === 'float' ? 'border-sky-600' : 'border-emerald-600') + (ticketsBlock ? ' pointer-events-none opacity-50' : '')}>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h3 className="text-lg font-bold">Notes in <span data-testid="counter-target" className={activeLine === 'float' ? 'text-sky-700' : 'text-emerald-700'}>{activeLine === 'float' ? 'Float' : 'Cash on hand'}</span></h3>
+            <button type="button" onClick={() => (activeLine === 'float' ? setFloatCount : setCount)(emptyCashCount())}
+              className="rounded-lg border px-3 py-1 text-sm">Clear</button>
+          </div>
+          <div className="mb-3 grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => setActiveLine('float')}
+              className={'rounded-lg border-2 px-2 py-2 text-sm font-bold ' + (activeLine === 'float' ? 'border-sky-600 bg-sky-600 text-white' : 'border-sky-600 text-sky-800')}>Float</button>
+            <button type="button" onClick={() => setActiveLine('cash')}
+              className={'rounded-lg border-2 px-2 py-2 text-sm font-bold ' + (activeLine === 'cash' ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-emerald-600 text-emerald-800')}>Cash on hand</button>
+          </div>
+          {(() => {
+            const line = activeLine === 'float' ? floatCount : count;
+            const setLine = activeLine === 'float' ? setFloatCount : setCount;
+            // A typed line shows empty notes; tapping a note switches it back to counting notes.
+            const shown = line.method === 'manual' ? emptyCashCount() : line;
+            return <CashCounter value={shown} onChange={(v) => setLine({ ...v, method: 'denominations' })} rate={rate} allowManual={false} />;
+          })()}
+          <p className="mt-2 rounded-lg bg-muted/50 p-2 text-xs text-muted-foreground">
+            Count the float that stays in the drawer first, then tap Cash on hand and count what you take out. Or type the totals into each line.
+          </p>
         </aside>
       </div>
       {addingPayout && (

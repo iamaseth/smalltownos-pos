@@ -200,9 +200,12 @@ export default function PrintCenter({ open, onOpenChange: setOpen }: { open: boo
   return (
     <div className="relative">
       {(failedCount > 0 || !(printMethod === 'browser' || usbConnected || transport === 'native')) && <button type="button" onClick={() => setOpen(!open)}
-        className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-[11px] font-semibold ${tone}`} aria-expanded={open}>
-        {failedCount > 0 ? <AlertTriangle size={15} /> : <Printer size={15} />}
-        <span>{failedCount > 0 ? `${failedCount} not printed` : label}</span>
+        aria-label={failedCount > 0 ? `${failedCount} not printed` : label} title={failedCount > 0 ? `${failedCount} not printed` : label}
+        className={`flex h-10 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold md:h-auto md:gap-2 md:py-1.5 ${tone}`} aria-expanded={open}>
+        {failedCount > 0 ? <AlertTriangle size={18} /> : <Printer size={18} />}
+        {/* Phones show the icon only (plus the count when tickets failed); the words show from tablet size up. */}
+        {failedCount > 0 && <span className="text-sm md:hidden">{failedCount}</span>}
+        <span className="hidden md:inline">{failedCount > 0 ? `${failedCount} not printed` : label}</span>
       </button>}
       {open && (
         <>

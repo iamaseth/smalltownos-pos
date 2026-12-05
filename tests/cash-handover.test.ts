@@ -316,8 +316,11 @@ async function main() {
   const viaOther = await request(app).get('/api/cash-handover/open-tickets').set('Authorization', B);
   assert(viaOther.status === 200 && !viaOther.body.staff.some((u: { id: string }) => u.id === 'cashier-a')
     && viaOther.body.staff.some((u: { id: string }) => u.id === 'cashier-b'), 'the pass-to list hides the shift cashier, not whoever is signed in on the till');
-  const passClose = await request(app).post(`/api/cash-handover/sessions/${s8}/closing-count`).set('Authorization', A)
+  const noNote = await request(app).post(`/api/cash-handover/sessions/${s8}/closing-count`).set('Authorization', A)
     .send({ count: { method: 'manual', usd_cents: 0, khr_riel: 0 }, float_out: { usd_cents: 5000, khr_riel: 0 }, pass_open_tickets: true, pass_to_user_id: 'cashier-b', device: 'pos' });
+  assert(noNote.status === 400 && noNote.body.code === 'pass_note_required', 'passing tickets needs a note for the next cashier');
+  const passClose = await request(app).post(`/api/cash-handover/sessions/${s8}/closing-count`).set('Authorization', A)
+    .send({ count: { method: 'manual', usd_cents: 0, khr_riel: 0 }, float_out: { usd_cents: 5000, khr_riel: 0 }, pass_open_tickets: true, pass_to_user_id: 'cashier-b', pass_note: 'F3 still drinking, will pay later', device: 'pos' });
   assert(passClose.status === 200, `close with bills passed on succeeds (${passClose.status} ${passClose.body.error || ''})`);
   assert(passClose.body.passed_to_next_cashier?.tickets >= 2, 'the unpaid bills are passed to the next cashier');
   const assigned = db.prepare(`SELECT assigned_to FROM ticket_handovers WHERE cash_handover_id = ?`).get(passClose.body.passed_to_next_cashier.handover_id) as { assigned_to: string };
@@ -329,6 +332,8 @@ async function main() {
   const waitingNext = await request(app).get('/api/cash-handover/status').set('Authorization', B);
   const incoming = waitingNext.body.awaiting_incoming.find((h: { id: number }) => h.id === passClose.body.passed_to_next_cashier.handover_id);
   assert(!!incoming && incoming.tickets.length >= 2, 'next cashier sees the passed bills before opening');
+  assert(incoming.pass_note === 'F3 still drinking, will pay later', `next cashier sees the note (${incoming.pass_note})`);
+  assert(incoming.tickets.every((t: { items: unknown[] }) => Array.isArray(t.items)), 'each passed bill comes with its items');
   const firstTicket = incoming.tickets[0].order_id;
   const received = await request(app).post(`/api/cash-handover/handovers/${incoming.id}/receive`).set('Authorization', B)
     .send({ count: { method: 'manual', usd_cents: 5000, khr_riel: 0 }, device: 'pos', disputed_orders: [{ order_id: firstTicket, reason: 'Not right: call manager' }] });
@@ -336,6 +341,12 @@ async function main() {
   const passedItems = db.prepare(`SELECT i.order_id, i.item_status FROM ticket_handover_items i JOIN ticket_handovers t ON t.id = i.ticket_handover_id WHERE t.cash_handover_id = ?`).all(incoming.id) as { order_id: number; item_status: string }[];
   assert(passedItems.find((i) => i.order_id === firstTicket)?.item_status === 'disputed' && passedItems.filter((i) => i.item_status === 'accepted').length >= 1,
     '"Not right: call manager" marks the bill for the manager, the rest are accepted');
+  assert(received.body.disputed_to_owner === 1, 'the bill not accepted is sent to the owner');
+  const ownerList = require('../main/services/owner-review').listOwnerReview(db);
+  assert(ownerList.some((e: { order_id: number; source: string; note: string }) => e.order_id === firstTicket && e.source === 'disputed' && /Not accepted by Dara/.test(e.note)),
+    'the owner list has it, with who did not accept it and why');
+  const afterReceive = await request(app).get('/api/cash-handover/open-tickets').set('Authorization', B);
+  assert(!afterReceive.body.tickets.some((t: { order_id: number }) => t.order_id === firstTicket), 'a bill on the owner list no longer blocks the next close');
   const s9 = received.body.session.id;
 
   console.log('Section 8: receipt photos from a phone (QR link)');
@@ -384,7 +395,7 @@ async function main() {
   const phoneCount = handover.phoneUploadCount(db, s9);
   assert(phoneCount === 3 && prevMax === 20, 'per-shift photo count includes removed photos (limit 20)');
   await request(app).post(`/api/cash-handover/sessions/${s9}/closing-count`).set('Authorization', B)
-    .send({ count: { method: 'manual', usd_cents: 0, khr_riel: 0 }, float_out: { usd_cents: 5000, khr_riel: 0 }, pass_open_tickets: true, pass_to_user_id: 'cashier-a' });
+    .send({ count: { method: 'manual', usd_cents: 0, khr_riel: 0 }, float_out: { usd_cents: 5000, khr_riel: 0 }, pass_open_tickets: true, pass_to_user_id: 'cashier-a', pass_note: 'two open tabs' });
   const afterClose = await request(publicApp).post('/api/receipt-upload').send({ t: token, data: pngQ });
   assert(afterClose.status === 409, 'the link stops working once the shift is closed');
 
@@ -453,6 +464,69 @@ async function main() {
   const { isLateCloseAt } = handover;
   assert(isLateCloseAt(22, '22') && isLateCloseAt(23, null) && isLateCloseAt(3, '22'), 'after 22:00 and before 05:00 is the last close of the night');
   assert(!isLateCloseAt(21, '22') && !isLateCloseAt(10, null) && !isLateCloseAt(23, 'off'), 'earlier in the day, or with the rule off, tickets can be passed on');
+
+
+  console.log('Section 11: open bills first — items, duplicate hint, send to owner, overnight shift');
+  const addItems = (orderId: number, items: Array<[string, string, number]>) => {
+    for (const [pid, name, qty] of items) {
+      db.prepare(`INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity, subtotal, total, status, created_at, updated_at) VALUES (?, ?, ?, 2.5, ?, ?, ?, 'served', ?, ?)`)
+        .run(orderId, pid, name, qty, 2.5 * qty, 2.5 * qty, now(), now());
+    }
+  };
+  const t0 = new Date(Date.now() - 20 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19);
+  const t1 = new Date(Date.now() - 12 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19);
+  const dupId = Number(db.prepare(`INSERT INTO orders (order_number, user_id, type, status, subtotal, total, created_at, updated_at) VALUES ('ORD-0002', 'cashier-a', 'takeaway', 'served', 27.5, 27.5, ?, ?)`).run(t0, t0).lastInsertRowid);
+  db.prepare(`INSERT INTO bills (bill_number, order_id, subtotal, total, paid_amount, balance, payment_status, payment_details, created_at, updated_at) VALUES ('B-DUP', ?, 27.5, 27.5, 0, 27.5, 'unpaid', '[]', ?, ?)`).run(dupId, t0, t0);
+  addItems(dupId, [['p-melon', 'Watermelon Juice', 1], ['p-passion', 'Passion Soda', 2]]);
+  const paidId = Number(db.prepare(`INSERT INTO orders (order_number, user_id, type, status, subtotal, total, created_at, updated_at) VALUES ('ORD-0003', 'cashier-a', 'takeaway', 'completed', 32, 32, ?, ?)`).run(t1, t1).lastInsertRowid);
+  db.prepare(`INSERT INTO bills (bill_number, order_id, subtotal, total, paid_amount, balance, payment_status, payment_details, paid_at, created_at, updated_at) VALUES ('B-PAID3', ?, 32, 32, 32, 0, 'paid', '[]', ?, ?, ?)`).run(paidId, t1, t1, t1);
+  addItems(paidId, [['p-melon', 'Watermelon Juice', 1], ['p-passion', 'Passion Soda', 2], ['p-amer', 'Americano', 1]]);
+  const withHints = await request(app).get('/api/cash-handover/open-tickets').set('Authorization', A);
+  const dupTicket = withHints.body.tickets.find((t: { order_id: number }) => t.order_id === dupId);
+  assert(!!dupTicket && dupTicket.items.length === 2 && dupTicket.items.some((i: { name: string; quantity: number }) => i.name === 'Passion Soda' && i.quantity === 2),
+    'each open ticket lists its items (name × quantity)');
+  assert(dupTicket?.duplicate_of === 'ORD-0003', `an open ticket re-rung and paid as another order is flagged as a likely duplicate (${dupTicket?.duplicate_of})`);
+  const otherTickets = withHints.body.tickets.filter((t: { order_id: number; duplicate_of: string | null }) => t.order_id !== dupId && t.duplicate_of);
+  assert(otherTickets.length === 0, 'tickets without a matching paid order are not flagged');
+
+  const ownerNoNote = await request(app).post(`/api/cash-handover/sessions/${s10}/closing-count`).set('Authorization', A)
+    .send({ count: { method: 'manual', usd_cents: 0, khr_riel: 0 }, float_out: { usd_cents: 5000, khr_riel: 0 }, send_to_owner: true, manager_pin: '4321' });
+  assert(ownerNoNote.status === 400 && ownerNoNote.body.code === 'owner_note_required', 'sending to the owner needs a note');
+  const ownerCashierPin = await request(app).post(`/api/cash-handover/sessions/${s10}/closing-count`).set('Authorization', A)
+    .send({ count: { method: 'manual', usd_cents: 0, khr_riel: 0 }, float_out: { usd_cents: 5000, khr_riel: 0 }, send_to_owner: true, owner_note: 'Not sure, maybe a duplicate', manager_pin: '1111' });
+  assert(ownerCashierPin.status === 403, 'a cashier PIN cannot send bills to the owner');
+  assert((db.prepare(`SELECT status FROM cash_sessions WHERE id = ?`).get(s10) as { status: string }).status === 'open', 'a refused close leaves the shift open');
+  const ownerClose = await request(app).post(`/api/cash-handover/sessions/${s10}/closing-count`).set('Authorization', A)
+    .send({ count: { method: 'manual', usd_cents: 0, khr_riel: 0 }, float_out: { usd_cents: 5000, khr_riel: 0 }, send_to_owner: true, owner_note: 'Not sure, maybe a duplicate', manager_pin: '4321' });
+  assert(ownerClose.status === 200, `with a manager PIN and a note the shift closes anyway (${ownerClose.status} ${ownerClose.body.error || ''})`);
+  assert(ownerClose.body.sent_to_owner >= 1, 'the open bills are sent to the owner');
+  assert((db.prepare(`SELECT status FROM cash_sessions WHERE id = ?`).get(s10) as { status: string }).status === 'closed', 'the shift is closed');
+  const zReport = require('../main/services/shift-report').buildShiftReport(s10);
+  assert(zReport.kind === 'Z' && zReport.notes.some((n: string) => /Open bills sent to owner: \d+ · \$/.test(n) && /Not sure, maybe a duplicate/.test(n)),
+    'the Z report shows the bills sent to the owner, with the note');
+  const ownerStatus = await request(app).get('/api/cash-handover/status').set('Authorization', M);
+  const entry = (ownerStatus.body.owner_review || []).find((e: { order_id: number }) => e.order_id === dupId);
+  assert(!!entry && entry.approved_by_name === 'Manager' && entry.source === 'close' && /Passion Soda/.test(entry.note), 'managers and owners see it on the owner list, with the items and who approved');
+  const cashierStatus = await request(app).get('/api/cash-handover/status').set('Authorization', A);
+  assert(Array.isArray(cashierStatus.body.owner_review) && cashierStatus.body.owner_review.length === 0, 'cashiers do not see the owner list');
+  assert((db.prepare(`SELECT status FROM orders WHERE id = ?`).get(dupId) as { status: string }).status === 'served', 'the bill itself stays open for the owner to pay or void');
+
+  const s11open = await request(app).post('/api/cash-handover/open').set('Authorization', B)
+    .send({ count: { method: 'manual', usd_cents: 5000, khr_riel: 0 }, device: 'pos' });
+  assert(s11open.status === 200, 'the next shift opens');
+  const nextTickets = await request(app).get('/api/cash-handover/open-tickets').set('Authorization', B);
+  assert(!nextTickets.body.tickets.some((t: { order_id: number }) => t.order_id === dupId), 'the next shift is not blocked by bills on the owner list');
+  db.prepare(`UPDATE bills SET payment_status = 'paid', paid_amount = total, balance = 0, paid_at = ? WHERE order_id = ?`).run(now(), dupId);
+  db.prepare(`UPDATE orders SET status = 'completed' WHERE id = ?`).run(dupId);
+  assert(!require('../main/services/owner-review').listOwnerReview(db).some((e: { order_id: number }) => e.order_id === dupId), 'once the owner sorts it out in Orders, it drops off the list');
+
+  const { isOvernightSession } = require('../main/routes/cash-sessions');
+  // Phnom Penh is UTC+7: 17:19 local = 10:19 UTC.
+  assert(isOvernightSession({ opened_at: '2026-12-04 10:19:46' }, new Date('2026-12-05T02:40:00Z')), 'a shift from 17:19 yesterday is flagged as last night\u2019s shift at 09:40 this morning');
+  assert(!isOvernightSession({ opened_at: '2026-12-04 10:19:46' }, new Date('2026-12-04T18:50:00Z')), 'at 01:50 the same night it is not flagged (late close is still the same night)');
+  assert(!isOvernightSession({ opened_at: '2026-12-05 00:30:00' }, new Date('2026-12-05T02:40:00Z')), 'a shift opened at 07:30 this morning is not flagged');
+  const gate = await request(app).get('/api/cash-sessions/gate').set('Authorization', B);
+  assert(gate.status === 200 && gate.body.open === true && gate.body.overnight === false, `the shift check reports a fresh shift as not overnight (${JSON.stringify(gate.body).slice(0, 120)})`);
 
   console.log('='.repeat(50));
   console.log(`Passed ${passed}/${passed + failed}, failed ${failed}`);
