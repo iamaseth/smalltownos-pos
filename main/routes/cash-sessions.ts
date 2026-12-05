@@ -238,6 +238,22 @@ export function openSessionTxn(db: ReturnType<typeof getDatabase>, openedBy: str
   return db.prepare(`SELECT * FROM cash_sessions WHERE id = ?`).get(sessionId) as CashSessionRow;
 }
 
+/** Morning hour after which a shift opened before it counts as "last night's shift". */
+const OVERNIGHT_CHECK_TIME = '06:00';
+
+/**
+ * BackStreet: true when the open shift started before this morning's check time (06:00) and it
+ * is now past it, i.e. last night's shift was never closed and the day shift is about to sell on
+ * it. Not true during a late night close (01:00 is still the same night).
+ */
+export function isOvernightSession(session: { opened_at: string } | undefined | null, nowDate: Date = new Date()): boolean {
+  if (!session?.opened_at) return false;
+  const opened = new Date(`${String(session.opened_at).replace(' ', 'T')}Z`);
+  if (Number.isNaN(opened.getTime())) return false;
+  const tz = tenantTimezone();
+  return localDateInTimezone(opened, tz, OVERNIGHT_CHECK_TIME) < localDateInTimezone(nowDate, tz, OVERNIGHT_CHECK_TIME);
+}
+
 /**
  * Lightweight shift gate for every till and waiter device: is a shift required,
  * and is one open? Only needs orders.create so waiters without cash permissions
@@ -251,6 +267,7 @@ router.get('/gate', requirePermission('orders.create'), (_req: Request, res: Res
       required: isShiftRequired(),
       open: !!session,
       session: session ? { id: session.id, opened_by_name: session.opened_by_name, opened_at: session.opened_at } : null,
+      overnight: isOvernightSession(session),
     });
   } catch (error: unknown) {
     const status = errorStatus(error);

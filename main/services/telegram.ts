@@ -559,6 +559,20 @@ export function runScheduledChecks(db: Db = getDatabase(), now: Date = new Date(
     enqueueReport('monthly_items', { startDate: lastMonthStart, endDate: lastMonthEnd }, `monthly_items|${lastMonthStart.slice(0, 7)}`, `Item Sales Report ${lastMonthStart.slice(0, 7)}`, db);
   }
 
+  // BackStreet: last night's shift is still open in the morning (the close never happened), so
+  // the day shift would sell on it. Tell owners and managers once per shift.
+  try {
+    const open = (require('./shift-session-gate') as typeof import('./shift-session-gate')).getOpenSession(db);
+    const { isOvernightSession } = require('../routes/cash-sessions') as typeof import('../routes/cash-sessions');
+    if (open && isOvernightSession(open, now)) {
+      enqueueAlert(
+        `Shift #${open.id} (${open.opened_by_name || 'last night'}) is still open`,
+        'Last night\'s shift was never closed. A manager should close it on the Cash page before the day shift opens, so the two drawers are not mixed.',
+        `shift-still-open|${open.id}`, db,
+      );
+    }
+  } catch { /* never let an alert break the other checks */ }
+
   const low = (require('./supplies') as typeof import('./supplies')).listSupplies(db, { lowStockOnly: true });
   let alerted: { date: string; ids: string[] } = { date: '', ids: [] };
   try { alerted = JSON.parse(setting(db, 'telegram_low_stock_alerted') || '{"date":"","ids":[]}'); } catch { alerted = { date: '', ids: [] }; }
