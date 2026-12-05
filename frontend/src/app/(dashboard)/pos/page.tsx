@@ -29,7 +29,7 @@ import OpenTabsModal from '@/components/pos/OpenTabsModal';
 import PrepaidCheckoutModal, { type PrepaidPayment, type PrepaidDiscount } from '@/components/pos/PrepaidCheckoutModal';
 import PosTopbar from '@/components/pos/PosTopbar';
 import { useCashSession } from '@/hooks/useCashSession';
-import { ShiftRequiredOverlay, useShiftGate } from '@/components/pos/ShiftRequiredOverlay';
+import { OvernightShiftOverlay, ShiftRequiredOverlay, useShiftGate } from '@/components/pos/ShiftRequiredOverlay';
 import { tenantCan } from '@/lib/permissions';
 import { CashDrawerMovementModal } from '@/components/dashboard/CashDrawerMovementModal';
 import { useCashDrawerMovements } from '@/hooks/useCashDrawerMovements';
@@ -1504,6 +1504,7 @@ export default function POSPage() {
         onOpenSearch={() => setSearchOpen(true)}
       />
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {!shiftGate.blocked && <OvernightShiftOverlay gate={shiftGate.gate} canClose={tenantCan(currentTenant, 'cash.shifts.close')} />}
         {shiftGate.blocked && (
           <ShiftRequiredOverlay canOpenShift={tenantCan(currentTenant, 'cash.shifts.open')} onCheckAgain={() => { void shiftGate.refresh(); }} />
         )}
