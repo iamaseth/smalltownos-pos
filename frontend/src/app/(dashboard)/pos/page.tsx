@@ -852,9 +852,34 @@ export default function POSPage() {
       }
     } catch (error) {
       if (error instanceof OrderAttemptStorageError) reportOrderStorageFailure(t('placeOrderFailed'));
+      else if (await switchToOpenTableOrder(error)) { /* items kept; staff confirms with Add to … */ }
       else reportOrderRequestFailure(error, t('placeOrderFailed'));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  /**
+   * BackStreet: the table already has an open order (another device started it, or the table
+   * list was stale). Keep the cart, open that order, and let staff add the items to it with one
+   * more tap — instead of a second, hidden bill on the same table.
+   */
+  const switchToOpenTableOrder = async (error: unknown): Promise<boolean> => {
+    const body = (error as { response?: { status?: number; data?: { code?: string; order_id?: number; table_number?: string } } })?.response;
+    if (body?.status !== 409 || body.data?.code !== 'table_has_open_order' || !body.data.order_id) return false;
+    try {
+      clearPostpaidAttempt();
+      const { data } = await api.get(`/orders/${body.data.order_id}`);
+      const order = data.order as Order;
+      cart.setOrderType('dine_in');
+      setPendingDestination('table');
+      cart.setGuestCount(order.guest_count || 1);
+      setPendingOrder(order);
+      await refreshTables();
+      toast(`Table ${body.data.table_number ?? ''} already has an open order (#${String(order.order_number).split('-').pop()}). Your items are still in the cart: tap Add to add them to it.`, { icon: 'ℹ️', duration: 8000 });
+      return true;
+    } catch {
+      return false;
     }
   };
 
@@ -1392,7 +1417,7 @@ export default function POSPage() {
       else void handlePayTab(pendingOrder);
     },
     onShowTabs: () => { void refreshOpenTabs(); void refreshTables(); setShowOpenTabs(true); },
-    openTabCount: openTabs.length + tables.filter((tb) => tb.status === 'occupied' && (tb.current_order || tb.activeOrder)).length,
+    openTabCount: openTabs.length + tables.filter((tb) => tb.current_order || tb.activeOrder).length,
     onEditItem: setEditingCartItem,
     existingOrder: pendingOrder,
     onPrintBill: pendingOrder ? () => { void printCustomerBill(pendingOrder.id); } : undefined,

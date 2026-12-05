@@ -36,7 +36,8 @@ export default function OpenTabsModal({ tabs, tables = [], onOpenTable, now, pay
   const q = query.trim().toLowerCase();
   const tableRows: Row[] = tables.flatMap((table) => {
     const order = table.current_order || table.activeOrder;
-    return table.status === 'occupied' && order ? [{ key: `t${table.id}`, kind: 'table' as const, title: table.name, order, table }] : [];
+    // Listed by its open order, not by the table's status: a status out of step must never hide a bill.
+    return order ? [{ key: `t${table.id}`, kind: 'table' as const, title: table.name, order, table }] : [];
   });
   // To Go orders sent before paying have no tab name: list them so they can get more items or be paid.
   const tabRows: Row[] = tabs.map((order) => order.tab_name
