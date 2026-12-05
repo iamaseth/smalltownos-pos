@@ -19,6 +19,7 @@ Module._load = function (request: string) {
 };
 
 const express = require('express');
+const rateLimit = require('express-rate-limit');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const {
@@ -42,6 +43,8 @@ function buildApp() {
   const app = express(); // nosemgrep
   app.set('trust proxy', 1); // the tests say which network each request comes from (as Railway's proxy does)
   app.use(express.json());
+  // Same as the real server: every API request is rate-limited before the login check.
+  app.use(rateLimit({ windowMs: 60_000, limit: 10_000, standardHeaders: true, legacyHeaders: false }));
   app.use(requireAuth);
   app.use('/api/auth', authRoutes);
   app.use('/api/register-access', registerAccessRoutes);
