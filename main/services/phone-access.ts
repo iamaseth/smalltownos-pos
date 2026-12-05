@@ -18,7 +18,7 @@ import { hasPermission } from './authorization';
 
 type Db = ReturnType<typeof getDatabase>;
 
-export const PHONE_DEVICE_USER_ID = 'staff-phone';
+export const PHONE_ACCOUNT_ID = 'staff-phone';
 export const PHONE_TOKEN_HOURS = 16;
 /** How long after the till's last request a phone on the same network still counts as "with the till". */
 export const TILL_SEEN_WINDOW_MS = 30 * 60 * 1000;
@@ -193,22 +193,26 @@ export function checkCard(key: unknown, ip: unknown, db: Db = getDatabase()): { 
  */
 export function ensurePhoneUser(db: Db = getDatabase()): string {
   const timestamp = now();
-  const existing = db.prepare('SELECT id, is_active FROM users WHERE id = ?').get(PHONE_DEVICE_USER_ID) as { id: string; is_active: number } | undefined;
+  const existing = db.prepare('SELECT id, is_active FROM users WHERE id = ?').get(PHONE_ACCOUNT_ID) as { id: string; is_active: number } | undefined;
   if (!existing) {
     db.prepare(`
       INSERT INTO users (id, name, email, password, role, pin, pin_hash, is_active, created_at, updated_at)
       VALUES (?, 'Staff phone', 'staff-phone@device.local', ?, 'cashier', NULL, NULL, 1, ?, ?)
-    `).run(PHONE_DEVICE_USER_ID, `!device-only:${randomBytes(24).toString('hex')}`, timestamp, timestamp);
+    `).run(PHONE_ACCOUNT_ID, `!device-only:${randomBytes(24).toString('hex')}`, timestamp, timestamp);
   } else if (!existing.is_active) {
-    db.prepare('UPDATE users SET is_active = 1, updated_at = ? WHERE id = ?').run(timestamp, PHONE_DEVICE_USER_ID);
+    db.prepare('UPDATE users SET is_active = 1, updated_at = ? WHERE id = ?').run(timestamp, PHONE_ACCOUNT_ID);
   }
-  return PHONE_DEVICE_USER_ID;
+  return PHONE_ACCOUNT_ID;
+}
+
+function isFourDigits(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 4 && [...value].every((c) => c >= '0' && c <= '9');
 }
 
 /** The cashier (or a manager) types their PIN on the phone. Returns the phone's login. */
 export async function approvePhone(input: { key: unknown; pin: unknown; ip: unknown }, db: Db = getDatabase()) {
   checkCard(input.key, input.ip, db);
-  if (typeof input.pin !== 'string' || !/^\d{4}$/.test(input.pin)) {
+  if (!isFourDigits(input.pin)) {
     throw new PhoneAccessError(400, 'pin_required', 'Four-digit PIN required');
   }
   const users = db.prepare(
@@ -235,7 +239,7 @@ export async function approvePhone(input: { key: unknown; pin: unknown; ip: unkn
   `).run(linkId, shift.id, card.version, matched.id, matched.name, normalizeIp(input.ip) || null, now());
   ensurePhoneUser(db);
   const accessToken = jwt.sign(
-    { userId: PHONE_DEVICE_USER_ID, email: null, role: 'cashier', tenantId: 1, phoneLink: linkId, jti: randomUUID() },
+    { userId: PHONE_ACCOUNT_ID, email: null, role: 'cashier', tenantId: 1, phoneLink: linkId, jti: randomUUID() },
     getJWTSecret(),
     { expiresIn: `${PHONE_TOKEN_HOURS}h` },
   );

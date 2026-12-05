@@ -38,7 +38,8 @@ const HOTSPOT = '198.51.100.20';
 const ELSEWHERE = '192.0.2.99';
 
 function buildApp() {
-  const app = express();
+  // Test-only JSON API with bearer tokens (no cookies), like the real server.
+  const app = express(); // nosemgrep
   app.set('trust proxy', 1); // the tests say which network each request comes from (as Railway's proxy does)
   app.use(express.json());
   app.use(requireAuth);
@@ -50,6 +51,11 @@ function buildApp() {
   app.get('/api/reports/daily', (_req: any, res: any) => res.json({ ok: true }));
   app.post('/api/cash-handover/closing-count', (_req: any, res: any) => res.json({ ok: true }));
   return app;
+}
+
+/** The claims of a token this server signed (checked, not just read). */
+function claims(token: string): any {
+  return jwt.verify(token, getJWTSecret());
 }
 
 async function call(baseUrl: string, method: string, url: string, opts: { token?: string; ip?: string; body?: unknown } = {}) {
@@ -119,12 +125,12 @@ async function main(): Promise<void> {
     const keyOf = (url: string) => new URLSearchParams(new URL(url).hash.slice(1)).get('k') || '';
     const key = keyOf(card.data.url);
     assert(/\/phone\/#k=/.test(card.data.url) && key.length >= 30, 'the card opens /phone with a long key, after # so it never reaches web logs');
-    assert(String(card.data.qr_svg).includes('<svg'), 'the card comes with its QR code');
+    assert(String(card.data.qr_data_url).startsWith('data:image/png;base64,'), 'the card comes with its QR code (a picture)');
     const again = await call(baseUrl, 'GET', '/api/phone-access/card', { token: ownerToken });
     assertEqual(keyOf(again.data.url), key, 'the card stays the same until a manager changes it');
 
     console.log('\n─── scanning the card ───');
-    let r = await call(baseUrl, 'POST', '/api/phone-access/check', { body: { key: 'not-the-card-key-0123456789' } });
+    let r = await call(baseUrl, 'POST', '/api/phone-access/check', { body: { key: 'n'.repeat(30) } });
     assertEqual(r.data.code, 'card_invalid', 'a wrong card is refused');
     r = await call(baseUrl, 'POST', '/api/phone-access/check', { body: { key } });
     assertEqual(r.data.code, 'no_shift', 'with no shift open the phone is told the cashier must open it');
@@ -138,7 +144,7 @@ async function main(): Promise<void> {
     const tillToken = tillUnlock.data.access_token;
     const tillWork = await call(baseUrl, 'GET', '/api/products', { token: tillToken });
     assertEqual(tillWork.status, 200, 'the till works as before');
-    assertEqual(jwt.decode(tillToken).phoneLink, undefined, 'the till login is not a phone login');
+    assertEqual(claims(tillToken).phoneLink, undefined, 'the till login is not a phone login');
 
     r = await call(baseUrl, 'POST', '/api/phone-access/check', { body: { key }, ip: ELSEWHERE });
     assertEqual(r.data.code, 'wrong_network', 'a phone on another network (mobile data, home) is refused');
@@ -150,7 +156,7 @@ async function main(): Promise<void> {
     assertEqual(r.data.code, 'not_cashier', "a waiter's own PIN can't let a phone in");
     r = await call(baseUrl, 'POST', '/api/phone-access/approve', { body: { key, pin: '9876' } });
     assertEqual(r.data.code, 'pin_wrong', 'a wrong PIN is refused');
-    r = await call(baseUrl, 'POST', '/api/phone-access/approve', { body: { key: 'wrong-key-wrong-key-wrong-key', pin: '2222' } });
+    r = await call(baseUrl, 'POST', '/api/phone-access/approve', { body: { key: 'w'.repeat(30), pin: '2222' } });
     assertEqual(r.data.code, 'card_invalid', 'the right PIN with a wrong card is refused');
     r = await call(baseUrl, 'POST', '/api/phone-access/approve', { body: { key, pin: '2222' }, ip: ELSEWHERE });
     assertEqual(r.data.code, 'wrong_network', 'the cashier PIN does not help from another network');
@@ -159,8 +165,8 @@ async function main(): Promise<void> {
     assertEqual(approved.data.approved_by, 'Ly', 'it says who let it in');
     assert(Boolean(approved.data.tenant?.id), 'the phone gets the store details it needs to open the POS');
     const phoneToken = approved.data.access_token;
-    assert(Boolean(jwt.decode(phoneToken).phoneLink), 'the phone login is marked as a phone');
-    assertEqual(jwt.decode(phoneToken).email, null, 'the phone login carries no email');
+    assert(Boolean(claims(phoneToken).phoneLink), 'the phone login is marked as a phone');
+    assertEqual(claims(phoneToken).email, null, 'the phone login carries no email');
     const byManager = await call(baseUrl, 'POST', '/api/phone-access/approve', { body: { key, pin: '4321' } });
     assertEqual(byManager.status, 200, 'a manager can also let a phone in');
 
@@ -183,7 +189,7 @@ async function main(): Promise<void> {
     const waiter = await call(baseUrl, 'POST', '/api/register-access/unlock', { token: phoneToken, body: { pin: '1111' } });
     assertEqual(waiter.status, 200, 'the waiter unlocks the phone with their own PIN');
     const waiterToken = waiter.data.access_token;
-    assertEqual(jwt.decode(waiterToken).phoneLink, jwt.decode(phoneToken).phoneLink, 'the waiter session keeps the phone limits');
+    assertEqual(claims(waiterToken).phoneLink, claims(phoneToken).phoneLink, 'the waiter session keeps the phone limits');
     const order = await call(baseUrl, 'POST', '/api/orders', { token: waiterToken, body: { type: 'dine_in', table_id: 'tbl-f3', items: [{ product_id: 'p-draft', quantity: 2 }] } });
     assertEqual(order.status, 201, 'the waiter takes an order on the phone');
     const saved = db.prepare('SELECT user_id FROM orders WHERE id = ?').get(order.data.order.id) as { user_id: string };

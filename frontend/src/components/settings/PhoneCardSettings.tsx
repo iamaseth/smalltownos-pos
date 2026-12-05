@@ -12,7 +12,7 @@ import api from '@/lib/api';
 import { Button } from '@/components/ui/button';
 
 type Phone = { id: string; approved_by_name: string; created_at: string; ended_at: string | null; end_reason: string | null };
-type Card = { url: string; qr_svg: string; version: number; changed_at: string; phones: Phone[] };
+type Card = { url: string; qr_data_url: string; version: number; changed_at: string; phones: Phone[] };
 
 function localTime(ts: string): string {
   const d = new Date(`${ts.replace(' ', 'T')}Z`);
@@ -34,23 +34,34 @@ export function PhoneCardSettings() {
     .catch(() => setError('Could not load the phone card.')), []);
   useEffect(() => { void load(); }, [load]);
 
+  // Print the card in a small window built from plain elements (no HTML strings).
   const print = () => {
     if (!card) return;
     const win = window.open('', '_blank', 'width=420,height=600');
     if (!win) { toast.error('Allow pop-ups to print the card'); return; }
-    win.document.write(`<!doctype html><html><head><title>Staff phone card</title><style>
-      body{font-family:system-ui,sans-serif;text-align:center;margin:24px}
-      .card{border:2px solid #000;border-radius:16px;padding:20px;display:inline-block;width:300px}
-      svg{width:240px;height:240px} h1{font-size:22px;margin:0 0 4px} p{margin:6px 0;font-size:14px}
-    </style></head><body><div class="card"><h1>BackStreet staff phones</h1>
-      <p>Scan with your phone camera</p>${card.qr_svg}
-      <p><b>Then ask the cashier to enter their PIN.</b></p>
-      <p>Works on the restaurant Wi-Fi during the shift.</p>
-      <p style="font-size:11px;color:#555">Card ${card.version} · ${localDate(card.changed_at)}</p>
-    </div></body></html>`);
-    win.document.close();
-    win.focus();
-    win.print();
+    const doc = win.document;
+    doc.title = 'Staff phone card';
+    doc.body.style.cssText = 'font-family:system-ui,sans-serif;text-align:center;margin:24px';
+    const box = doc.createElement('div');
+    box.style.cssText = 'border:2px solid #000;border-radius:16px;padding:20px;display:inline-block;width:300px';
+    const line = (text: string, css = 'margin:6px 0;font-size:14px', tag = 'p') => {
+      const el = doc.createElement(tag);
+      el.textContent = text;
+      el.style.cssText = css;
+      box.appendChild(el);
+    };
+    line('BackStreet staff phones', 'font-size:22px;margin:0 0 4px', 'h1');
+    line('Scan with your phone camera');
+    const qr = doc.createElement('img');
+    qr.src = card.qr_data_url;
+    qr.alt = 'Staff phone QR code';
+    qr.style.cssText = 'width:240px;height:240px';
+    box.appendChild(qr);
+    line('Then ask the cashier to enter their PIN.', 'margin:6px 0;font-size:14px;font-weight:bold');
+    line('Works on the restaurant Wi-Fi during the shift.');
+    line(`Card ${card.version} · ${localDate(card.changed_at)}`, 'margin:6px 0;font-size:11px;color:#555');
+    doc.body.appendChild(box);
+    qr.onload = () => { win.focus(); win.print(); };
   };
 
   const change = async () => {
@@ -83,8 +94,8 @@ export function PhoneCardSettings() {
       {card && (
         <>
           <div className="flex flex-col items-start gap-4 sm:flex-row">
-            <div className="size-48 shrink-0 rounded-xl border bg-white p-2 [&_svg]:h-full [&_svg]:w-full"
-              data-testid="phone-card-qr" dangerouslySetInnerHTML={{ __html: card.qr_svg }} />
+            <img src={card.qr_data_url} alt="Staff phone QR code" width={192} height={192}
+              className="size-48 shrink-0 rounded-xl border bg-white p-2" data-testid="phone-card-qr" />
             <div className="space-y-3">
               <p className="text-sm">Card {card.version} · made {localDate(card.changed_at)}</p>
               <div className="flex flex-wrap gap-2">

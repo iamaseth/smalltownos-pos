@@ -65,7 +65,7 @@ async function cardResponse(req: Request) {
   const url = cardUrl(req, card.secret);
   return {
     url,
-    qr_svg: await QRCode.toString(url, { type: 'svg', errorCorrectionLevel: 'M', margin: 1 }),
+    qr_data_url: await QRCode.toDataURL(url, { errorCorrectionLevel: 'M', margin: 1, width: 480 }),
     version: card.version,
     changed_at: card.changed_at,
     phones: currentShiftPhones(),
