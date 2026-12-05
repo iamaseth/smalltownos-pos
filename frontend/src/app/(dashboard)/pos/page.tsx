@@ -29,7 +29,7 @@ import OpenTabsModal from '@/components/pos/OpenTabsModal';
 import PrepaidCheckoutModal, { type PrepaidPayment, type PrepaidDiscount } from '@/components/pos/PrepaidCheckoutModal';
 import PosTopbar from '@/components/pos/PosTopbar';
 import { useCashSession } from '@/hooks/useCashSession';
-import { ShiftRequiredOverlay, useShiftGate } from '@/components/pos/ShiftRequiredOverlay';
+import { OvernightShiftOverlay, ShiftRequiredOverlay, useShiftGate } from '@/components/pos/ShiftRequiredOverlay';
 import { tenantCan } from '@/lib/permissions';
 import { CashDrawerMovementModal } from '@/components/dashboard/CashDrawerMovementModal';
 import { useCashDrawerMovements } from '@/hooks/useCashDrawerMovements';
@@ -50,7 +50,8 @@ import {
   buildAppendItemsFingerprint,
   clearAppendAttempt,
   createSafeAppendAttemptStorage,
-  getOrCreateAppendAttempt,
+  getOrCreateAppendAttemptSettling,
+  isFinalAppendRefusal,
   LEGACY_POSTPAID_ATTEMPT_STORAGE_KEY,
   getPostpaidOrderAttemptStorageKey,
   migrateLegacyAppendAttempt,
@@ -105,6 +106,15 @@ function newIdempotencyKey(): string {
   return typeof globalThis.crypto?.randomUUID === 'function'
     ? globalThis.crypto.randomUUID()
     : `payment-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+
+/** The server's own words when it refused (e.g. "Open a shift first"); otherwise the usual message. */
+function addItemsErrorText(error: unknown, fallback: string): string {
+  const server = (error as { response?: { data?: { error?: unknown } } } | null)?.response?.data?.error;
+  if (typeof server === 'string' && server.trim()) return server;
+  if (!(error as { response?: unknown } | null)?.response) return `${fallback} (no connection, try again)`;
+  return fallback;
 }
 
 export default function POSPage() {
@@ -165,7 +175,10 @@ export default function POSPage() {
   const refreshOpenTabs = useCallback(async () => {
     try {
       const { data } = await api.get('/orders', { params: { status: 'pending,preparing,ready,served', per_page: 500 } });
-      setOpenTabs(((data.orders || []) as Order[]).filter((o) => !o.table_id && o.tab_name));
+      // Named tabs, plus To Go orders sent to the kitchen before paying: without this they
+      // vanished from the POS and staff re-rang them (e.g. #0002 → #0003), leaving a duplicate.
+      const settled = (o: Order) => ['paid', 'refunded', 'partially_refunded'].includes(String(o.bill?.payment_status ?? ''));
+      setOpenTabs(((data.orders || []) as Order[]).filter((o) => !o.table_id && (o.tab_name || (o.type === 'takeaway' && !settled(o)))));
       setTabsNow(Date.now());
     } catch { /* the tab list is optional */ }
   }, []);
@@ -547,7 +560,14 @@ export default function POSPage() {
       // recovery was in flight. A reload starts empty; any current UI is newer.
       toast.success(t('itemsAddedToOrder', { number: pendingAttempt!.orderNumber || pendingAttempt!.orderId }));
       refreshTables();
-    }).catch(() => {
+    }).catch((error: unknown) => {
+      // A replay the server refused for good (bill closed, order gone) can never succeed:
+      // forget it so it does not block this till; only a connection problem keeps it.
+      if (isFinalAppendRefusal(error)) {
+        clearAppendAttempt(getAppendAttemptStorage(), pendingAttempt!);
+        if (addItemsAttemptRef.current?.idempotencyKey === pendingAttempt!.idempotencyKey) addItemsAttemptRef.current = null;
+        return;
+      }
       toast.error(t('addItemsFailed'));
     });
   // Runs once per user session to recover persisted append state.
@@ -743,7 +763,7 @@ export default function POSPage() {
         const specialInstructions = cart.orderNotes || undefined;
         const itemFingerprint = buildAppendItemsFingerprint(pendingOrder.id, newItems, specialInstructions);
         const storage = getAppendAttemptStorage();
-        const itemAttempt = getOrCreateAppendAttempt(storage, {
+        const itemAttempt = await getOrCreateAppendAttemptSettling(storage, {
           userId: activeUserId || '',
           orderId: pendingOrder.id,
           fingerprint: itemFingerprint,
@@ -751,7 +771,7 @@ export default function POSPage() {
           items: newItems,
           specialInstructions,
           orderNumber: pendingOrder.order_number,
-        });
+        }, (prior) => api.post(`/orders/${prior.orderId}/items`, { items: prior.items, special_instructions: prior.specialInstructions }, { headers: { 'Idempotency-Key': prior.idempotencyKey } }).then(() => undefined));
         addItemsAttemptRef.current = itemAttempt;
         const { data } = await api.post(
           `/orders/${pendingOrder.id}/items`,
@@ -1194,7 +1214,9 @@ export default function POSPage() {
     cart.setTabName(order.tab_name || '');
     setPendingOrder(order);
     setShowOpenTabs(false);
-    toast.success(`Adding to tab: ${order.tab_name}. Pick items, then tap Add to tab.`);
+    toast.success(order.tab_name
+      ? `Adding to tab: ${order.tab_name}. Pick items, then tap Add to tab.`
+      : `Adding to To Go #${String(order.order_number).split('-').pop()}. Pick items, then send them.`);
   };
 
   const handlePayTab = async (order: Order) => {
@@ -1277,7 +1299,7 @@ export default function POSPage() {
       const specialInstructions = order.special_instructions || undefined;
       const fingerprint = buildAppendItemsFingerprint(order.id, items, specialInstructions);
       const storage = getAppendAttemptStorage();
-      const itemAttempt = getOrCreateAppendAttempt(storage, {
+      const itemAttempt = await getOrCreateAppendAttemptSettling(storage, {
         userId: activeUserId || '',
         orderId: order.id,
         fingerprint,
@@ -1285,7 +1307,7 @@ export default function POSPage() {
         items,
         specialInstructions,
         orderNumber: order.order_number,
-      });
+      }, (prior) => api.post(`/orders/${prior.orderId}/items`, { items: prior.items, special_instructions: prior.specialInstructions }, { headers: { 'Idempotency-Key': prior.idempotencyKey } }).then(() => undefined));
       addItemsAttemptRef.current = itemAttempt;
       const { data } = await api.post(`/orders/${order.id}/items`, {
         items,
@@ -1303,8 +1325,8 @@ export default function POSPage() {
       cart.clearCart();
       setCheckoutTable(null);
       refreshTables();
-    } catch {
-      toast.error(t('addItemsFailed'));
+    } catch (error: unknown) {
+      toast.error(addItemsErrorText(error, t('addItemsFailed')));
     } finally {
       setSubmitting(false);
     }
@@ -1487,6 +1509,7 @@ export default function POSPage() {
         onOpenSearch={() => setSearchOpen(true)}
       />
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {!shiftGate.blocked && <OvernightShiftOverlay gate={shiftGate.gate} canClose={tenantCan(currentTenant, 'cash.shifts.close')} />}
         {shiftGate.blocked && (
           <ShiftRequiredOverlay canOpenShift={tenantCan(currentTenant, 'cash.shifts.open')} onCheckAgain={() => { void shiftGate.refresh(); }} />
         )}

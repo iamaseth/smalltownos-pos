@@ -23,11 +23,20 @@ interface PosViewState {
   editingFavorites: boolean;
   arranging: boolean;
   subcategoriesOpen: boolean;
+  /** Full view: the POS fills the screen with no left menu or extra bars. Saved per device; phones always use it. */
+  fullView: boolean;
   setCatalogView: (view: CatalogView) => void;
   setMenuOrder: (order: MenuOrder) => void;
   setEditingFavorites: (on: boolean) => void;
   setArranging: (on: boolean) => void;
   setSubcategoriesOpen: (open: boolean) => void;
+  setFullView: (on: boolean) => void;
+  /** Read the saved choice after the page has loaded (keeps the first render the same as the server's). */
+  loadFullView: () => void;
+}
+
+function savedFullView(): boolean {
+  return readSaved('pos.fullView', ['on', 'off'] as const, 'off') === 'on';
 }
 
 /** POS screen view choices shared between the Actions menu and the product grid. */
@@ -41,5 +50,8 @@ export const usePosViewStore = create<PosViewState>((set) => ({
   setMenuOrder: (menuOrder) => { save('pos.menuOrder', menuOrder); set({ menuOrder }); },
   setEditingFavorites: (editingFavorites) => set({ editingFavorites, ...(editingFavorites && { arranging: false }) }),
   setArranging: (arranging) => set({ arranging, ...(arranging && { editingFavorites: false }) }),
+  fullView: false,
+  setFullView: (fullView) => { save('pos.fullView', fullView ? 'on' : 'off'); set({ fullView }); },
+  loadFullView: () => set({ fullView: savedFullView() }),
   setSubcategoriesOpen: (subcategoriesOpen) => { save('pos.subcategoriesOpen', subcategoriesOpen ? 'open' : 'closed'); set({ subcategoriesOpen }); },
 }));
