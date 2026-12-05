@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useDemoMode } from '@/hooks/useDemoMode';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -87,6 +88,8 @@ const ALL_NAV_ITEMS: NavItem[] = [
 export default function AppSidebar() {
   const pathname = usePathname();
   const { user, currentTenant, logout } = useAuthStore();
+  // Demo POS: yellow logo so it is never mistaken for the live till.
+  const demo = useDemoMode();
   const { tablesRequired, kdsEnabled, whatsappEnabled, setTablesRequired, setKdsEnabled, setWhatsappEnabled } = usePosSettingsStore();
   const { isMobile, setOpenMobile } = useSidebar();
   const t = useTranslations('nav');
@@ -177,7 +180,7 @@ export default function AppSidebar() {
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" asChild>
               <Link href={homeHref}>
-                <div className="flex aspect-square size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground font-semibold">
+                <div data-testid="brand-mark" className={'flex aspect-square size-8 shrink-0 items-center justify-center rounded-md font-semibold ' + (demo ? 'bg-amber-400 text-slate-900' : 'bg-sidebar-primary text-sidebar-primary-foreground')}>
                   {(currentTenant?.business_name || tCommon('brandName')).charAt(0).toUpperCase()}
                 </div>
                 <div className="flex flex-col gap-0.5 min-w-0 leading-none">
