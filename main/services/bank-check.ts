@@ -59,19 +59,21 @@ const WHEN = /(\d{1,2})-([A-Za-z]{3})-(\d{4}),?\s*(\d{1,2}):(\d{2})\s*([AP]M)/i;
 const HASH = /\(Hash\.?\s*([0-9a-f]{6,64})\)/i;
 const REF_ID = /Ref\.?\s*ID:?\s*(\d{6,20})/i;
 
-/** Turn HTML (a Telegram chat export) into plain text so the same reader works on both. */
+/**
+ * Turn HTML (a Telegram chat export) into plain text so the same reader works on both. The result is
+ * only searched for amounts and dates, never shown or stored, so a simple scan is enough: every tag
+ * becomes a line break and a few entities are decoded (`&amp;` last, so nothing is decoded twice).
+ */
 function plainText(input: string): string {
-  if (!/<\/?[a-z][^>]*>/i.test(input)) return input;
-  return input
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(div|p)>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&quot;/g, '"');
+  if (!input.includes('<')) return input;
+  let out = '';
+  let inTag = false;
+  for (const ch of input) {
+    if (inTag) { if (ch === '>') { inTag = false; out += '\n'; } continue; }
+    if (ch === '<') { inTag = true; continue; }
+    out += ch;
+  }
+  return out.split('&nbsp;').join(' ').split('&quot;').join('"').split('&#39;').join("'").split('&amp;').join('&');
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
