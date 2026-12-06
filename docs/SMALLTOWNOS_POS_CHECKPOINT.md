@@ -6,37 +6,30 @@ Active.
 
 ## Critical architecture decision
 
-There are TWO codebases with different roles.
+Decided by the owner on 2026-12-06 (replaces the 2026-09-26 decision below).
 
-### 1. Actual SmalltownOS POS application
+### The SmalltownOS POS is this repository
 
-Lovable project:
-<https://lovable.dev/projects/d80fe793-ea84-405a-800a-aba630890128>
+<https://github.com/iamaseth/smalltownos-pos> (Express + SQLite + Next.js + Electron, built on the
+open-source FloCafe code).
 
-This existing Lovable POS is the application Seth will see, test, and develop interactively.
+- BackStreet Riverside runs the `deploy/backstreet-v100` branch on Railway (`backstreet-pos`).
+- The demo (`backstreet-demo`) runs the `purchasing-records` branch. Every POS change also goes to
+  the demo.
 
-Development workflow:
-Seth tests visually in Lovable -> changes are made to the SmalltownOS POS -> Seth tests again.
+### The Lovable POS is not valid
 
-Do NOT abandon this Lovable project merely because FloCafe cannot be imported directly into Lovable.
+The Lovable project (`d80fe793-ea84-405a-800a-aba630890128`) is no longer the POS. Do not build on
+it or take data from it.
 
-### 2. FloCafe reference / source library
+### FloCafe upstream
 
-GitHub fork:
-<https://github.com/iamaseth/smalltownos-pos>
-
-Upstream:
-<https://github.com/FreeOpenSourcePOS/FloCafe>
-
-This repository preserves the complete FloCafe open-source code so its proven POS architecture and implementations can be studied and selectively adapted into the actual SmalltownOS POS.
-
-FloCafe is NOT the user-facing SmalltownOS application and does not need to be forced into Lovable.
-
-Preserve FloCafe's MIT license and attribution when reusing applicable code.
+<https://github.com/FreeOpenSourcePOS/FloCafe> — the code this repository started from. Preserve
+FloCafe's MIT license and attribution.
 
 ## What to reuse/adapt from FloCafe
 
-Use FloCafe as the blueprint/parts library for:
+FloCafe already provides, and this POS keeps building on:
 
 - local/offline POS operation
 - multiple server/waiter devices
@@ -120,15 +113,11 @@ Initial event families:
 
 ## Important history
 
-An earlier checkpoint incorrectly described the FloCafe fork as the implementation foundation itself. The decision was clarified on 2026-09-26: the existing visible Lovable POS is the actual SmalltownOS POS application; FloCafe is the open-source reference/source library used to accelerate and strengthen it.
+- 2026-09-26: the Lovable POS was named the actual POS and this fork a reference library.
+- 2026-12-06: reversed by the owner. This repository is the POS; the Lovable POS is not valid.
 
-## Resume command
+## Resume
 
-$continue dev smalltownOS POS
-
-On resume:
-
-1. Restore the existing Lovable POS project above.
-2. Use this FloCafe fork as the reference/source library.
-3. Continue the fast multi-phone server/waiter workflow.
-4. Do not require Seth to import FloCafe into Lovable.
+1. Work in this repository; the live branch is `deploy/backstreet-v100`.
+2. Every POS change also goes to the demo (`purchasing-records`).
+3. Emerald Ledger (`iamaseth/emerald-ledger`) is the accounting system; see its `docs/POS_SOURCE.md`.
