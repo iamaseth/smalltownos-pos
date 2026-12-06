@@ -1,4 +1,5 @@
 import express, { Router, Request, Response, NextFunction } from 'express';
+import rateLimit from 'express-rate-limit';
 import { resetDatabaseWithBackup, clearTestSalesWithBackup, getTestSalesCounts, resetDatabaseForCurrencyChange, getCurrencyResetImpact, listBackups, deleteBackup, getCurrentSchemaVersion, upsertSettings } from '../db';
 import { clearInMemoryRevokedTokens, clearUserAuthCache } from '../middleware/security';
 import { requirePermission } from '../services/authorization';
@@ -148,7 +149,10 @@ function requireMasterPinHeader(req: Request, res: Response, next: NextFunction)
   next();
 }
 
-router.post('/restore-upload', requirePermission('database.manage'),
+// A few tries per 15 minutes per address: restoring is rare and heavy.
+const restoreUploadLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, skipSuccessfulRequests: true, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many restore attempts. Wait 15 minutes.' } });
+
+router.post('/restore-upload', restoreUploadLimiter, requirePermission('database.manage'),
   (req: Request, res: Response, next: NextFunction) => {
     const role = (req as Request & { user?: { role?: string } }).user?.role;
     if (role !== 'owner') { res.status(403).json({ error: 'Only the owner can restore the database' }); return; }

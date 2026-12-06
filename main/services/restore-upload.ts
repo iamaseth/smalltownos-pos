@@ -14,7 +14,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import Database from 'better-sqlite3';
 import {
-  createBackup, getBackupDirectory, getCurrentSchemaVersion, getDatabase, getSchemaVersionFromBackup,
+  createBackup, getBackupDirectory, getCurrentSchemaVersion, getDatabase,
   restoreBackup, withDatabaseMaintenanceLock,
 } from '../db';
 import { clearInMemoryRevokedTokens, clearUserAuthCache } from '../middleware/security';
@@ -48,29 +48,36 @@ export function databaseBytesFromUpload(upload: Buffer): Buffer {
   return bytes;
 }
 
-/** Checks the backup has the POS tables and is not from a newer version than this POS. */
-export function checkBackupFile(filePath: string): { schemaVersion: number; orders: number } {
-  let db: Database.Database | undefined;
+/**
+ * Opens the uploaded bytes as an in-memory database (nothing written to disk yet) and checks it has
+ * the POS tables, the POS version stamp, and is not from a newer version than this POS.
+ */
+export function openAndCheckBackup(bytes: Buffer): { db: Database.Database; schemaVersion: number; orders: number } {
+  let db: Database.Database;
   try {
-    db = new Database(filePath, { readonly: true, fileMustExist: true });
+    db = new Database(bytes);
+  } catch {
+    throw new RestoreUploadError(400, 'The backup file is damaged or not a POS database.');
+  }
+  try {
     const tables = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name));
     const missing = REQUIRED_TABLES.filter((t) => !tables.has(t));
     if (missing.length) throw new RestoreUploadError(400, `This file is not a POS backup (missing: ${missing.join(', ')}).`);
-    const orders = (db.prepare('SELECT COUNT(*) AS c FROM orders').get() as { c: number }).c;
-    db.close();
-    db = undefined;
     // POS backups (Settings → Backup, nightly) carry a version stamp; a plain copy of the file doesn't.
-    const schemaVersion = getSchemaVersionFromBackup(filePath);
+    const stamp = tables.has('_flo_meta')
+      ? (db.prepare("SELECT value FROM _flo_meta WHERE key = 'schema_version'").get() as { value?: string } | undefined)?.value
+      : undefined;
+    const schemaVersion = stamp != null && /^\d+$/.test(String(stamp)) ? Number(stamp) : null;
     if (schemaVersion == null) throw new RestoreUploadError(400, 'This file is not a POS backup (no version stamp). Use a backup made by the POS (Settings → Backup).');
     if (schemaVersion > getCurrentSchemaVersion()) {
       throw new RestoreUploadError(409, 'This backup is from a newer version of the POS. Update the POS first.');
     }
-    return { schemaVersion, orders };
+    const orders = (db.prepare('SELECT COUNT(*) AS c FROM orders').get() as { c: number }).c;
+    return { db, schemaVersion, orders };
   } catch (error) {
+    db.close();
     if (error instanceof RestoreUploadError) throw error;
     throw new RestoreUploadError(400, 'The backup file is damaged or not a POS database.');
-  } finally {
-    db?.close();
   }
 }
 
@@ -78,15 +85,16 @@ export type RestoreUploadResult = { safety_backup: string; orders_in_backup: num
 
 export async function restoreFromUpload(upload: Buffer, signal?: AbortSignal): Promise<RestoreUploadResult> {
   const bytes = databaseBytesFromUpload(upload);
+  const checked = openAndCheckBackup(bytes);
   const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flo-restore-upload-'));
   const stagingPath = path.join(stagingDir, 'upload.db');
   try {
-    fs.writeFileSync(stagingPath, bytes, { flag: 'wx', mode: 0o600 });
-    // Check a separate copy: opening a WAL-mode file leaves -wal/-shm files next to it, and the
-    // restore refuses a source with those.
-    const checkPath = path.join(stagingDir, 'check.db');
-    fs.writeFileSync(checkPath, bytes, { flag: 'wx', mode: 0o600 });
-    const checked = checkBackupFile(checkPath);
+    // SQLite writes the checked copy to a file for the restore (its own backup API, not the raw bytes).
+    try {
+      await checked.db.backup(stagingPath);
+    } finally {
+      checked.db.close();
+    }
 
     // 2. Safety copy of what is there now, kept with the other backups (downloadable).
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
