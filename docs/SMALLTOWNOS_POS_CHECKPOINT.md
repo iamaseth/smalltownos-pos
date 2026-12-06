@@ -6,8 +6,6 @@ Active.
 
 ## Critical architecture decision
 
-Decided by the owner on 2026-12-06 (replaces the 2026-09-26 decision below).
-
 ### The SmalltownOS POS is this repository
 
 <https://github.com/iamaseth/smalltownos-pos> (Express + SQLite + Next.js + Electron, built on the
@@ -110,11 +108,6 @@ Initial event families:
 - SmalltownOS universal login
 - Emerald Ledger event posting
 - advanced multi-location/cloud features
-
-## Important history
-
-- 2026-09-26: the Lovable POS was named the actual POS and this fork a reference library.
-- 2026-12-06: reversed by the owner. This repository is the POS; the Lovable POS is not valid.
 
 ## Resume
 
