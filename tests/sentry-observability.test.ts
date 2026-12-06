@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { buildCspHeader } from '../main/csp';
-import { initServerSentry, scrubEvent, sentryBrowserConfig, sentryEnabled, sentryIngestOrigin, stripQuery } from '../main/observability/sentry';
+import { initServerSentry, isExpectedRefusal, scrubEvent, sentryBrowserConfig, sentryEnabled, sentryIngestOrigin, stripQuery } from '../main/observability/sentry';
 import { scrubBrowserEvent, stripQuery as stripQueryBrowser } from '../frontend/src/lib/sentry';
 
 const makeReq = (host?: string) => ({ get: (name: string) => (name.toLowerCase() === 'host' ? host : undefined) } as any);
@@ -41,6 +41,14 @@ function run() {
   ok(!('user' in ev), 'server: user removed');
   ok(ev.breadcrumbs[0].data.url === '/api/x', 'server: breadcrumb url stripped');
   ok(stripQuery('/a?b') === '/a' && stripQuery('/a') === '/a', 'server stripQuery');
+
+  // Expected refusals (4xx) are not reported; real failures are.
+  ok(isExpectedRefusal(Object.assign(new Error('Selection for group "Amok — Protein" requires at least 1 item(s)'), { statusCode: 400 })), '400 refusal is not reported');
+  ok(isExpectedRefusal(Object.assign(new Error('Order not found'), { statusCode: 404 })), '404 is not reported');
+  ok(isExpectedRefusal({ status: 409 }), 'status (409) also counts');
+  ok(!isExpectedRefusal(Object.assign(new Error('db locked'), { statusCode: 503 })), '503 is still reported');
+  ok(!isExpectedRefusal(new Error('boom')), 'a plain error (500) is still reported');
+  ok(!isExpectedRefusal(undefined) && !isExpectedRefusal('text'), 'non-errors are reported as before');
 
   // Scrubbing (browser).
   const bev: any = scrubBrowserEvent({
