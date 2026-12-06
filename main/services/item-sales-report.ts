@@ -13,6 +13,11 @@
  *   item shares add up to the bill). Price = Total Sales − Discount − Bill Discount (what was
  *   actually charged). Cost = the product's current cost × quantity (cost is not stored per sale).
  * - Every product in a category is listed, with zeros when it did not sell, like the old report.
+ * - Extras (add-ons such as "Extra Coke" on a Jack & Coke) are NOT counted in the item they were
+ *   added to: the item row shows the item alone, and each extra has its own row in an Extras
+ *   section at the bottom, grouped by add-on group (like the old report's Modifier Sales). An
+ *   item discount is shared between the item and its extras by value; the bill discount is shared
+ *   over everything on the bill. Grand totals are unchanged: items + extras = what was sold.
  */
 import type { Database } from 'better-sqlite3';
 import ExcelJS from 'exceljs';
@@ -22,6 +27,7 @@ import { toCsvRow } from '../lib/csv';
 
 export const ITEM_SALES_MAX_DAYS = 62;
 const NO_CATEGORY = 'No category';
+const OTHER_EXTRAS = 'Other extras';
 
 export interface ItemSalesRow {
   item: string;
@@ -45,8 +51,17 @@ export interface ItemSalesReport {
   windowEnd: string;
   days: string[];
   categories: ItemSalesCategory[];
-  totals: { quantity: number; price: number; discount: number; billDiscount: number; cost: number; totalSales: number };
+  /** Extras (add-ons), one group per add-on group. Empty when the menu has no extras. */
+  extras: ItemSalesCategory[];
+  /** Items only (without their extras). */
+  itemTotals: ItemSalesTotals;
+  /** Extras only. */
+  extrasTotals: ItemSalesTotals;
+  /** Everything sold: items + extras. */
+  totals: ItemSalesTotals;
 }
+
+export interface ItemSalesTotals { quantity: number; price: number; discount: number; billDiscount: number; cost: number; totalSales: number }
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 const cents = (n: number) => Math.round(Number(n || 0) * 100);
@@ -106,7 +121,7 @@ export function buildItemSalesReport(fromDate: string, toDate: string, db: Datab
   const lines = db.prepare(`
     SELECT
       b.id AS bill_id, b.paid_at AS paid_at, COALESCE(b.discount_amount, 0) AS bill_discount,
-      oi.product_id AS product_id, oi.product_name AS product_name,
+      oi.id AS item_id, oi.product_id AS product_id, oi.product_name AS product_name,
       CASE WHEN b.split_group_id IS NULL OR b.split_group_id = ''
            THEN 1.0 ELSE (bi.quantity * 1.0 / COALESCE(bi.share_of, 1)) / NULLIF(oi.quantity, 0) END AS share,
       oi.quantity AS quantity, oi.subtotal AS subtotal, COALESCE(oi.discount_amount, 0) AS discount
@@ -119,19 +134,41 @@ export function buildItemSalesReport(fromDate: string, toDate: string, db: Datab
       AND (b.split_group_id IS NULL OR b.split_group_id = '' OR bi.bill_id IS NOT NULL)
     ORDER BY b.id, oi.id
   `).all(windowStart, windowEnd) as Array<{
-    bill_id: number; paid_at: string; bill_discount: number; product_id: string; product_name: string;
+    bill_id: number; paid_at: string; bill_discount: number; item_id: number; product_id: string; product_name: string;
     share: number | null; quantity: number; subtotal: number; discount: number;
   }>;
 
+  // The extras chosen on those lines (price is per extra, per item; quantity is per item).
+  const addonRows = db.prepare(`
+    SELECT DISTINCT oia.id AS id, oia.order_item_id AS item_id, oia.addon_id AS addon_id, oia.addon_name AS name,
+           COALESCE(oia.price, 0) AS price, COALESCE(oia.quantity, 1) AS quantity
+    FROM order_item_addons oia
+    JOIN order_items oi ON oi.id = oia.order_item_id
+    JOIN bills b ON b.order_id = oi.order_id
+    WHERE b.paid_at >= ? AND b.paid_at < ?
+    ORDER BY oia.id
+  `).all(windowStart, windowEnd) as Array<{ id: number; item_id: number; addon_id: string | null; name: string; price: number; quantity: number }>;
+  const addonsByItem = new Map<number, typeof addonRows>();
+  for (const a of addonRows) {
+    const list = addonsByItem.get(a.item_id) || [];
+    list.push(a);
+    addonsByItem.set(a.item_id, list);
+  }
+
   type Acc = { quantities: number[]; gross: number; discount: number; bill: number };
+  const newAcc = (): Acc => ({ quantities: days.map(() => 0), gross: 0, discount: 0, bill: 0 });
   const acc = new Map<string, Acc>();
-  const keyFor = (productId: string, name: string) => `${productId}\u0000${name}`;
-  const get = (productId: string, name: string) => {
-    const k = keyFor(productId, name);
-    let a = acc.get(k);
-    if (!a) { a = { quantities: days.map(() => 0), gross: 0, discount: 0, bill: 0 }; acc.set(k, a); }
+  const extraAcc = new Map<string, Acc>();
+  const keyFor = (id: string, name: string) => `${id}\u0000${name}`;
+  const getIn = (map: Map<string, Acc>, id: string, name: string) => {
+    const k = keyFor(id, name);
+    let a = map.get(k);
+    if (!a) { a = newAcc(); map.set(k, a); }
     return a;
   };
+
+  // One part per item and per extra on each line, so each can be counted on its own row.
+  type Part = { target: Acc; quantity: number; gross: number; discount: number };
 
   // Group by bill so its discount can be shared over its own lines.
   for (let i = 0; i < lines.length;) {
@@ -140,15 +177,40 @@ export function buildItemSalesReport(fromDate: string, toDate: string, db: Datab
     while (i < lines.length && lines[i].bill_id === billId) group.push(lines[i++]);
     const day = dayIndex(group[0].paid_at);
     if (day < 0) continue;
-    const nets = group.map((l) => cents(Number(l.subtotal) * Number(l.share ?? 0)));
-    const billShares = shareCents(cents(group[0].bill_discount), nets);
-    group.forEach((l, j) => {
+    const parts: Part[] = [];
+    for (const l of group) {
       const share = Number(l.share ?? 0);
-      const a = get(String(l.product_id), String(l.product_name));
-      a.quantities[day] += Number(l.quantity) * share;
-      a.gross += cents((Number(l.subtotal) + Number(l.discount)) * share);
-      a.discount += cents(Number(l.discount) * share);
-      a.bill += billShares[j];
+      const lineQty = Number(l.quantity) * share;
+      const lineGross = cents((Number(l.subtotal) + Number(l.discount)) * share);
+      const lineExtras = (addonsByItem.get(Number(l.item_id)) || []).map((a) => ({
+        a,
+        quantity: Number(a.quantity) * lineQty,
+        value: Number(a.price) * Number(a.quantity) * Number(l.quantity),
+      }));
+      // Split the line's (already rounded) gross between the item and its extras by their unrounded
+      // values, so the parts always add up to the line exactly, even on split bills with tiny amounts.
+      const fullGross = Number(l.subtotal) + Number(l.discount);
+      const itemValue = Math.max(0, fullGross - lineExtras.reduce((s, e) => s + e.value, 0));
+      const grosses = lineExtras.length ? shareCents(lineGross, [itemValue, ...lineExtras.map((e) => e.value)]) : [lineGross];
+      if (lineExtras.length && !grosses.some((g) => g > 0)) grosses[0] = lineGross; // nothing to share by
+      const lineParts: Part[] = [
+        { target: getIn(acc, String(l.product_id), String(l.product_name)), quantity: lineQty, gross: grosses[0], discount: 0 },
+        ...lineExtras.map((e, j) => ({ target: getIn(extraAcc, e.a.addon_id ?? '', String(e.a.name)), quantity: e.quantity, gross: grosses[j + 1], discount: 0 })),
+      ];
+      // An item discount covers the item and its extras: share it by value.
+      const discounts = shareCents(cents(Number(l.discount) * share), lineParts.map((p) => p.gross));
+      lineParts.forEach((p, j) => { p.discount = Math.min(discounts[j], p.gross); });
+      const shared = lineParts.reduce((s, p) => s + p.discount, 0);
+      const leftover = cents(Number(l.discount) * share) - shared;
+      if (leftover > 0) lineParts[0].discount += leftover; // only when every part was zero-value
+      parts.push(...lineParts);
+    }
+    const billShares = shareCents(cents(group[0].bill_discount), parts.map((p) => p.gross - p.discount));
+    parts.forEach((p, j) => {
+      p.target.quantities[day] += p.quantity;
+      p.target.gross += p.gross;
+      p.target.discount += p.discount;
+      p.target.bill += billShares[j];
     });
   }
 
@@ -162,19 +224,21 @@ export function buildItemSalesReport(fromDate: string, toDate: string, db: Datab
 
   const byCategory = new Map<string, ItemSalesRow[]>();
   const used = new Set<string>();
-  const add = (category: string, item: string, a: Acc | undefined, unitCost: number) => {
+  const makeRow = (item: string, a: Acc | undefined, unitCost: number): ItemSalesRow => {
     const quantities = a ? a.quantities.map((q) => Math.round(q * 1000) / 1000) : days.map(() => 0);
     const quantity = quantities.reduce((s, q) => s + q, 0);
     const gross = a?.gross ?? 0;
     const discount = a?.discount ?? 0;
     const bill = a?.bill ?? 0;
-    const row: ItemSalesRow = {
+    return {
       item, quantities, quantity: Math.round(quantity * 1000) / 1000,
       totalSales: gross / 100, discount: discount / 100, billDiscount: bill / 100,
       price: (gross - discount - bill) / 100, cost: round2(unitCost * quantity),
     };
+  };
+  const add = (category: string, item: string, a: Acc | undefined, unitCost: number) => {
     if (!byCategory.has(category)) byCategory.set(category, []);
-    byCategory.get(category)!.push(row);
+    byCategory.get(category)!.push(makeRow(item, a, unitCost));
   };
 
   for (const p of products) {
@@ -194,18 +258,56 @@ export function buildItemSalesReport(fromDate: string, toDate: string, db: Datab
     if (!used.has(k)) add(NO_CATEGORY, k.split('\u0000')[1], a, 0);
   }
 
-  const categories: ItemSalesCategory[] = [...byCategory].map(([name, rows]) => ({
+  const toGroups = (map: Map<string, ItemSalesRow[]>): ItemSalesCategory[] => [...map].map(([name, rows]) => ({
     name, rows, totalSales: round2(rows.reduce((s, r) => s + r.totalSales, 0)),
   }));
-  const all = categories.flatMap((c) => c.rows);
-  const sum = (f: (r: ItemSalesRow) => number) => round2(all.reduce((s, r) => s + f(r), 0));
-  return {
-    from, to, dayStart, timezone, windowStart, windowEnd, days, categories,
-    totals: {
-      quantity: Math.round(all.reduce((s, r) => s + r.quantity, 0) * 1000) / 1000,
+  const categories = toGroups(byCategory);
+
+  // Every extra on the menu (active, or sold in the period), in menu order, under its group.
+  const addons = db.prepare(`
+    SELECT a.id, a.name, a.is_active, g.name AS grp,
+           COALESCE(g.sort_order, 1e9) AS g_order, COALESCE(a.sort_order, 0) AS a_order
+    FROM addons a LEFT JOIN addon_groups g ON g.id = a.addon_group_id
+    ORDER BY g_order, g.name, a_order, a.name
+  `).all() as Array<{ id: string; name: string; is_active: number; grp: string | null }>;
+  const byGroup = new Map<string, ItemSalesRow[]>();
+  const usedExtras = new Set<string>();
+  const addExtra = (group: string, name: string, a: Acc | undefined) => {
+    if (!byGroup.has(group)) byGroup.set(group, []);
+    byGroup.get(group)!.push(makeRow(name, a, 0));
+  };
+  for (const a of addons) {
+    const sold = [...extraAcc.keys()].filter((k) => k.startsWith(`${a.id}\u0000`));
+    const group = a.grp || OTHER_EXTRAS;
+    if (sold.length === 0) {
+      if (a.is_active) addExtra(group, a.name, undefined);
+      continue;
+    }
+    for (const k of sold) {
+      usedExtras.add(k);
+      addExtra(group, k.split('\u0000')[1], extraAcc.get(k));
+    }
+  }
+  for (const [k, a] of extraAcc) { // extras no longer on the menu
+    if (!usedExtras.has(k)) addExtra(OTHER_EXTRAS, k.split('\u0000')[1], a);
+  }
+  const extras = toGroups(byGroup);
+
+  const totalsOf = (rows: ItemSalesRow[]): ItemSalesTotals => {
+    const sum = (f: (r: ItemSalesRow) => number) => round2(rows.reduce((s, r) => s + f(r), 0));
+    return {
+      quantity: Math.round(rows.reduce((s, r) => s + r.quantity, 0) * 1000) / 1000,
       price: sum((r) => r.price), discount: sum((r) => r.discount), billDiscount: sum((r) => r.billDiscount),
       cost: sum((r) => r.cost), totalSales: sum((r) => r.totalSales),
-    },
+    };
+  };
+  const itemRows = categories.flatMap((c) => c.rows);
+  const extraRows = extras.flatMap((c) => c.rows);
+  return {
+    from, to, dayStart, timezone, windowStart, windowEnd, days, categories, extras,
+    itemTotals: totalsOf(itemRows),
+    extrasTotals: totalsOf(extraRows),
+    totals: totalsOf([...itemRows, ...extraRows]),
   };
 }
 
@@ -239,23 +341,46 @@ function columns(r: ItemSalesReport): string[] {
   return ['Category', 'Item Name', ...r.days.map(dayLabel), 'Price', 'Discount', 'Bill Discount', 'Cost', 'Total Sales', 'Category Total'];
 }
 
-function bodyRows(r: ItemSalesReport): Array<Array<string | number | null>> {
-  const out: Array<Array<string | number | null>> = [];
-  for (const c of r.categories) {
-    c.rows.forEach((row, i) => out.push([
-      i === 0 ? c.name : null, row.item, ...row.quantities,
-      row.price, row.discount, row.billDiscount, row.cost, row.totalSales, i === 0 ? c.totalSales : null,
-    ]));
-  }
-  out.push(['Total', null, ...r.days.map((_, i) => Math.round(r.categories.reduce((s, c) => s + c.rows.reduce((t, row) => t + row.quantities[i], 0), 0) * 1000) / 1000),
-    r.totals.price, r.totals.discount, r.totals.billDiscount, r.totals.cost, r.totals.totalSales, r.totals.totalSales]);
+function extrasColumns(r: ItemSalesReport): string[] {
+  return ['Extras Group', 'Extra Name', ...r.days.map(dayLabel), 'Price', 'Discount', 'Bill Discount', 'Cost', 'Total Sales', 'Group Total'];
+}
+
+type Cell = string | number | null;
+type Line = { kind: 'row' | 'total' | 'grand' | 'title' | 'head' | 'blank'; values: Cell[] };
+
+/** The whole sheet below the header lines: items, then (if the menu has extras) the Extras section. */
+function sheetLines(r: ItemSalesReport): Line[] {
+  const out: Line[] = [{ kind: 'title', values: ['Item Sales Report'] }, { kind: 'head', values: columns(r) }];
+  const groupRows = (groups: ItemSalesCategory[]) => {
+    for (const c of groups) {
+      c.rows.forEach((row, i) => out.push({ kind: 'row', values: [
+        i === 0 ? c.name : null, row.item, ...row.quantities,
+        row.price, row.discount, row.billDiscount, row.cost, row.totalSales, i === 0 ? c.totalSales : null,
+      ] }));
+    }
+  };
+  const dayQty = (groups: ItemSalesCategory[], i: number) =>
+    Math.round(groups.reduce((s, c) => s + c.rows.reduce((t, row) => t + row.quantities[i], 0), 0) * 1000) / 1000;
+  const totalLine = (kind: Line['kind'], label: string, groups: ItemSalesCategory[], t: ItemSalesTotals): Line => ({
+    kind, values: [label, null, ...r.days.map((_, i) => dayQty(groups, i)), t.price, t.discount, t.billDiscount, t.cost, t.totalSales, t.totalSales],
+  });
+
+  groupRows(r.categories);
+  const hasExtras = r.extras.length > 0;
+  out.push(totalLine('total', hasExtras ? 'Items total' : 'Total', r.categories, r.itemTotals));
+  if (!hasExtras) return out;
+  out.push({ kind: 'blank', values: [] }, { kind: 'title', values: ['Extras Sales Report'] }, { kind: 'head', values: extrasColumns(r) });
+  groupRows(r.extras);
+  out.push(totalLine('total', 'Extras total', r.extras, r.extrasTotals));
+  out.push({ kind: 'blank', values: [] });
+  out.push(totalLine('grand', 'Total (items + extras)', [...r.categories, ...r.extras], r.totals));
   return out;
 }
 
 export function itemSalesCsv(r: ItemSalesReport, outlet: string, generated = new Date()): string {
-  const lines = [...headerLines(r, outlet, generated).map((l) => toCsvRow([l])), '', toCsvRow(['Item Sales Report']), toCsvRow(columns(r))];
-  for (const row of bodyRows(r)) lines.push(toCsvRow(row.map((v) => (v == null ? '' : v))));
-  return `﻿${lines.join('\r\n')}\r\n`;
+  const lines = [...headerLines(r, outlet, generated).map((l) => toCsvRow([l])), ''];
+  for (const line of sheetLines(r)) lines.push(line.kind === 'blank' ? '' : toCsvRow(line.values.map((v) => (v == null ? '' : v))));
+  return `\ufeff${lines.join('\r\n')}\r\n`;
 }
 
 export async function itemSalesXlsx(r: ItemSalesReport, outlet: string, generated = new Date()): Promise<Buffer> {
@@ -264,31 +389,42 @@ export async function itemSalesXlsx(r: ItemSalesReport, outlet: string, generate
   const ws = wb.addWorksheet('Sheet1', { views: [{ state: 'frozen', xSplit: 3, ySplit: 8 }] });
   const font = { name: 'Arial', size: 10 };
   headerLines(r, outlet, generated).forEach((text, i) => { const c = ws.getCell(2 + i, 2); c.value = text; c.font = { ...font, bold: i === 0 }; });
-  ws.getCell(7, 2).value = 'Item Sales Report';
-  ws.getCell(7, 2).font = { ...font, bold: true, size: 12 };
-  const head = ws.getRow(8);
-  columns(r).forEach((label, i) => {
-    const c = head.getCell(2 + i);
-    c.value = label;
-    c.font = { ...font, bold: true };
-    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE7E6E6' } };
-    c.alignment = { horizontal: i < 2 ? 'left' : 'center', vertical: 'middle', wrapText: true };
-    c.border = { bottom: { style: 'thin' } };
-  });
   const money = '#,##0.00';
   const firstMoney = 2 + 2 + r.days.length; // column index of Price
-  const rows = bodyRows(r);
-  rows.forEach((values, i) => {
-    const row = ws.getRow(9 + i);
-    values.forEach((v, j) => {
+  let rowNo = 7;
+  let firstInSection = false;
+  for (const line of sheetLines(r)) {
+    const row = ws.getRow(rowNo++);
+    if (line.kind === 'blank') continue;
+    if (line.kind === 'title') {
+      const c = row.getCell(2);
+      c.value = line.values[0];
+      c.font = { ...font, bold: true, size: 12 };
+      continue;
+    }
+    if (line.kind === 'head') {
+      line.values.forEach((label, i) => {
+        const c = row.getCell(2 + i);
+        c.value = label;
+        c.font = { ...font, bold: true };
+        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE7E6E6' } };
+        c.alignment = { horizontal: i < 2 ? 'left' : 'center', vertical: 'middle', wrapText: true };
+        c.border = { bottom: { style: 'thin' } };
+      });
+      firstInSection = true;
+      continue;
+    }
+    const isTotal = line.kind === 'total' || line.kind === 'grand';
+    line.values.forEach((v, j) => {
       const c = row.getCell(2 + j);
       c.value = v;
-      c.font = { ...font, bold: i === rows.length - 1 || (j === 0 && v != null) };
+      c.font = { ...font, bold: isTotal || (j === 0 && v != null) };
       if (j >= 2 && typeof v === 'number') c.numFmt = 2 + j >= firstMoney ? money : '#,##0.###';
     });
-    if (values[0] != null && i > 0) row.getCell(2).border = { top: { style: 'thin', color: { argb: 'FFBFBFBF' } } };
-    if (i === rows.length - 1) for (let j = 0; j < values.length; j++) row.getCell(2 + j).border = { top: { style: 'thin' } };
-  });
+    if (line.kind === 'row' && line.values[0] != null && !firstInSection) row.getCell(2).border = { top: { style: 'thin', color: { argb: 'FFBFBFBF' } } };
+    if (isTotal) for (let j = 0; j < line.values.length; j++) row.getCell(2 + j).border = line.kind === 'grand' ? { top: { style: 'thin' }, bottom: { style: 'double' } } : { top: { style: 'thin' } };
+    firstInSection = false;
+  }
   ws.getColumn(1).width = 2;
   ws.getColumn(2).width = 22;
   ws.getColumn(3).width = 30;
