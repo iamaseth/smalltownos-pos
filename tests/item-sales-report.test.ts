@@ -152,6 +152,7 @@ async function main() {
     assertEqual(rep.totals.billDiscount, 3.8, 'bill discounts add up to the bills exactly (2.60 + 1.20)');
     assertEqual(rep.totals.price, 64.7, 'grand price = what the bills charged: 44.90 + 10.80 + 3.50 + 5.50');
 
+
     console.log('\n2. Files');
     const x = await call(baseUrl, '/api/reports/item-sales?from=2026-10-09&to=2026-10-10&format=xlsx', A);
     assertEqual(x.status, 200, 'Excel file downloads');
@@ -185,6 +186,21 @@ async function main() {
     assert(text.includes('Items total,'), 'CSV items total');
     assert(text.includes('Extra Drinks,Extra Coke,0,4,2.8,1,0.2,0,4,4'), 'CSV extras row');
     assert(text.includes('Total (items + extras),,14,14,64.7,9.5,3.8,6.4,78,78'), 'CSV grand total: same money as the bills');
+
+    console.log('\n2b. Tiny extras on a split bill never add value');
+    // Codex P2: a $0 item with two $0.01 extras ($0.02), split equally over two bills: $0.01 each.
+    seedProduct(db, 'p-water', 'cat-whiskey', 'Tap Water', 0);
+    db.prepare("INSERT INTO addons (id, addon_group_id, name, price, sort_order) VALUES ('a-lemon', 'g-drinks', 'Lemon Slice', 0.01, 3)").run();
+    db.prepare("INSERT INTO addons (id, addon_group_id, name, price, sort_order) VALUES ('a-ice', 'g-drinks', 'Ice Cup', 0.01, 4)").run();
+    const [waterId] = bill('2026-10-10 16:00:00', 0, [['p-water', 'Tap Water', 1, 0.02]],
+      { group: 'SPLIT-W', lines: [[0, 1, 2], [0, 1, 2]] });
+    addExtra(waterId, 'a-lemon', 'Lemon Slice', 0.01);
+    addExtra(waterId, 'a-ice', 'Ice Cup', 0.01);
+    const rep2 = (await call(baseUrl, '/api/reports/item-sales?from=2026-10-09&to=2026-10-10', A)).body;
+    const allRows = [...rep2.categories, ...rep2.extras].flatMap((g: any) => g.rows);
+    const waterSales = ['Tap Water', 'Lemon Slice', 'Ice Cup'].reduce((s2, n2) => s2 + (allRows.find((x: any) => x.item === n2)?.totalSales || 0), 0);
+    assertEqual(Math.round(waterSales * 100) / 100, 0.02, 'item + extras = $0.02, what the two halves charged (not $0.04)');
+    assertEqual(rep2.totals.totalSales, 78.02, 'grand total grows by exactly $0.02');
 
     console.log('\n3. Checks');
     assertEqual((await call(baseUrl, '/api/reports/item-sales?from=2026-10-09&to=2026-10-10', manager.authHeader)).status, 403, 'managers cannot export (owner only, like the daily export)');

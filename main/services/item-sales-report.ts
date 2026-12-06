@@ -185,14 +185,17 @@ export function buildItemSalesReport(fromDate: string, toDate: string, db: Datab
       const lineExtras = (addonsByItem.get(Number(l.item_id)) || []).map((a) => ({
         a,
         quantity: Number(a.quantity) * lineQty,
-        gross: cents(Number(a.price) * Number(a.quantity) * Number(l.quantity) * share),
+        value: Number(a.price) * Number(a.quantity) * Number(l.quantity),
       }));
-      const extrasGross = lineExtras.reduce((s, e) => s + e.gross, 0);
-      // The item's own value is what is left of the line after its extras (never below zero).
-      const itemGross = Math.max(0, lineGross - extrasGross);
+      // Split the line's (already rounded) gross between the item and its extras by their unrounded
+      // values, so the parts always add up to the line exactly, even on split bills with tiny amounts.
+      const fullGross = Number(l.subtotal) + Number(l.discount);
+      const itemValue = Math.max(0, fullGross - lineExtras.reduce((s, e) => s + e.value, 0));
+      const grosses = lineExtras.length ? shareCents(lineGross, [itemValue, ...lineExtras.map((e) => e.value)]) : [lineGross];
+      if (lineExtras.length && !grosses.some((g) => g > 0)) grosses[0] = lineGross; // nothing to share by
       const lineParts: Part[] = [
-        { target: getIn(acc, String(l.product_id), String(l.product_name)), quantity: lineQty, gross: itemGross, discount: 0 },
-        ...lineExtras.map((e) => ({ target: getIn(extraAcc, e.a.addon_id ?? '', String(e.a.name)), quantity: e.quantity, gross: e.gross, discount: 0 })),
+        { target: getIn(acc, String(l.product_id), String(l.product_name)), quantity: lineQty, gross: grosses[0], discount: 0 },
+        ...lineExtras.map((e, j) => ({ target: getIn(extraAcc, e.a.addon_id ?? '', String(e.a.name)), quantity: e.quantity, gross: grosses[j + 1], discount: 0 })),
       ];
       // An item discount covers the item and its extras: share it by value.
       const discounts = shareCents(cents(Number(l.discount) * share), lineParts.map((p) => p.gross));
