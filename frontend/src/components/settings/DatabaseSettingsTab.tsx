@@ -26,6 +26,7 @@ import { useTranslations } from 'use-intl';
 import { Ltr } from '@/components/layout/Ltr';
 import { Button } from '@/components/ui/button';
 import { SettingsTabShell } from '@/components/settings/SettingsTabShell';
+import { RestoreFromFileCard } from '@/components/settings/RestoreFromFileCard';
 import {
   Dialog,
   DialogContent,
@@ -322,6 +323,9 @@ export function DatabaseSettingsTab({
         )}
 
         {isOwner && <BackupDriveCard />}
+
+        {/* The online POS (no desktop restore): restore a downloaded backup file. */}
+        {isOwner && !hasFolderPicker && <RestoreFromFileCard onDone={onFetchBackups} />}
 
         {/* Backup History */}
         <div className="bg-card rounded-xl border border-border p-6">

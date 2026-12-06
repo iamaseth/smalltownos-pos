@@ -212,6 +212,8 @@ const DATABASE_MAINTENANCE_ROUTES = new Set([
   'POST /api/db-tools/initialize',
   'POST /api/db-tools/currency-reset',
   'POST /api/db-tools/clear-test-sales',
+  // BackStreet: restore from an uploaded backup file (takes the lock itself, like import).
+  'POST /api/db-tools/restore-upload',
 ]);
 
 function isDatabaseMaintenanceRoute(req: Request): boolean {

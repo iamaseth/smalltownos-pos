@@ -1,4 +1,4 @@
-import { Router, Request, Response } from 'express';
+import express, { Router, Request, Response, NextFunction } from 'express';
 import { resetDatabaseWithBackup, clearTestSalesWithBackup, getTestSalesCounts, resetDatabaseForCurrencyChange, getCurrencyResetImpact, listBackups, deleteBackup, getCurrentSchemaVersion, upsertSettings } from '../db';
 import { clearInMemoryRevokedTokens, clearUserAuthCache } from '../middleware/security';
 import { requirePermission } from '../services/authorization';
@@ -14,6 +14,8 @@ import { googleDrive } from '../services/google-drive';
 import { backupDriveConfigured, getBackupDriveStatus, sendBackupToDrive } from '../services/backup-drive';
 import { BACKUP_FOLDER_SETTING, backupFolderAvailable, checkBackupFolder, copyBackupToFolder, getBackupFolderStatus } from '../services/backup-folder';
 import { isSupportedCurrencyCode } from '../../shared/currencies';
+import { authorizeMasterPin } from '../services/master-pin';
+import { RESTORE_CONFIRM_WORD, RestoreUploadError, restoreFromUpload } from '../services/restore-upload';
 
 const router = Router();
 
@@ -136,6 +138,36 @@ router.post('/backup-folder/copy-now', requirePermission('database.manage'), (_r
   if (!copied) return res.status(500).json({ error: after.lastError || 'Copy failed', status: after });
   res.json(after);
 });
+
+// BackStreet: restore the whole database from a backup file the owner uploads. The file is the
+// request body (raw bytes); the Master PIN and the confirm word come in headers. See restore-upload.ts.
+function requireMasterPinHeader(req: Request, res: Response, next: NextFunction): void {
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const result = authorizeMasterPin(req.get('x-master-pin'), `http:${ip}:${req.baseUrl + req.path}`);
+  if (!result.ok) { res.status(result.status).json({ error: result.error }); return; }
+  next();
+}
+
+router.post('/restore-upload', requirePermission('database.manage'),
+  (req: Request, res: Response, next: NextFunction) => {
+    const role = (req as Request & { user?: { role?: string } }).user?.role;
+    if (role !== 'owner') { res.status(403).json({ error: 'Only the owner can restore the database' }); return; }
+    if (req.get('x-restore-confirm') !== RESTORE_CONFIRM_WORD) { res.status(400).json({ error: `Type ${RESTORE_CONFIRM_WORD} to confirm` }); return; }
+    next();
+  },
+  requireMasterPinHeader,
+  express.raw({ type: 'application/octet-stream', limit: '300mb' }),
+  asyncHandler(async (req: Request, res: Response) => {
+    try {
+      const result = await restoreFromUpload(req.body as Buffer, getHttpRequestSignal(req));
+      console.log('[DB Tools] restore from uploaded backup done:', result);
+      res.json({ success: true, ...result });
+    } catch (error) {
+      if (error instanceof RestoreUploadError) return res.status(error.statusCode).json({ error: error.message });
+      console.error('[DB Tools] restore-upload error:', error);
+      res.status(500).json({ error: 'Restore failed. Your data is as before; a safety backup may be in the backup list.' });
+    }
+  }));
 
 router.get('/master-pin/status', requirePermission('database.manage'), (_req: Request, res: Response) => {
   res.json({ available: isMasterPinAvailable(), isSet: isMasterPinSet(), schemaVersion: getCurrentSchemaVersion() });
