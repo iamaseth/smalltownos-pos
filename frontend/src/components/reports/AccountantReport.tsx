@@ -79,7 +79,7 @@ export function AccountantReport() {
         <FileSpreadsheet className="h-8 w-8 text-green-700" aria-hidden />
         <div>
           <h2 className="text-xl font-bold text-foreground">Item Sales Report</h2>
-          <p className="text-sm text-muted-foreground">For the accountant: each item by category, quantity per day, discounts, cost and sales. Days run 6:00 am to 5:59 am.</p>
+          <p className="text-sm text-muted-foreground">For the accountant: each item by category, quantity per day, discounts, cost and sales. Extras (like Extra Coke on a Jack &amp; Coke) have their own section at the bottom and are not counted in the drink. Days run 6:00 am to 5:59 am.</p>
         </div>
       </div>
 
