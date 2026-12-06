@@ -12,7 +12,9 @@ import { tenantCan } from '@/lib/permissions';
  */
 
 interface Line { time: string; amount: number; currency?: string; order?: string; table?: string; takenBy?: string; method?: string; bankAmount?: number; bankCurrency?: string }
-interface Day { date: string; bankUsd: number; bankCount: number; posUsd: number; posCount: number; differenceUsd: number }
+type Status = 'matched' | 'tip' | 'no_money' | 'wrong_method' | 'bank_only' | 'large';
+interface Row { time: string; status: Status; posAmount?: number; method?: string; order?: string; table?: string; takenBy?: string; bankAmount?: number; bankCurrency?: string; bankKind?: string }
+interface Day { date: string; bankUsd: number; bankCount: number; posUsd: number; posCount: number; differenceUsd: number; lines?: Row[]; toCheck?: number }
 interface Result {
   from: string; to: string; timezone: string; rate: number;
   coverage: { first: string | null; last: string | null; deposits: number };
@@ -36,6 +38,16 @@ function localTime(utc: string, timezone: string): string {
   }
 }
 
+/** Status → label, chip colours and row tint. Green needs nothing; the others need a look. */
+const STATUS: Record<Status, { label: string; chip: string; row: string; hint: string }> = {
+  matched: { label: 'Matched', chip: 'bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-200', row: '', hint: 'The bank got the ticket amount.' },
+  tip: { label: 'Matched + tip', chip: 'bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-200', row: '', hint: 'The guest sent up to $3 more than the bill.' },
+  no_money: { label: 'No money', chip: 'bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200', row: 'bg-red-50 dark:bg-red-950/30', hint: 'Rung as ACLEDA but nothing arrived: screenshot shown, wrong QR, or paid cash. Check first.' },
+  wrong_method: { label: 'Rung as other', chip: 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200', row: 'bg-amber-50 dark:bg-amber-950/30', hint: 'The bank got it, but the ticket says cash, card or ABA.' },
+  bank_only: { label: 'Bank only', chip: 'bg-sky-100 text-sky-900 dark:bg-sky-900/50 dark:text-sky-200', row: 'bg-sky-50 dark:bg-sky-950/30', hint: 'Money with no ticket: a tip, a part payment, or a sale not rung up.' },
+  large: { label: 'Large, no ticket', chip: 'bg-violet-100 text-violet-900 dark:bg-violet-900/50 dark:text-violet-200', row: 'bg-violet-50 dark:bg-violet-950/30', hint: '$100+ with no ticket: a transfer, event or deposit. Check what it was.' },
+};
+
 function dayLabel(date: string): string {
   return new Date(`${date}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 }
@@ -54,6 +66,12 @@ export function BankCheck() {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [openDays, setOpenDays] = useState<Set<string>>(new Set());
+  const toggleDay = (date: string) => setOpenDays((prev) => {
+    const next = new Set(prev);
+    if (next.has(date)) next.delete(date); else next.add(date);
+    return next;
+  });
 
   useEffect(() => {
     const [f, t] = key.split('|');
@@ -105,39 +123,6 @@ export function BankCheck() {
   const heading = 'mb-3 text-base font-bold text-foreground';
   const tz = data?.timezone || 'Asia/Phnom_Penh';
   const posCount = data ? data.days.reduce((s, d) => s + d.posCount, 0) : 0;
-
-  const list = (title: string, hint: string, rows: Line[], kind: 'pos' | 'bank' | 'both', tone: string) => (
-    <section className={card}>
-      <h3 className={`mb-1 text-base font-bold ${tone}`}>{title} <span className="text-muted-foreground">({rows.length})</span></h3>
-      <p className="mb-3 text-sm text-muted-foreground">{hint}</p>
-      {rows.length === 0 ? <p className="text-sm text-muted-foreground">None.</p> : (
-        <div className="max-h-80 overflow-y-auto">
-          <table className="w-full text-sm">
-            <thead className="sticky top-0 bg-card text-left text-xs uppercase text-muted-foreground">
-              <tr>
-                <th className="py-1 pr-3">Time</th>
-                {kind !== 'bank' && <><th className="py-1 pr-3">Ticket</th><th className="py-1 pr-3">Table</th><th className="py-1 pr-3">Taken by</th></>}
-                {kind === 'both' && <th className="py-1 pr-3">Rung as</th>}
-                <th className="py-1 pr-3 text-right">{kind === 'bank' ? 'Bank' : 'POS'}</th>
-                {kind === 'both' && <th className="py-1 text-right">Bank</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, i) => (
-                <tr key={`${r.time}-${i}`} className="border-t border-border">
-                  <td className="py-1.5 pr-3 whitespace-nowrap">{localTime(r.time, tz)}</td>
-                  {kind !== 'bank' && <><td className="py-1.5 pr-3">{r.order}</td><td className="py-1.5 pr-3">{r.table}</td><td className="py-1.5 pr-3">{r.takenBy}</td></>}
-                  {kind === 'both' && <td className="py-1.5 pr-3">{r.method}</td>}
-                  <td className="py-1.5 pr-3 text-right font-semibold tabular-nums">{money(r.amount, r.currency)}</td>
-                  {kind === 'both' && <td className="py-1.5 text-right tabular-nums">{money(r.bankAmount ?? 0, r.bankCurrency)}</td>}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
-  );
 
   return (
     <div className="space-y-5">
@@ -193,32 +178,81 @@ export function BankCheck() {
             <div className="rounded-xl bg-muted p-4"><p className="text-xs font-semibold uppercase text-muted-foreground">Matched</p><p className="text-2xl font-bold tabular-nums">{data.totals.matched} / {posCount}</p><p className="text-xs text-muted-foreground">{data.totals.withTip} with a tip</p></div>
             <div className={`rounded-xl p-4 ${data.posNoDeposit.length ? 'bg-red-50 dark:bg-red-950/40' : 'bg-green-50 dark:bg-green-950/40'}`}><p className="text-xs font-semibold uppercase text-muted-foreground">Rung but no money</p><p className="text-2xl font-bold tabular-nums">{usd(data.posNoDeposit.reduce((s, l) => s + l.amount, 0))}</p><p className="text-xs text-muted-foreground">{data.posNoDeposit.length} tickets</p></div>
           </div>
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="text-left text-xs uppercase text-muted-foreground">
-                <tr><th className="py-1 pr-3">Business day</th><th className="py-1 pr-3 text-right">Bank</th><th className="py-1 pr-3 text-right">POS ACLEDA</th><th className="py-1 text-right">Bank − POS</th></tr>
-              </thead>
-              <tbody>
-                {data.days.map((d) => (
-                  <tr key={d.date} className="border-t border-border">
-                    <td className="py-1.5 pr-3">{dayLabel(d.date)}</td>
-                    <td className="py-1.5 pr-3 text-right tabular-nums">{usd(d.bankUsd)} <span className="text-xs text-muted-foreground">({d.bankCount})</span></td>
-                    <td className="py-1.5 pr-3 text-right tabular-nums">{usd(d.posUsd)} <span className="text-xs text-muted-foreground">({d.posCount})</span></td>
-                    <td className={`py-1.5 text-right font-semibold tabular-nums ${Math.abs(d.differenceUsd) < 0.01 ? '' : d.differenceUsd < 0 ? 'text-red-600' : 'text-amber-700 dark:text-amber-400'}`}>{usd(d.differenceUsd)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
         </section>
 
-        <div className="grid gap-5 lg:grid-cols-2">
-          {list('Rung as ACLEDA — no money arrived', 'Check these first: the guest may have shown a screenshot, paid to the wrong QR, or paid cash.', data.posNoDeposit, 'pos', 'text-red-600')}
-          {list('QR money rung as another method', 'The bank got this amount around the same time, but the ticket says cash, card or ABA. The method was probably picked wrong.', data.wrongMethod, 'both', 'text-amber-700 dark:text-amber-400')}
-          {list('Money with no ticket', 'Small payments with no matching ticket: tips, part payments, or a sale not rung up.', data.depositNoTicket, 'bank', 'text-foreground')}
-          {list('Large payments ($100+)', 'Probably not table sales (transfers, events, deposits). Check what each one was.', data.largeDeposits, 'bank', 'text-foreground')}
-        </div>
-        {data.tips.length > 0 && list('Matched with a tip', 'The guest sent up to $3 more than the bill.', data.tips, 'both', 'text-foreground')}
+        <section className={card}>
+          <h3 className={heading}>3. Every payment, by day</h3>
+          <div className="mb-4 flex flex-wrap gap-2">
+            {(Object.keys(STATUS) as Status[]).map((k) => (
+              <span key={k} title={STATUS[k].hint} className={`rounded-md px-2 py-0.5 text-xs font-semibold ${STATUS[k].chip}`}>{STATUS[k].label}</span>
+            ))}
+          </div>
+          <div className="space-y-4">
+            {data.days.map((d) => {
+              const lines = d.lines || [];
+              const toCheck = d.toCheck ?? lines.filter((l) => l.status !== 'matched' && l.status !== 'tip').length;
+              const open = openDays.has(d.date);
+              const shown = open ? lines : lines.filter((l) => l.status !== 'matched' && l.status !== 'tip');
+              const hidden = lines.length - shown.length;
+              const even = Math.abs(d.differenceUsd) < 0.01;
+              return (
+                <div key={d.date} className="rounded-xl border-2 border-border">
+                  <button type="button" onClick={() => toggleDay(d.date)} aria-expanded={open}
+                    className="flex w-full flex-wrap items-center justify-between gap-2 px-4 py-3 text-left hover:bg-muted/50">
+                    <span className="text-base font-bold">{dayLabel(d.date)}</span>
+                    <span className="text-sm text-muted-foreground tabular-nums">
+                      Bank {usd(d.bankUsd)} · POS {usd(d.posUsd)} ·{' '}
+                      <span className={even ? '' : d.differenceUsd < 0 ? 'font-semibold text-red-600' : 'font-semibold text-amber-700 dark:text-amber-400'}>{usd(d.differenceUsd)}</span>
+                      {' · '}
+                      {toCheck ? <span className="font-semibold text-red-600">{toCheck} to check</span> : <span className="font-semibold text-green-700 dark:text-green-400">all matched</span>}
+                    </span>
+                  </button>
+                  {shown.length > 0 && (
+                    <div className="overflow-x-auto border-t border-border">
+                      <table className="w-full text-sm">
+                        <thead className="text-left text-xs uppercase text-muted-foreground">
+                          <tr>
+                            <th className="px-4 py-1">Time</th><th className="py-1 pr-3">Ticket</th><th className="py-1 pr-3">Table</th><th className="py-1 pr-3">By</th>
+                            <th className="py-1 pr-3">Ticket paid by</th><th className="py-1 pr-3 text-right">POS</th><th className="py-1 pr-3">Bank got</th><th className="py-1 pr-3 text-right">Bank</th><th className="py-1 pr-4">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {shown.map((l, i) => {
+                            const st = STATUS[l.status];
+                            const tip = l.status === 'tip' && l.bankAmount !== undefined && l.posAmount !== undefined ? ` ${usd(l.bankAmount - l.posAmount)}` : '';
+                            return (
+                              <tr key={`${l.time}-${i}`} title={st.hint} className={`border-t border-border ${st.row}`}>
+                                <td className="whitespace-nowrap px-4 py-1.5">{localTime(l.time, tz)}</td>
+                                <td className="py-1.5 pr-3">{l.order || '—'}</td>
+                                <td className="py-1.5 pr-3">{l.table || '—'}</td>
+                                <td className="py-1.5 pr-3">{l.takenBy || '—'}</td>
+                                <td className="py-1.5 pr-3">{l.posAmount !== undefined ? (l.method || '—') : '—'}</td>
+                                <td className="py-1.5 pr-3 text-right tabular-nums">{l.posAmount !== undefined ? usd(l.posAmount) : '—'}</td>
+                                <td className="py-1.5 pr-3">{l.bankAmount !== undefined ? (l.bankKind === 'khqr' ? 'KHQR' : 'ACLEDA QR') : '—'}</td>
+                                <td className="py-1.5 pr-3 text-right tabular-nums">{l.bankAmount !== undefined ? money(l.bankAmount, l.bankCurrency) : '—'}</td>
+                                <td className="py-1.5 pr-4"><span className={`whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold ${st.chip}`}>{st.label}{tip}</span></td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  {hidden > 0 && (
+                    <button type="button" onClick={() => toggleDay(d.date)} className="w-full border-t border-border px-4 py-2 text-left text-sm font-semibold text-muted-foreground hover:bg-muted/50">
+                      Show {hidden} matched
+                    </button>
+                  )}
+                  {open && lines.length > 0 && toCheck < lines.length && (
+                    <button type="button" onClick={() => toggleDay(d.date)} className="w-full border-t border-border px-4 py-2 text-left text-sm font-semibold text-muted-foreground hover:bg-muted/50">
+                      Hide matched
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
       </>)}
     </div>
   );
