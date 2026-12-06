@@ -7,6 +7,11 @@ import * as Sentry from '@sentry/node';
  * unchanged. Every console.error on the server becomes a report: the routes already log
  * real failures that way (500s, crashed jobs). Nothing personal is sent: no request
  * bodies, cookies, auth headers or query strings, and no user details.
+ *
+ * Expected refusals are not reported: an error carrying a 4xx statusCode is the server
+ * correctly saying no (a missing required choice, a closed order, a bad date), and the
+ * person on the till already sees the message. Many routes log those with console.error
+ * before answering, so they are dropped here, in one place.
  */
 
 let enabled = false;
@@ -51,6 +56,13 @@ export function stripQuery(url: unknown): unknown {
   return cut === -1 ? url : url.slice(0, cut);
 }
 
+/** True for an error the server answered with a 4xx status: an expected refusal, not a failure. */
+export function isExpectedRefusal(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const status = Number((error as { statusCode?: unknown; status?: unknown }).statusCode ?? (error as { status?: unknown }).status);
+  return Number.isInteger(status) && status >= 400 && status < 500;
+}
+
 /** Removes anything personal before a report leaves the server. Exported for tests. */
 export function scrubEvent<T extends Scrubbable>(event: T): T {
   if (event.request) {
@@ -80,7 +92,7 @@ export function initServerSentry(): boolean {
     dataCollection: { userInfo: false, cookies: false, httpHeaders: { request: { allow: ['user-agent'] }, response: false }, httpBodies: [], urlQueryParams: false },
     tracesSampleRate: 0,
     integrations: (defaults) => [...defaults, Sentry.captureConsoleIntegration({ levels: ['error'] })],
-    beforeSend: (event) => scrubEvent(event),
+    beforeSend: (event, hint) => (isExpectedRefusal(hint?.originalException) ? null : scrubEvent(event)),
   });
   enabled = true;
   return true;
