@@ -169,7 +169,29 @@ interface Deposit { id: number; t: number; time: string; amount: number; currenc
 interface PosLine { t: number; time: string; amount: number; order: string; table: string; takenBy: string; method: string; match: number | null }
 
 export interface BankCheckLine { time: string; amount: number; currency?: string; order?: string; table?: string; takenBy?: string; method?: string; bankAmount?: number; bankCurrency?: string }
-export interface BankCheckDay { date: string; bankUsd: number; bankCount: number; posUsd: number; posCount: number; differenceUsd: number }
+/**
+ * One line of the by-day list: a POS QR payment, a bank payment, or both when they match.
+ * - matched: the bank got the ticket's amount; tip: the bank got up to $3 more;
+ * - no_money: rung as ACLEDA but no bank payment found;
+ * - wrong_method: the bank got it but the ticket says cash, card or ABA;
+ * - bank_only: bank money with no ticket (tips, part payments, a sale not rung up);
+ * - large: bank money of $100+ with no ticket (transfers, events, deposits).
+ */
+export type BankCheckStatus = 'matched' | 'tip' | 'no_money' | 'wrong_method' | 'bank_only' | 'large';
+export interface BankCheckRow {
+  time: string; status: BankCheckStatus;
+  posAmount?: number; method?: string; order?: string; table?: string; takenBy?: string;
+  bankAmount?: number; bankCurrency?: string;
+  /** How the bank says it came in: 'khqr' (KHQR from any bank) or 'acleda' (ACLEDA to ACLEDA). */
+  bankKind?: string;
+}
+export interface BankCheckDay {
+  date: string; bankUsd: number; bankCount: number; posUsd: number; posCount: number; differenceUsd: number;
+  /** Every line of the day, oldest first, each with its status. */
+  lines: BankCheckRow[];
+  /** Lines that need a look (anything not matched or matched with a tip). */
+  toCheck: number;
+}
 export interface BankCheckResult {
   from: string; to: string; timezone: string; rate: number;
   coverage: { first: string | null; last: string | null; deposits: number };
@@ -323,14 +345,33 @@ export function bankCheck(from: string, to: string, db: Db = getDatabase()): Ban
   const days = new Map<string, BankCheckDay>();
   const day = (k: string) => {
     let d = days.get(k);
-    if (!d) { d = { date: k, bankUsd: 0, bankCount: 0, posUsd: 0, posCount: 0, differenceUsd: 0 }; days.set(k, d); }
+    if (!d) { d = { date: k, bankUsd: 0, bankCount: 0, posUsd: 0, posCount: 0, differenceUsd: 0, lines: [], toCheck: 0 }; days.set(k, d); }
     return d;
   };
   for (const d of deposits) { const r = day(dayOf(d.t)); r.bankUsd += d.usd; r.bankCount += 1; }
   for (const p of acleda) { const r = day(dayOf(p.t)); r.posUsd += p.amount; r.posCount += 1; }
-  const dayList = Array.from(days.values()).sort((a, b) => a.date.localeCompare(b.date)).map((d) => ({
-    ...d, bankUsd: round2(d.bankUsd), posUsd: round2(d.posUsd), differenceUsd: round2(d.bankUsd - d.posUsd),
-  }));
+
+  // Every line with its status, on the day it happened (the ticket's time when there is one).
+  const tipped = new Set(tips.map(([p]) => p));
+  const posPart = (p: PosLine) => ({ posAmount: p.amount, method: p.method, order: p.order, table: p.table, takenBy: p.takenBy });
+  const bankPart = (d: Deposit) => ({ bankAmount: d.amount, bankCurrency: d.currency, bankKind: d.kind });
+  const addLine = (t: number, row: BankCheckRow) => day(dayOf(t)).lines.push(row);
+  for (const p of acleda) {
+    if (p.match === null) { addLine(p.t, { time: p.time, status: 'no_money', ...posPart(p) }); continue; }
+    const d = deposits[p.match];
+    addLine(p.t, { time: p.time, status: tipped.has(p) ? 'tip' : 'matched', ...posPart(p), ...bankPart(d) });
+  }
+  for (const d of deposits) {
+    if (d.wrong) addLine(d.wrong.t, { time: d.wrong.time, status: 'wrong_method', ...posPart(d.wrong), ...bankPart(d) });
+    else if (d.match === null) addLine(d.t, { time: d.time, status: d.usd >= LARGE_USD ? 'large' : 'bank_only', ...bankPart(d) });
+  }
+  const dayList = Array.from(days.values()).sort((a, b) => a.date.localeCompare(b.date)).map((d) => {
+    const lines = d.lines.sort((a, b) => ms(a.time) - ms(b.time));
+    return {
+      ...d, bankUsd: round2(d.bankUsd), posUsd: round2(d.posUsd), differenceUsd: round2(d.bankUsd - d.posUsd),
+      lines, toCheck: lines.filter((l) => l.status !== 'matched' && l.status !== 'tip').length,
+    };
+  });
 
   const posLine = (p: PosLine): BankCheckLine => ({ time: p.time, amount: p.amount, order: p.order, table: p.table, takenBy: p.takenBy, method: p.method });
   const depLine = (d: Deposit): BankCheckLine => ({ time: d.time, amount: d.amount, currency: d.currency });

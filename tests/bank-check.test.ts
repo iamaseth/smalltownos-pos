@@ -127,6 +127,19 @@ async function main() {
   assert(r.largeDeposits.length === 1 && r.largeDeposits[0].amount === 500, 'the $500 transfer is set apart as large');
   assert(r.depositNoTicket.length === 1 && r.depositNoTicket[0].amount === 3.25, 'the small deposit with no ticket is listed');
   assert(r.days.length === 1 && r.days[0].date === '2026-12-05' && r.days[0].posCount === 5, 'one day row, 5 POS QR payments');
+  const lines = r.days[0].lines;
+  const count = (st: string) => lines.filter((l) => l.status === st).length;
+  assert(lines.length === 8, `every line is listed by day: 5 QR tickets + 1 wrong method + 2 bank only (got ${lines.length})`);
+  assert(count('matched') === 3 && count('tip') === 1, 'by day: 3 matched and 1 matched with a tip');
+  assert(count('no_money') === 1 && count('wrong_method') === 1 && count('bank_only') === 1 && count('large') === 1, 'by day: one of each problem');
+  assert(lines.every((l, i) => i === 0 || l.time >= lines[i - 1].time), 'lines are in time order');
+  const khr = lines.find((l) => l.bankCurrency === 'KHR');
+  assert(!!khr && khr.status === 'matched' && khr.posAmount === 10 && khr.bankAmount === 41000, 'a KHR payment shows both the ticket and the riel amount');
+  const wrong = lines.find((l) => l.status === 'wrong_method');
+  assert(!!wrong && wrong.method === 'Cash' && wrong.posAmount === 6 && wrong.order !== undefined, 'the wrong-method line shows what the ticket said');
+  assert(lines.filter((l) => l.bankAmount !== undefined).every((l) => l.bankKind === 'khqr' || l.bankKind === 'acleda'), 'every bank line says how it came in (KHQR or ACLEDA)');
+  assert(lines.filter((l) => l.posAmount !== undefined).every((l) => !!l.method), 'every POS line says how the ticket was paid');
+  assert(r.days[0].toCheck === 4, `4 lines to check on the day (got ${r.days[0].toCheck})`);
   sale('2026-12-06 03:00:00', 20, acl);           // after the last pasted message: not judged
   assert(bankCheck('2026-12-05', '2026-12-06').posNoDeposit.length === 1, 'sales after the last pasted message are not called missing');
   const bad = await request(app).get('/api/bank-check?from=x&to=y').set('Authorization', `Bearer ${token('owner')}`);
