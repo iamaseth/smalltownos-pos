@@ -33,7 +33,9 @@ export class RestoreUploadError extends Error {
 
 /** Gunzips if needed and checks it is a SQLite file. */
 export function databaseBytesFromUpload(upload: Buffer): Buffer {
-  if (!Buffer.isBuffer(upload) || upload.length === 0) throw new RestoreUploadError(400, 'Choose a backup file first.');
+  if (typeof upload === 'string' || Array.isArray(upload) || !Buffer.isBuffer(upload) || upload.length === 0) {
+    throw new RestoreUploadError(400, 'Choose a backup file first.');
+  }
   let bytes = upload;
   if (upload[0] === 0x1f && upload[1] === 0x8b) {
     try {

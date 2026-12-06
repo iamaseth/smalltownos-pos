@@ -86,6 +86,9 @@ async function main() {
   assert(orderCount() === 5, 'nothing changed after the refusals');
 
   console.log('\n─── the file is checked first ───');
+  r = await request(app).post('/api/db-tools/restore-upload').set('Authorization', `Bearer ${token('u-owner', 'owner')}`)
+    .set('x-master-pin', '1234').set('x-restore-confirm', 'RESTORE').send({ file: ['not', 'bytes'] });
+  assert(r.status === 400 && /backup file itself/.test(r.body.error), `JSON instead of the file is refused (${r.body.error})`);
   r = await restore(Buffer.from('this is not a database'));
   assert(r.status === 400 && /not a POS backup/.test(r.body.error), `a random file is refused (${r.body.error})`);
   const empty = new Database(path.join(testDir, 'other.db')); empty.exec('CREATE TABLE notes (id INTEGER)'); empty.close();

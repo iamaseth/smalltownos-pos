@@ -163,7 +163,12 @@ router.post('/restore-upload', restoreUploadLimiter, requirePermission('database
   express.raw({ type: 'application/octet-stream', limit: '300mb' }),
   asyncHandler(async (req: Request, res: Response) => {
     try {
-      const result = await restoreFromUpload(req.body as Buffer, getHttpRequestSignal(req));
+      // Only raw file bytes are accepted (never a string, array or parsed object).
+      const body: unknown = req.body;
+      if (typeof body === 'string' || Array.isArray(body) || !Buffer.isBuffer(body)) {
+        return res.status(400).json({ error: 'Send the backup file itself (application/octet-stream).' });
+      }
+      const result = await restoreFromUpload(Buffer.from(body), getHttpRequestSignal(req));
       console.log('[DB Tools] restore from uploaded backup done:', result);
       res.json({ success: true, ...result });
     } catch (error) {
