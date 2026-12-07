@@ -19,7 +19,7 @@ import { clock } from './DayReports';
 type Period = 'today' | 'week' | 'month';
 type Tab = 'summary' | 'items' | 'tickets' | 'payments' | 'voids' | 'refunds' | 'deleted' | 'free' | 'discounts';
 
-interface Shift { id: number; cashier: string; openedAt: string; closedAt: string | null; open: boolean; part: 'day' | 'night'; varianceUsdCents?: number | null; varianceKhrRiel?: number | null }
+interface Shift { id: number; cashier: string; openedAt: string; closedAt: string | null; open: boolean; part: 'day' | 'night'; varianceUsdCents?: number | null; varianceKhrRiel?: number | null; varianceCombinedCents?: number | null }
 interface CashierReport {
   timezone: string; startDate: string; endDate: string; sessionId: number | null;
   shifts: Shift[];
@@ -33,7 +33,7 @@ interface CashierReport {
   voids?: ReportVoidRow[];
   refunds?: ReportRefundRow[];
   discounts?: ReportDiscountRow[];
-  cash: { openingUsdCents: number; expectedUsdCents: number; countedUsdCents: number | null; differenceUsdCents: number | null; openingKhrRiel: number; expectedKhrRiel: number; countedKhrRiel: number | null; differenceKhrRiel: number | null; shiftsCounted: number; shiftsTotal: number };
+  cash: { openingUsdCents: number; expectedUsdCents: number; countedUsdCents: number | null; differenceUsdCents: number | null; openingKhrRiel: number; expectedKhrRiel: number; countedKhrRiel: number | null; differenceKhrRiel: number | null; differenceCombinedCents?: number | null; shiftsCounted: number; shiftsTotal: number };
 }
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -84,12 +84,25 @@ const card = 'rounded-2xl bg-muted/60 p-4';
 const rowCls = 'flex items-baseline justify-between gap-3 border-b border-border py-2.5 text-base';
 
 
+/** Under this, dollars and riel together count as matched (riel rounding). */
+const MATCH_CENTS = 50;
+
+/** The one difference that matters: dollars and riel added together. */
 function CountNote({ shift }: { shift: Shift }) {
   if (shift.varianceUsdCents == null) return null;
-  const off = shift.varianceUsdCents !== 0 || (shift.varianceKhrRiel ?? 0) !== 0;
-  if (!off) return <span className="text-green-800 dark:text-green-300"> · matched</span>;
-  return <span className="text-red-700 dark:text-red-300"> · {shift.varianceUsdCents < 0 ? 'short' : 'over'} {usd(Math.abs(shift.varianceUsdCents))}</span>;
+  const total = shift.varianceCombinedCents ?? shift.varianceUsdCents;
+  if (Math.abs(total) < MATCH_CENTS) return <span className="text-green-800 dark:text-green-300"> · {WORDS.matched}</span>;
+  return <span className="text-red-700 dark:text-red-300"> · {total < 0 ? WORDS.short : WORDS.over} {usd(Math.abs(total))}</span>;
 }
+
+const WORDS = {
+  matched: 'matched',
+  short: 'short',
+  over: 'over',
+  balanced: 'Balanced',
+  swapped: (usdText: string, khrText: string) => `Dollars ${usdText} · riel ${khrText}: money changed between dollars and riel, nothing missing`,
+  split: (usdText: string, khrText: string) => `Dollars ${usdText} · riel ${khrText}`,
+};
 
 /** Simple reports for cashiers: one day, week or month, by shift, with print and Telegram. */
 export function SimpleReports({ canTelegram }: { canTelegram: boolean }) {
@@ -346,10 +359,24 @@ export function SimpleReports({ canTelegram }: { canTelegram: boolean }) {
                 <div className={rowCls}><span>Cash counted</span><span className="font-bold tabular-nums">{data.cash.countedUsdCents == null ? 'not counted yet' : `${usd(data.cash.countedUsdCents)}${data.cash.countedKhrRiel ? ` + ${khr(data.cash.countedKhrRiel)}` : ''}`}</span></div>
                 <div className={`${rowCls} text-lg font-black`}>
                   <span>Difference</span>
-                  <span className={`tabular-nums ${data.cash.differenceUsdCents == null ? 'text-muted-foreground' : data.cash.differenceUsdCents < 0 ? 'text-red-600' : 'text-emerald-700'}`}>
-                    {data.cash.differenceUsdCents == null ? '—' : `${data.cash.differenceUsdCents > 0 ? '+' : ''}${usd(data.cash.differenceUsdCents)}`}
-                  </span>
+                  {(() => {
+                    const d = data.cash.differenceUsdCents == null ? null : (data.cash.differenceCombinedCents ?? data.cash.differenceUsdCents);
+                    const fine = d != null && Math.abs(d) < MATCH_CENTS;
+                    return (
+                      <span className={`tabular-nums ${d == null ? 'text-muted-foreground' : fine ? 'text-emerald-700' : d < 0 ? 'text-red-600' : 'text-amber-700'}`}>
+                        {d == null ? '—' : fine ? WORDS.balanced : `${d > 0 ? '+' : ''}${usd(d)}`}
+                      </span>
+                    );
+                  })()}
                 </div>
+                {data.cash.differenceKhrRiel ? (
+                  <p className="pt-1 text-sm text-muted-foreground">
+                    {(Math.abs((data.cash.differenceCombinedCents ?? 0)) < MATCH_CENTS ? WORDS.swapped : WORDS.split)(
+                      `${(data.cash.differenceUsdCents ?? 0) > 0 ? '+' : ''}${usd(data.cash.differenceUsdCents ?? 0)}`,
+                      `${data.cash.differenceKhrRiel > 0 ? '+' : ''}${khr(data.cash.differenceKhrRiel)}`,
+                    )}
+                  </p>
+                ) : null}
                 {data.cash.shiftsTotal > 1 && data.cash.shiftsCounted < data.cash.shiftsTotal && (
                   <p className="pt-1 text-sm text-muted-foreground">{data.cash.shiftsCounted} of {data.cash.shiftsTotal} shifts counted</p>
                 )}
