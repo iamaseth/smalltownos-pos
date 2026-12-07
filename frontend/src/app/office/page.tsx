@@ -43,6 +43,10 @@ interface Day {
   bankOnly: BankLine[];
 }
 
+type WeekState = 'done' | 'to_check' | 'waiting' | 'empty' | 'future';
+interface WeekDay { date: string; sales: number; cash: number; card: number; qr: number; tickets: number; problems: number; explained: number; waiting: number; state: WeekState }
+interface Week { start: string; end: string; today: string; days: WeekDay[] }
+
 /* ── Words (kept together so they are easy to translate later) ─────────── */
 
 const COPY = {
@@ -83,6 +87,19 @@ const COPY = {
   linkShift: (who: string, diff: number) => `${who.charAt(0).toUpperCase()}${who.slice(1)}'s shift ${diff < 0 ? 'short' : 'over'} ${usd(Math.abs(diff))}`,
   linkTicket: (time: string, table: string, amount: string) => `${table} ${amount} at ${time}`,
   explainedCount: (n: number) => `${n} explained`,
+  viewDay: 'Day',
+  viewWeek: 'Week',
+  weekLabel: (a: string, b: string) => `${a} – ${b}`,
+  prevWeek: 'Previous week',
+  nextWeek: 'Next week',
+  wk: { day: 'Day', sales: 'Sales', cash: 'Cash', card: 'Card', qr: 'QR', state: 'Check' },
+  weekTotal: 'Week',
+  stDone: (n: number) => (n ? `✓ Done · ${n} explained` : '✓ Done'),
+  stToCheck: (n: number) => `${n} to check`,
+  stWaiting: (n: number) => `Waiting · ${n}`,
+  stEmpty: 'No sales',
+  stFuture: '',
+  weekHint: 'Waiting = bank messages not uploaded yet, or a shift still open or not counted. Card payouts are not checked yet.',
   bankIn: (amt: string, time: string) => `Bank ${amt} · ${time}`,
   colSale: 'Sale',
   colBank: 'Money now',
@@ -153,7 +170,7 @@ const CASH: Record<ShiftCash, { label: (d: number | null) => string; tone: strin
 
 /* ── Helpers ──────────────────────────────────────────────────────────── */
 
-const usd = (n: number) => `$${n.toFixed(2)}`;
+const usd = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const money = (n: number, cur: string) => (cur === 'KHR' ? `${Math.round(n).toLocaleString('en-US')}៛` : usd(n));
 function shiftDate(date: string, days: number): string {
   const d = new Date(`${date}T12:00:00Z`);
@@ -383,6 +400,50 @@ function DayLine({ l }: { l: Line }) {
   );
 }
 
+function WeekTable({ week, onPick }: { week: Week; onPick: (d: string) => void }) {
+  const total = (k: 'sales' | 'cash' | 'card' | 'qr') => week.days.reduce((a, d) => a + d[k], 0);
+  const chip = (d: WeekDay) => {
+    if (d.state === 'done') return <span className="text-sm font-semibold text-emerald-700">{COPY.stDone(d.explained)}</span>;
+    if (d.state === 'to_check') return <span className="rounded-md bg-red-100 px-2 py-0.5 text-sm font-bold text-red-800">{COPY.stToCheck(d.problems)}</span>;
+    if (d.state === 'waiting') return <span className="rounded-md bg-neutral-200 px-2 py-0.5 text-sm font-semibold text-neutral-700">{COPY.stWaiting(d.waiting)}</span>;
+    if (d.state === 'empty') return <span className="text-sm text-neutral-500">{COPY.stEmpty}</span>;
+    return null;
+  };
+  const cols = 'grid grid-cols-[1fr_auto_auto] items-center gap-x-4 px-3 sm:grid-cols-[9rem_6rem_6rem_6rem_6rem_1fr]';
+  return (
+    <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+      <div className={`${cols} hidden bg-neutral-50 py-1.5 text-xs font-semibold text-neutral-600 sm:grid`}>
+        <span>{COPY.wk.day}</span><span className="text-right">{COPY.wk.sales}</span><span className="text-right">{COPY.wk.cash}</span>
+        <span className="text-right">{COPY.wk.card}</span><span className="text-right">{COPY.wk.qr}</span><span>{COPY.wk.state}</span>
+      </div>
+      <ul className="divide-y divide-neutral-100">
+        {week.days.map((d) => (
+          <li key={d.date}>
+            <button type="button" disabled={d.state === 'future'} onClick={() => onPick(d.date)}
+              className={`${cols} w-full py-2.5 text-left hover:bg-neutral-50 disabled:cursor-default disabled:opacity-40 ${d.state === 'to_check' ? 'bg-red-50/60' : ''}`}>
+              <span className="font-semibold">{dayLabel(d.date)}</span>
+              <span className="text-right text-lg font-black tabular-nums">{d.state === 'future' ? '' : usd(d.sales)}</span>
+              <span className="hidden text-right tabular-nums text-neutral-700 sm:block">{d.state === 'future' ? '' : usd(d.cash)}</span>
+              <span className="hidden text-right tabular-nums text-neutral-700 sm:block">{d.state === 'future' ? '' : usd(d.card)}</span>
+              <span className="hidden text-right tabular-nums text-neutral-700 sm:block">{d.state === 'future' ? '' : usd(d.qr)}</span>
+              <span className="col-span-3 sm:col-span-1">{chip(d)}</span>
+            </button>
+          </li>
+        ))}
+        <li className={`${cols} bg-neutral-50 py-2.5 font-bold`}>
+          <span>{COPY.weekTotal}</span>
+          <span className="text-right text-lg tabular-nums">{usd(total('sales'))}</span>
+          <span className="hidden text-right tabular-nums sm:block">{usd(total('cash'))}</span>
+          <span className="hidden text-right tabular-nums sm:block">{usd(total('card'))}</span>
+          <span className="hidden text-right tabular-nums sm:block">{usd(total('qr'))}</span>
+          <span />
+        </li>
+      </ul>
+      <p className="border-t border-neutral-100 px-3 py-2 text-xs text-neutral-600">{COPY.weekHint}</p>
+    </section>
+  );
+}
+
 /* ── Page ─────────────────────────────────────────────────────────────── */
 
 export default function OfficePage() {
@@ -392,6 +453,8 @@ export default function OfficePage() {
   const [day, setDay] = useState<Day | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
+  const [view, setView] = useState<'day' | 'week'>('day');
+  const [week, setWeek] = useState<Week | null>(null);
 
   useEffect(() => {
     api.get('/office/me')
@@ -412,6 +475,14 @@ export default function OfficePage() {
       .finally(() => { if (live) setDoneKey(`${date}#${tick}`); });
     return () => { live = false; };
   }, [date, tick]);
+  useEffect(() => {
+    if (!date || view !== 'week') return;
+    let live = true;
+    api.get('/office/week', { params: { date } })
+      .then(({ data }) => { if (live) setWeek(data); })
+      .catch((e) => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [date, tick, view]);
 
   const s = day?.summary;
   const cashSales = useMemo(() => (day ? day.shifts.reduce((a, sh) => a + sh.totals.cash, 0) : 0), [day]);
@@ -431,12 +502,18 @@ export default function OfficePage() {
     <main className="mx-auto max-w-6xl space-y-3 p-3 pb-10 sm:px-6 sm:py-4">
       <nav className="flex flex-wrap items-center gap-2" aria-label={COPY.pickDate}>
         <h1 className="mr-3 text-2xl font-bold tracking-tight">{COPY.title}</h1>
+        <div className="flex h-9 rounded-lg border border-neutral-200 bg-white p-0.5" role="tablist">
+          {(['day', 'week'] as const).map((v) => (
+            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
+              className={`rounded-md px-3 text-sm font-semibold ${view === v ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{v === 'day' ? COPY.viewDay : COPY.viewWeek}</button>
+          ))}
+        </div>
         <button type="button" className={dayBtn(date === today)} onClick={() => setDate(today)}>{COPY.today}</button>
         <button type="button" className={dayBtn(date === shiftDate(today, -1))} onClick={() => setDate(shiftDate(today, -1))}>{COPY.yesterday}</button>
         <div className="flex h-9 items-center rounded-lg border border-neutral-200 bg-white">
-          <button type="button" aria-label="Previous day" className="flex size-9 items-center justify-center" onClick={() => setDate(shiftDate(date, -1))}><ChevronLeft className="size-5" /></button>
-          <span className="min-w-28 text-center text-sm font-bold">{dayLabel(date)}</span>
-          <button type="button" aria-label="Next day" className="flex size-9 items-center justify-center disabled:opacity-30" disabled={date >= today} onClick={() => setDate(shiftDate(date, 1))}><ChevronRight className="size-5" /></button>
+          <button type="button" aria-label={view === 'week' ? COPY.prevWeek : 'Previous day'} className="flex size-9 items-center justify-center" onClick={() => setDate(shiftDate(date, view === 'week' ? -7 : -1))}><ChevronLeft className="size-5" /></button>
+          <span className="min-w-28 text-center text-sm font-bold">{view === 'week' && week ? COPY.weekLabel(dayLabel(week.start), dayLabel(week.end)) : dayLabel(date)}</span>
+          <button type="button" aria-label={view === 'week' ? COPY.nextWeek : 'Next day'} className="flex size-9 items-center justify-center disabled:opacity-30" disabled={view === 'week' ? (week ? week.end >= today : true) : date >= today} onClick={() => setDate(shiftDate(date, view === 'week' ? 7 : 1))}><ChevronRight className="size-5" /></button>
         </div>
         <label className="flex h-9 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-2 text-sm">
           <CalendarDays className="size-5" aria-hidden />
@@ -451,7 +528,9 @@ export default function OfficePage() {
       {error && <p className="rounded-xl bg-red-100 p-3 font-semibold text-red-800">{error}</p>}
       {!day && !error && <p className="text-neutral-500">{COPY.loading}</p>}
 
-      {day && s && (() => {
+      {view === 'week' && week && <WeekTable week={week} onPick={(d) => { setDate(d); setView('day'); }} />}
+
+      {view === 'day' && day && s && (() => {
         const { lines, people } = linesOf(day);
         const shown = onlyProblems ? lines.filter(isProblem) : lines;
         return (

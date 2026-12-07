@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { getDatabase } from '../db';
 import { requireRole } from '../middleware/security';
-import { OfficeError, explainLine, officeDay, officeToday } from '../services/office-day';
+import { OfficeError, explainLine, officeDay, officeToday, officeWeek } from '../services/office-day';
 import { undoExplanation } from '../services/office-explain';
 
 /**
@@ -59,6 +59,15 @@ function who(req: Request): { id: string | null; name: string } {
   const row = id ? getDatabase().prepare('SELECT name FROM users WHERE id = ?').get(id) as { name?: string } | undefined : undefined;
   return { id, name: row?.name || user?.email || 'Owner' };
 }
+
+router.get('/week', (req: Request, res: Response) => {
+  try {
+    const date = typeof req.query.date === 'string' ? req.query.date : officeToday();
+    res.json(officeWeek(date));
+  } catch (error) {
+    fail(res, error);
+  }
+});
 
 router.post('/explain', (req: Request, res: Response) => {
   try {
