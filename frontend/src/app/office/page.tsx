@@ -100,6 +100,7 @@ const COPY = {
   viewDeposits: 'Deposits',
   bankedOn: (on: string, bank: string) => `Banked ${on} · ${bank}`,
   inSafe: 'In safe',
+  bankedShort: (on: string) => `Banked ${on}`,
   dp: {
     inSafe: 'Envelopes in the safe',
     none: 'No envelopes waiting. Every closed shift has been banked.',
@@ -124,6 +125,9 @@ const COPY = {
     undo: 'Undo',
     photoFailed: 'Could not read that photo. Try another.',
     envelopes: (list: string) => `Envelopes: ${list}`,
+    showOld: (n: number) => `Show ${n} older envelope${n === 1 ? '' : 's'} (more than 2 weeks old)`,
+    hideOld: 'Hide older envelopes',
+    close: 'Close',
   },
   weekLabel: (a: string, b: string) => `${a} – ${b}`,
   prevWeek: 'Previous week',
@@ -253,7 +257,7 @@ function linesOf(day: Day): { lines: Line[]; people: { who: string; color: strin
     const who = sh.cashier;
     const color = colorOf(who);
     if (sh.opened) lines.push({ kind: 'open', at: dayMinutes(sh.opened) + 0.6, time: clock(sh.opened), who, color });
-    for (const t of sh.tickets) lines.push({ kind: 'ticket', at: dayMinutes(t.time), time: t.time, who: t.takenBy || who, color, t, cash: sh.cash.status, shiftExplained: !!sh.explanation, banked: sh.banked ? COPY.bankedOn(dayLabel(sh.banked.on), sh.banked.bank) : null });
+    for (const t of sh.tickets) lines.push({ kind: 'ticket', at: dayMinutes(t.time), time: t.time, who: t.takenBy || who, color, t, cash: sh.cash.status, shiftExplained: !!sh.explanation, banked: sh.banked ? COPY.bankedShort(new Date(`${sh.banked.on}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })) : null });
     if (sh.closed) lines.push({ kind: 'close', at: dayMinutes(sh.closed) + 0.3, time: clock(sh.closed), who, color, shift: sh });
   }
   for (const b of day.bankOnly) lines.push({ kind: 'bank', at: dayMinutes(b.time), time: b.time, b });
@@ -486,25 +490,27 @@ function WeekTable({ week, onPick }: { week: Week; onPick: (d: string) => void }
 }
 
 const riel = (n: number) => `${Math.round(n).toLocaleString('en-US')}៛`;
-const both = (usdCents: number, khr: number) => [usd(usdCents / 100), khr ? riel(khr) : ''].filter(Boolean).join(' + ');
+const both = (usdCents: number, khr: number) => [usdCents || !khr ? usd(usdCents / 100) : '', khr ? riel(khr) : ''].filter(Boolean).join(' + ');
 
 function shrinkPhoto(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
+    // Read as a data URL: the page only allows data: images, not blob: ones.
+    const reader = new FileReader();
     const img = new Image();
+    reader.onload = () => { img.src = String(reader.result); };
+    reader.onerror = () => reject(new Error('bad file'));
     img.onload = () => {
       const scale = Math.min(1, 1400 / Math.max(img.width, img.height));
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(img.width * scale);
       canvas.height = Math.round(img.height * scale);
       const ctx = canvas.getContext('2d');
-      URL.revokeObjectURL(url);
       if (!ctx) { reject(new Error('no canvas')); return; }
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       resolve(canvas.toDataURL('image/jpeg', 0.72));
     };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad image')); };
-    img.src = url;
+    img.onerror = () => reject(new Error('bad image'));
+    reader.readAsDataURL(file);
   });
 }
 
@@ -525,6 +531,12 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [shown, setShown] = useState<string | null>(null);
+  const [showOld, setShowOld] = useState(false);
+  const cutoff = shiftDate(page.today, -14);
+  const recent = page.inSafe.filter((e) => e.date >= cutoff);
+  const older = page.inSafe.filter((e) => e.date < cutoff);
+  const listed = showOld ? page.inSafe : recent;
 
   const picked = page.inSafe.filter((e) => ticked.includes(e.sessionId));
   const expUsd = picked.reduce((a, e) => a + e.usdCents, 0);
@@ -551,7 +563,11 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
   };
   const openReceipt = (id: number) => {
     api.get(`/office/deposits/${id}/receipt`, { responseType: 'blob' })
-      .then(({ data }) => { window.open(URL.createObjectURL(data as Blob), '_blank', 'noopener'); })
+      .then(({ data }) => {
+        const reader = new FileReader();
+        reader.onload = () => setShown(String(reader.result));
+        reader.readAsDataURL(data as Blob);
+      })
       .catch((x) => setErr(errorText(x)));
   };
   const field = 'h-10 w-full rounded-lg border border-neutral-300 bg-white px-3 text-base';
@@ -562,12 +578,12 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
         <div className="flex items-center gap-3 border-b border-neutral-100 px-3 py-2">
           <h2 className="font-bold">{COPY.dp.inSafe}</h2>
           {page.inSafe.length > 0 && (
-            <button type="button" onClick={() => setTicked(page.inSafe.map((e) => e.sessionId))} className="ml-auto text-sm font-semibold text-neutral-700 underline">{COPY.dp.selectAll}</button>
+            <button type="button" onClick={() => setTicked(listed.map((e) => e.sessionId))} className="ml-auto text-sm font-semibold text-neutral-700 underline">{COPY.dp.selectAll}</button>
           )}
         </div>
         {page.inSafe.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.dp.none}</p>}
         <ul className="divide-y divide-neutral-100">
-          {page.inSafe.map((e) => (
+          {listed.map((e) => (
             <li key={e.sessionId}>
               <label className={`flex cursor-pointer items-center gap-3 px-3 py-2.5 ${ticked.includes(e.sessionId) ? 'bg-emerald-50' : 'hover:bg-neutral-50'}`}>
                 <input type="checkbox" checked={ticked.includes(e.sessionId)} onChange={() => toggle(e.sessionId)} className="size-5" />
@@ -578,6 +594,11 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
             </li>
           ))}
         </ul>
+        {older.length > 0 && (
+          <button type="button" onClick={() => setShowOld((v) => !v)} className="w-full border-t border-neutral-100 px-3 py-2 text-left text-sm font-semibold text-neutral-700 underline">
+            {showOld ? COPY.dp.hideOld : COPY.dp.showOld(older.length)}
+          </button>
+        )}
         {picked.length > 0 && <p className="border-t border-neutral-100 bg-neutral-50 px-3 py-2 font-bold">{COPY.dp.selected(picked.length, both(expUsd, expKhr))}</p>}
       </section>
 
@@ -619,6 +640,12 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
         {err && <p className="text-sm font-semibold text-red-700">{err}</p>}
       </section>
 
+      {shown && (
+        <button type="button" onClick={() => setShown(null)} aria-label={COPY.dp.close}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <img src={shown} alt={COPY.dp.photo} className="max-h-full max-w-full rounded-lg bg-white" />
+        </button>
+      )}
       <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white lg:col-span-2">
         <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.dp.recent}</h2>
         {page.deposits.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.dp.noneYet}</p>}
