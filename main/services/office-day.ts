@@ -30,6 +30,9 @@ export type TicketStatus =
 
 export type ShiftCash = 'balanced' | 'short' | 'over' | 'open' | 'not_counted';
 
+/** Under 50 cents, dollars and riel together count as balanced (riel rounding). */
+const MATCH_CENTS = 50;
+
 export interface OfficeTicket {
   billId: number; lineIndex: number;
   time: string;       // local HH:MM
@@ -53,7 +56,8 @@ export interface OfficeShift {
   sessionId: number | null;
   cashier: string;
   opened: string | null; closed: string | null;   // local 'D MMM HH:MM'
-  cash: { status: ShiftCash; expectedUsd: number | null; countedUsd: number | null; differenceUsd: number | null; differenceKhr: number | null; reviewed: boolean };
+  /** differenceUsd: dollars and riel together (what is missing or extra). dollarsOnlyUsd / differenceKhr: the split, for the note. */
+  cash: { status: ShiftCash; expectedUsd: number | null; countedUsd: number | null; differenceUsd: number | null; dollarsOnlyUsd: number | null; differenceKhr: number | null; reviewed: boolean };
   totals: { cash: number; card: number; qr: number; other: number };
   counts: { tickets: number; ok: number; toVerify: number; notMatched: number; inShiftOff: number };
   tickets: OfficeTicket[];
@@ -226,18 +230,20 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
   const shifts: OfficeShift[] = [];
   const banked = depositsBySession(db);
   const sessionRow = db.prepare('SELECT id, opened_by_name, opened_at, closed_at, status FROM cash_sessions WHERE id = ?');
-  const recRow = db.prepare(`SELECT expected_usd_cents, actual_usd_cents, variance_usd_cents, variance_khr_riel, status FROM cash_reconciliations WHERE session_id = ?`);
+  const recRow = db.prepare(`SELECT expected_usd_cents, actual_usd_cents, variance_usd_cents, variance_khr_riel, variance_combined_usd_cents, status FROM cash_reconciliations WHERE session_id = ?`);
   const ordered = Array.from(sessionIds).sort((a, b) => a - b);
   for (const id of [...ordered, null]) {
     const tickets = (ticketsBySession.get(id) || []).sort((a, b) => a.at - b.at);
     if (id === null && tickets.length === 0) continue;
     const s = id === null ? undefined : sessionRow.get(id) as { id: number; opened_by_name: string | null; opened_at: string; closed_at: string | null; status: string } | undefined;
-    const rec = id === null ? undefined : recRow.get(id) as { expected_usd_cents: number | null; actual_usd_cents: number | null; variance_usd_cents: number | null; variance_khr_riel: number | null; status: string } | undefined;
+    const rec = id === null ? undefined : recRow.get(id) as { expected_usd_cents: number | null; actual_usd_cents: number | null; variance_usd_cents: number | null; variance_khr_riel: number | null; variance_combined_usd_cents: number | null; status: string } | undefined;
+    // Dollars and riel together: riel counted as dollars (or changed into dollars) is not a difference.
+    const total = rec ? Number(rec.variance_combined_usd_cents ?? rec.variance_usd_cents ?? 0) : 0;
     let cashStatus: ShiftCash;
     if (s && s.status === 'open') cashStatus = 'open';
     else if (!rec || rec.actual_usd_cents === null) cashStatus = 'not_counted';
-    else if ((rec.variance_usd_cents ?? 0) < 0) cashStatus = 'short';
-    else if ((rec.variance_usd_cents ?? 0) > 0) cashStatus = 'over';
+    else if (total <= -MATCH_CENTS) cashStatus = 'short';
+    else if (total >= MATCH_CENTS) cashStatus = 'over';
     else cashStatus = 'balanced';
     for (const tk of tickets) {
       if (tk.method !== 'cash' || tk.status === 'bank_got_it') continue;
@@ -256,7 +262,8 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
         status: cashStatus,
         expectedUsd: rec?.expected_usd_cents != null ? rec.expected_usd_cents / 100 : null,
         countedUsd: rec?.actual_usd_cents != null ? rec.actual_usd_cents / 100 : null,
-        differenceUsd: rec?.variance_usd_cents != null ? rec.variance_usd_cents / 100 : null,
+        differenceUsd: rec?.variance_usd_cents != null ? round2(total / 100) : null,
+        dollarsOnlyUsd: rec?.variance_usd_cents != null ? rec.variance_usd_cents / 100 : null,
         differenceKhr: rec?.variance_khr_riel ?? null,
         reviewed: rec ? !['pending_review', 'pending'].includes(rec.status) : false,
       },

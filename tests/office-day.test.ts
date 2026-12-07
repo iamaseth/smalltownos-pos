@@ -150,7 +150,7 @@ async function main() {
   assert(again.status === 409, 'a line cannot be explained twice');
 
   // Make the day shift short by exactly the $17.25 rung as cash: one explanation closes both.
-  db.prepare('UPDATE cash_reconciliations SET variance_usd_cents = -1725, actual_usd_cents = expected_usd_cents - 1725 WHERE session_id = ?').run(day);
+  db.prepare('UPDATE cash_reconciliations SET variance_usd_cents = -1725, variance_combined_usd_cents = -1725, actual_usd_cents = expected_usd_cents - 1725 WHERE session_id = ?').run(day);
   const linked = officeDay('2026-12-05');
   const rung = linked.shifts[0].tickets.find((t: any) => t.amount === 17.25);
   assert(rung?.links?.[0] === linked.shifts[0].key && linked.shifts[0].links?.includes(rung.key), 'the $17.25 rung as cash is linked to its shift short $17.25');
@@ -165,6 +165,12 @@ async function main() {
   assert(undoAgain.status === 404, 'undo twice is refused');
   const kept = db.prepare('SELECT COUNT(*) AS n FROM office_explanations').get() as { n: number };
   assert(kept.n === 3, 'undone explanations are kept, not deleted');
+
+  console.log('\nRiel counted as dollars');
+  db.prepare('UPDATE cash_reconciliations SET variance_usd_cents = 7317, variance_khr_riel = -300000, variance_combined_usd_cents = 0 WHERE session_id = ?').run(night);
+  const swapped = officeDay('2026-12-05').shifts.find((sh: any) => sh.sessionId === night);
+  assert(swapped?.cash.status === 'balanced' && swapped.cash.differenceUsd === 0 && swapped.cash.dollarsOnlyUsd === 73.17 && swapped.cash.differenceKhr === -300000, 'dollars +$73.17 and riel -300,000 together is balanced, not over');
+  db.prepare('UPDATE cash_reconciliations SET variance_usd_cents = 0, variance_khr_riel = 0, variance_combined_usd_cents = 0 WHERE session_id = ?').run(night);
 
   console.log('\nWeek');
   const wk = officeWeek('2026-12-05');

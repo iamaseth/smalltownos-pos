@@ -611,6 +611,8 @@ export interface CashierReportShift {
   id: number; cashier: string; openedAt: string; closedAt: string | null; open: boolean; part: 'day' | 'night';
   /** Closing count difference; null until the shift's cash is counted. */
   varianceUsdCents: number | null; varianceKhrRiel: number | null;
+  /** Dollars and riel together, at the rate of the close. */
+  varianceCombinedCents: number | null;
 }
 export interface CashierReportData {
   timezone: string;
@@ -627,7 +629,7 @@ export interface CashierReportData {
   voids: ReportVoidRow[];
   refunds: ReportRefundRow[];
   discounts: ReportDiscountRow[];
-  cash: { openingUsdCents: number; expectedUsdCents: number; countedUsdCents: number | null; differenceUsdCents: number | null; openingKhrRiel: number; expectedKhrRiel: number; countedKhrRiel: number | null; differenceKhrRiel: number | null; shiftsCounted: number; shiftsTotal: number };
+  cash: { openingUsdCents: number; expectedUsdCents: number; countedUsdCents: number | null; differenceUsdCents: number | null; openingKhrRiel: number; expectedKhrRiel: number; countedKhrRiel: number | null; differenceKhrRiel: number | null; /** Dollars and riel together: the one difference that says if money is missing. */ differenceCombinedCents: number | null; shiftsCounted: number; shiftsTotal: number };
 }
 
 /** A register session opened before this local hour is labelled a Day shift, later ones Night. */
@@ -667,14 +669,15 @@ export function buildCashierReport(input: { startDate: string; endDate: string; 
   const [, end] = dayBoundsInTimezone(input.endDate, tz, dayStart);
   const sessions = db.prepare(`SELECT * FROM cash_sessions WHERE datetime(opened_at) >= datetime(?) AND datetime(opened_at) < datetime(?) ORDER BY opened_at`)
     .all(start, end) as SessionRow[];
-  const varianceOf = db.prepare(`SELECT variance_usd_cents, variance_khr_riel, actual_usd_cents FROM cash_reconciliations WHERE session_id = ? ORDER BY id DESC LIMIT 1`);
+  const varianceOf = db.prepare(`SELECT variance_usd_cents, variance_khr_riel, variance_combined_usd_cents, actual_usd_cents FROM cash_reconciliations WHERE session_id = ? ORDER BY id DESC LIMIT 1`);
   const shifts: CashierReportShift[] = sessions.map((s) => {
-    const r = varianceOf.get(s.id) as { variance_usd_cents: number | null; variance_khr_riel: number | null; actual_usd_cents: number | null } | undefined;
+    const r = varianceOf.get(s.id) as { variance_usd_cents: number | null; variance_khr_riel: number | null; variance_combined_usd_cents: number | null; actual_usd_cents: number | null } | undefined;
     const counted = r != null && r.actual_usd_cents != null;
     return {
       id: s.id, cashier: s.opened_by_name || '—', openedAt: s.opened_at, closedAt: s.closed_at, open: s.status !== 'closed', part: shiftPart(s.opened_at, tz),
       varianceUsdCents: counted ? Number(r.variance_usd_cents || 0) : null,
       varianceKhrRiel: counted ? Number(r.variance_khr_riel || 0) : null,
+      varianceCombinedCents: counted ? Number(r.variance_combined_usd_cents ?? r.variance_usd_cents ?? 0) : null,
     };
   });
 
@@ -689,7 +692,7 @@ export function buildCashierReport(input: { startDate: string; endDate: string; 
   const billIds = paidBillIds(db, w);
   const orders = ordersInWindow(db, w, input.sessionId != null && picked[0]?.status !== 'closed');
 
-  const cash = { openingUsdCents: 0, expectedUsdCents: 0, countedUsdCents: 0, differenceUsdCents: 0, openingKhrRiel: 0, expectedKhrRiel: 0, countedKhrRiel: 0, differenceKhrRiel: 0, shiftsCounted: 0, shiftsTotal: picked.length };
+  const cash = { openingUsdCents: 0, expectedUsdCents: 0, countedUsdCents: 0, differenceUsdCents: 0, openingKhrRiel: 0, expectedKhrRiel: 0, countedKhrRiel: 0, differenceKhrRiel: 0, differenceCombinedCents: 0, shiftsCounted: 0, shiftsTotal: picked.length };
   for (const s of picked) {
     const c = buildShiftReport(s.id).cash;
     cash.openingUsdCents += c.openingUsdCents; cash.openingKhrRiel += c.openingKhrRiel;
@@ -698,6 +701,7 @@ export function buildCashierReport(input: { startDate: string; endDate: string; 
       cash.shiftsCounted += 1;
       cash.countedUsdCents += c.countedUsdCents; cash.countedKhrRiel += c.countedKhrRiel ?? 0;
       cash.differenceUsdCents += c.varianceUsdCents ?? 0; cash.differenceKhrRiel += c.varianceKhrRiel ?? 0;
+      cash.differenceCombinedCents += c.varianceCombinedCents ?? c.varianceUsdCents ?? 0;
     }
   }
   const anyCounted = cash.shiftsCounted > 0;
@@ -726,6 +730,7 @@ export function buildCashierReport(input: { startDate: string; endDate: string; 
       ...cash,
       countedUsdCents: anyCounted ? cash.countedUsdCents : null, countedKhrRiel: anyCounted ? cash.countedKhrRiel : null,
       differenceUsdCents: anyCounted ? cash.differenceUsdCents : null, differenceKhrRiel: anyCounted ? cash.differenceKhrRiel : null,
+      differenceCombinedCents: anyCounted ? cash.differenceCombinedCents : null,
     },
   };
 }
