@@ -63,7 +63,10 @@ const COPY = {
   bankWho: 'Bank',
   bankIn: (amt: string, time: string) => `Bank ${amt} at ${time}`,
   colSale: 'Sale',
-  colBank: 'Bank got',
+  colBank: 'Money now',
+  inEnvelope: 'Envelope · not banked',
+  inDrawer: 'In the drawer',
+  notCounted: 'Not counted',
   showWholeDay: 'Tap to show the whole day',
   needsReview: 'Needs review · tap to show only these',
   pCashShort: 'Cash short',
@@ -160,7 +163,7 @@ function dayMinutes(t: string | null): number {
 type Line =
   | { kind: 'open'; at: number; time: string; who: string; color: string }
   | { kind: 'close'; at: number; time: string; who: string; color: string; shift: Shift }
-  | { kind: 'ticket'; at: number; time: string; who: string; color: string; t: Ticket }
+  | { kind: 'ticket'; at: number; time: string; who: string; color: string; t: Ticket; cash: ShiftCash }
   | { kind: 'bank'; at: number; time: string; b: BankLine };
 
 function linesOf(day: Day): { lines: Line[]; people: { who: string; color: string }[] } {
@@ -174,7 +177,7 @@ function linesOf(day: Day): { lines: Line[]; people: { who: string; color: strin
     const who = sh.cashier;
     const color = colorOf(who);
     if (sh.opened) lines.push({ kind: 'open', at: dayMinutes(sh.opened) + 0.6, time: clock(sh.opened), who, color });
-    for (const t of sh.tickets) lines.push({ kind: 'ticket', at: dayMinutes(t.time), time: t.time, who: t.takenBy || who, color, t });
+    for (const t of sh.tickets) lines.push({ kind: 'ticket', at: dayMinutes(t.time), time: t.time, who: t.takenBy || who, color, t, cash: sh.cash.status });
     if (sh.closed) lines.push({ kind: 'close', at: dayMinutes(sh.closed) + 0.3, time: clock(sh.closed), who, color, shift: sh });
   }
   for (const b of day.bankOnly) lines.push({ kind: 'bank', at: dayMinutes(b.time), time: b.time, b });
@@ -241,6 +244,11 @@ function DayLine({ l }: { l: Line }) {
   }
   const t = l.t;
   const bad = isProblem(l);
+  const where = t.bank
+    ? COPY.bankIn(money(t.bank.amount, t.bank.currency), t.bank.time)
+    : t.method === 'cash' && t.status !== 'bank_got_it'
+      ? (l.cash === 'open' ? COPY.inDrawer : l.cash === 'not_counted' ? COPY.notCounted : COPY.inEnvelope)
+      : '';
   return (
     <li className={`grid grid-cols-[3rem_1fr_auto] items-center gap-x-3 px-3 py-1.5 sm:grid-cols-[3rem_6rem_1fr_8.5rem_5rem_7.5rem_11rem] ${bad ? 'bg-red-50/70' : ''}`} style={{ boxShadow: `inset 4px 0 ${l.color}` }}>
       <span className="tabular-nums text-neutral-700">{t.time}</span>
@@ -252,10 +260,10 @@ function DayLine({ l }: { l: Line }) {
       </span>
       <span className="hidden truncate text-neutral-700 sm:block">{ICON[t.method]} {t.methodLabel}</span>
       <span className="text-right text-lg font-black tabular-nums">{usd(t.amount)}</span>
-      <span className="hidden text-right text-sm tabular-nums text-neutral-700 sm:block">{t.bank ? COPY.bankIn(money(t.bank.amount, t.bank.currency), t.bank.time) : ''}</span>
+      <span className="hidden text-right text-sm tabular-nums text-neutral-700 sm:block">{where}</span>
       <span className="col-start-3 row-start-2 text-right sm:col-start-auto sm:row-start-auto sm:text-left">
         <Proof t={t} />
-        {t.bank && <span className="block text-xs tabular-nums text-neutral-600 sm:hidden">{COPY.bankIn(money(t.bank.amount, t.bank.currency), t.bank.time)}</span>}
+        {where && <span className="block text-xs tabular-nums text-neutral-600 sm:hidden">{where}</span>}
       </span>
     </li>
   );
