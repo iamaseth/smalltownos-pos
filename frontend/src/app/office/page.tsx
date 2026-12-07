@@ -55,15 +55,22 @@ const COPY = {
   card: 'Card',
   qr: 'QR (ACLEDA)',
   bankNoTicket: 'Bank money with no ticket',
+  toVerify: 'To verify',
+  pCashShort: 'Cash short',
+  pCashOver: 'Cash over',
+  pNoMoney: 'QR rung, no money arrived',
+  pRungAs: (m: string) => `Bank got it by QR, rung as ${m.toLowerCase()}`,
+  pLarge: 'Large bank payment, no ticket',
+  pBankOnly: 'Bank payment, no ticket',
+  pBankWhere: 'ACLEDA',
+  pShift: (who: string, o: string | null, c: string | null) => `${who}'s shift ${o ?? ''}–${c ?? ''}`,
+  pTicket: (table: string, order: string, by: string) => [table, order, by].filter(Boolean).join(', '),
   noShifts: 'No sales or shifts on this day.',
   cashShort: (d: string) => `Short ${d}`,
   cashOver: (d: string) => `Over ${d}`,
   cashBalanced: 'Balanced',
   cashSales: (t: string) => `Cash sales ${t}`,
-  allBalanced: 'All shifts balanced',
-  shiftsOff: (n: number) => `${n} shift${n === 1 ? '' : 's'} short or over`,
   stillOpen: (n: number) => `${n} shift${n === 1 ? '' : 's'} still open`,
-  cardWait: (n: number) => `${n} ticket${n === 1 ? '' : 's'} · waits for the card payout check`,
   qrMatched: (m: number, n: number) => `${m} of ${n} matched`,
   qrNoMoney: (n: number) => `${n} rung but no money`,
   qrNotUploaded: (n: number) => `${n} not checked: bank messages not uploaded yet`,
@@ -128,16 +135,16 @@ function errorText(error: unknown): string {
 /* ── Pieces ───────────────────────────────────────────────────────────── */
 
 function Pill({ tone, children }: { tone: string; children: React.ReactNode }) {
-  return <span className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold ${tone}`}>{children}</span>;
+  return <span className={`inline-flex items-center whitespace-nowrap rounded-full px-3 py-1 text-sm font-bold ${tone}`}>{children}</span>;
 }
 
-function SummaryCard({ title, big, lines, tone }: { title: string; big: string; lines: { text: string; tone?: string }[]; tone: string }) {
+function LedgerRow({ label, amount, result, tone }: { label: string; amount: string; result: string; tone: string }) {
   return (
-    <div className={`rounded-2xl border-2 bg-white p-4 ${tone}`}>
-      <p className="text-xs font-bold uppercase tracking-wide text-neutral-500">{title}</p>
-      <p className="mt-1 text-2xl font-black tabular-nums">{big}</p>
-      {lines.map((l, i) => <p key={i} className={`mt-0.5 text-sm ${l.tone ?? 'text-neutral-600'}`}>{l.text}</p>)}
-    </div>
+    <tr className="border-t border-neutral-200 first:border-t-0">
+      <th scope="row" className="py-2.5 pr-4 text-left font-bold">{label}</th>
+      <td className="py-2.5 pr-4 text-right tabular-nums text-neutral-800">{amount}</td>
+      <td className={`py-2.5 font-bold ${tone}`}>{result}</td>
+    </tr>
   );
 }
 
@@ -148,14 +155,14 @@ function TicketList({ tickets }: { tickets: Ticket[] }) {
         const st = STATUS[t.status];
         const bad = NEEDS_LOOK.includes(t.status);
         return (
-          <li key={`${t.billId}-${t.lineIndex}`} className={`border-t border-neutral-200 px-4 py-2.5 ${bad ? 'bg-red-50/60' : ''}`}>
+          <li key={`${t.billId}-${t.lineIndex}`} className={`border-t border-neutral-200 px-4 py-3.5 ${bad ? 'bg-red-50/60' : ''}`}>
             <div className="flex items-center gap-2">
-              <span className="tabular-nums text-neutral-500">{t.time}</span>
-              <span className="font-semibold">{t.table || t.order || '—'}</span>
-              <span className="text-neutral-500">{t.methodLabel}</span>
-              <span className="ml-auto font-bold tabular-nums">{usd(t.amount)}</span>
+              <span className="tabular-nums text-neutral-700">{t.time}</span>
+              <span className="text-lg font-bold">{t.table || t.order || '—'}</span>
+              <span className="text-neutral-800">{t.methodLabel}</span>
+              <span className="ml-auto text-lg font-black tabular-nums">{usd(t.amount)}</span>
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-neutral-500">
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-neutral-700">
               <Pill tone={st.tone}>{st.label}</Pill>
               {t.bank && <span>{`${t.bank.time} · ${money(t.bank.amount, t.bank.currency)}`}</span>}
               <span className="ml-auto">{[t.order, t.takenBy].filter(Boolean).join(' · ')}</span>
@@ -170,8 +177,8 @@ function TicketList({ tickets }: { tickets: Ticket[] }) {
 function TicketTable({ tickets }: { tickets: Ticket[] }) {
   return (
     <div className="hidden overflow-x-auto sm:block">
-      <table className="w-full text-sm">
-        <thead className="text-left text-xs uppercase text-neutral-500">
+      <table className="w-full text-base">
+        <thead className="text-left text-sm uppercase text-neutral-700">
           <tr>
             <th className="px-4 py-1.5">{COPY.cols.time}</th><th className="py-1.5 pr-3">{COPY.cols.ticket}</th><th className="py-1.5 pr-3">{COPY.cols.table}</th>
             <th className="py-1.5 pr-3">{COPY.cols.by}</th><th className="py-1.5 pr-3">{COPY.cols.paid}</th><th className="py-1.5 pr-3 text-right">{COPY.cols.amount}</th>
@@ -184,15 +191,15 @@ function TicketTable({ tickets }: { tickets: Ticket[] }) {
             const bad = NEEDS_LOOK.includes(t.status);
             return (
               <tr key={`${t.billId}-${t.lineIndex}`} className={`border-t border-neutral-200 ${bad ? 'bg-red-50/60' : ''}`}>
-                <td className="whitespace-nowrap px-4 py-2 tabular-nums">{t.time}</td>
-                <td className="py-2 pr-3">{t.order || '—'}</td>
-                <td className="py-2 pr-3">{t.table || '—'}</td>
-                <td className="py-2 pr-3">{t.takenBy || '—'}</td>
-                <td className="py-2 pr-3">{t.methodLabel}</td>
-                <td className="py-2 pr-3 text-right font-semibold tabular-nums">{usd(t.amount)}</td>
-                <td className="py-2 pr-4">
+                <td className="whitespace-nowrap px-4 py-3 tabular-nums">{t.time}</td>
+                <td className="py-3 pr-3">{t.order || '—'}</td>
+                <td className="py-3 pr-3">{t.table || '—'}</td>
+                <td className="py-3 pr-3">{t.takenBy || '—'}</td>
+                <td className="py-3 pr-3">{t.methodLabel}</td>
+                <td className="py-3 pr-3 text-right text-lg font-bold tabular-nums">{usd(t.amount)}</td>
+                <td className="py-3 pr-4">
                   <Pill tone={st.tone}>{st.label}</Pill>
-                  {t.bank && <span className="ml-2 whitespace-nowrap text-xs text-neutral-500">{`${t.bank.time} · ${money(t.bank.amount, t.bank.currency)}`}</span>}
+                  {t.bank && <span className="ml-2 whitespace-nowrap text-sm text-neutral-700">{`${t.bank.time} · ${money(t.bank.amount, t.bank.currency)}`}</span>}
                 </td>
               </tr>
             );
@@ -211,26 +218,26 @@ function ShiftCard({ shift }: { shift: Shift }) {
   const off = shift.cash.status === 'short' || shift.cash.status === 'over';
   const shown = all ? shift.tickets : problems;
   return (
-    <div className={`overflow-hidden rounded-2xl border-2 bg-white ${problems.length || off ? 'border-red-300' : 'border-neutral-200'}`}>
+    <div className={`overflow-hidden rounded-xl border border-neutral-300 border-l-[6px] bg-white ${problems.length || off ? 'border-l-red-600' : 'border-l-green-700'}`}>
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
-        className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-neutral-50">
-        <span className="text-lg font-black capitalize">{shift.cashier}</span>
-        <span className="text-sm text-neutral-500">{COPY.shiftTimes(shift.opened, shift.closed)}</span>
+        className="flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 text-left hover:bg-neutral-50">
+        <span className="text-xl font-black capitalize">{shift.cashier}</span>
+        <span className="text-base text-neutral-700">{COPY.shiftTimes(shift.opened, shift.closed)}</span>
         <span className="ml-auto flex flex-wrap items-center gap-1.5">
           <Pill tone={cash.tone}>{cash.label(shift.cash.differenceUsd)}</Pill>
           <Pill tone="bg-green-100 text-green-800">{`✓ ${shift.counts.ok}`}</Pill>
           {shift.counts.toVerify > 0 && <Pill tone="bg-neutral-200 text-neutral-700">{`⏳ ${shift.counts.toVerify}`}</Pill>}
           {shift.counts.notMatched > 0 && <Pill tone="bg-red-100 text-red-800">{`✗ ${shift.counts.notMatched}`}</Pill>}
-          <span className="text-sm text-neutral-500">{COPY.tickets(shift.counts.tickets)}</span>
+          <span className="text-base text-neutral-700">{COPY.tickets(shift.counts.tickets)}</span>
           {open ? <ChevronUp className="size-5 text-neutral-400" /> : <ChevronDown className="size-5 text-neutral-400" />}
         </span>
       </button>
       {open && (
         <div className="border-t border-neutral-200 pb-2">
-          {shift.tickets.length === 0 ? <p className="px-4 py-3 text-sm text-neutral-500">{COPY.noTickets}</p> : (
+          {shift.tickets.length === 0 ? <p className="px-4 py-3 text-base text-neutral-700">{COPY.noTickets}</p> : (
             <>
-              {shown.length > 0 ? <><TicketTable tickets={shown} /><TicketList tickets={shown} /></> : <p className="px-4 py-3 text-sm text-neutral-500">{COPY.allFine}</p>}
-              <button type="button" onClick={() => setAll((v) => !v)} className="mx-4 mt-2 text-sm font-semibold text-neutral-600 underline">
+              {shown.length > 0 ? <><TicketTable tickets={shown} /><TicketList tickets={shown} /></> : <p className="px-4 py-3 text-base text-neutral-700">{COPY.allFine}</p>}
+              <button type="button" onClick={() => setAll((v) => !v)} className="mx-4 mt-3 mb-1 text-base font-bold text-neutral-800 underline">
                 {all ? COPY.showProblems : COPY.showAll(shift.tickets.length)}
               </button>
             </>
@@ -238,6 +245,42 @@ function ShiftCard({ shift }: { shift: Shift }) {
         </div>
       )}
     </div>
+  );
+}
+
+interface Problem { key: string; time: string; what: string; where: string; amount: string; tone: string }
+
+function problemsOf(day: Day): Problem[] {
+  const out: Problem[] = [];
+  for (const sh of day.shifts) {
+    if (sh.cash.status === 'short' || sh.cash.status === 'over') {
+      out.push({ key: `cash-${sh.sessionId}`, time: sh.closed ?? '', what: sh.cash.status === 'short' ? COPY.pCashShort : COPY.pCashOver,
+        where: COPY.pShift(sh.cashier, sh.opened, sh.closed), amount: usd(Math.abs(sh.cash.differenceUsd ?? 0)), tone: 'text-red-700' });
+    }
+    for (const t of sh.tickets) {
+      if (t.status === 'no_money') out.push({ key: `t-${t.billId}-${t.lineIndex}`, time: t.time, what: COPY.pNoMoney, where: COPY.pTicket(t.table, t.order, t.takenBy), amount: usd(t.amount), tone: 'text-red-700' });
+      if (t.status === 'bank_got_it') out.push({ key: `t-${t.billId}-${t.lineIndex}`, time: t.time, what: COPY.pRungAs(t.methodLabel), where: COPY.pTicket(t.table, t.order, t.takenBy), amount: usd(t.amount), tone: 'text-amber-800' });
+    }
+  }
+  for (const b of day.bankOnly) {
+    out.push({ key: `b-${b.depositId}`, time: b.time, what: b.status === 'large' ? COPY.pLarge : COPY.pBankOnly, where: COPY.pBankWhere, amount: money(b.amount, b.currency), tone: b.status === 'large' ? 'text-purple-800' : 'text-amber-800' });
+  }
+  return out;
+}
+
+function ProblemList({ items }: { items: Problem[] }) {
+  if (items.length === 0) return null;
+  return (
+    <ul className="mt-2 divide-y divide-neutral-200 border-t border-neutral-200">
+      {items.map((p) => (
+        <li key={p.key} className="flex flex-wrap items-baseline gap-x-3 py-2.5">
+          <span className="w-12 shrink-0 tabular-nums text-neutral-700">{p.time}</span>
+          <span className={`font-bold ${p.tone}`}>{p.what}</span>
+          <span className="text-neutral-700">{p.where}</span>
+          <span className="ml-auto text-lg font-black tabular-nums">{p.amount}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -269,14 +312,6 @@ export default function OfficePage() {
 
   const s = day?.summary;
   const cashSales = useMemo(() => (day ? day.shifts.reduce((a, sh) => a + sh.totals.cash, 0) : 0), [day]);
-  const cashLines = useMemo(() => {
-    if (!s) return [];
-    const lines: { text: string; tone?: string }[] = [];
-    if (s.cash.shiftsOff > 0) lines.push({ text: COPY.shiftsOff(s.cash.shiftsOff), tone: 'font-semibold text-red-700' });
-    else if (s.cash.shifts > 0 && s.cash.open === 0) lines.push({ text: COPY.allBalanced, tone: 'text-green-700' });
-    if (s.cash.open > 0) lines.push({ text: COPY.stillOpen(s.cash.open) });
-    return lines;
-  }, [s]);
 
   if (denied) {
     return (
@@ -288,13 +323,13 @@ export default function OfficePage() {
   }
   if (!date || !today) return <main className="p-6 text-neutral-500">{COPY.loading}</main>;
 
-  const dayBtn = (active: boolean) => `h-11 rounded-xl px-4 text-sm font-bold ${active ? 'bg-neutral-900 text-white' : 'border-2 border-neutral-300 bg-white'}`;
+  const dayBtn = (active: boolean) => `h-12 rounded-xl px-5 text-base font-bold ${active ? 'bg-neutral-900 text-white' : 'border-2 border-neutral-300 bg-white'}`;
   return (
-    <main className="mx-auto max-w-5xl space-y-4 p-4 pb-16 sm:p-6">
+    <main className="mx-auto max-w-4xl space-y-3 p-3 pb-16 sm:p-6">
       <header className="flex items-center gap-3">
         <div>
-          <h1 className="text-2xl font-black">{COPY.title}</h1>
-          <p className="text-sm text-neutral-500">{COPY.sub}</p>
+          <h1 className="text-3xl font-black">{COPY.title}</h1>
+          <p className="text-base text-neutral-700">{COPY.sub}</p>
         </div>
         <Link href="/dashboard" className="ml-auto rounded-full border-2 border-neutral-300 bg-white px-3 py-1.5 text-xs font-bold">{COPY.pos}</Link>
       </header>
@@ -304,12 +339,12 @@ export default function OfficePage() {
         <button type="button" className={dayBtn(date === shiftDate(today, -1))} onClick={() => setDate(shiftDate(today, -1))}>{COPY.yesterday}</button>
         <div className="flex items-center gap-1 rounded-xl border-2 border-neutral-300 bg-white">
           <button type="button" aria-label="Previous day" className="flex size-10 items-center justify-center" onClick={() => setDate(shiftDate(date, -1))}><ChevronLeft className="size-5" /></button>
-          <span className="min-w-28 text-center text-base font-black">{dayLabel(date)}</span>
+          <span className="min-w-32 text-center text-lg font-black">{dayLabel(date)}</span>
           <button type="button" aria-label="Next day" className="flex size-10 items-center justify-center disabled:opacity-30" disabled={date >= today} onClick={() => setDate(shiftDate(date, 1))}><ChevronRight className="size-5" /></button>
         </div>
         <label className="flex h-11 items-center gap-2 rounded-xl border-2 border-neutral-300 bg-white px-3">
           <CalendarDays className="size-5" aria-hidden />
-          <input type="date" aria-label={COPY.pickDate} value={date} max={today} onChange={(e) => e.target.value && setDate(e.target.value)} className="bg-transparent text-sm" />
+          <input type="date" aria-label={COPY.pickDate} value={date} max={today} onChange={(e) => e.target.value && setDate(e.target.value)} className="bg-transparent text-base" />
         </label>
         <button type="button" aria-label={COPY.refresh} onClick={() => load(date)} className="ml-auto flex size-11 items-center justify-center rounded-xl border-2 border-neutral-300 bg-white">
           <RefreshCw className={`size-5 ${loading ? 'animate-spin' : ''}`} />
@@ -321,31 +356,26 @@ export default function OfficePage() {
 
       {day && s && (
         <>
-          <div className={`rounded-2xl px-4 py-3 text-lg font-black ${s.problems ? 'bg-red-600 text-white' : 'bg-green-700 text-white'}`}>
-            {COPY.problems(s.problems)}
-          </div>
-
-          <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <SummaryCard title={COPY.cash} tone={s.cash.shiftsOff ? 'border-red-300' : 'border-neutral-200'}
-              big={!s.cash.shifts ? '—' : s.cash.differenceUsd < 0 ? COPY.cashShort(usd(-s.cash.differenceUsd)) : s.cash.differenceUsd > 0 ? COPY.cashOver(usd(s.cash.differenceUsd)) : COPY.cashBalanced}
-              lines={[{ text: COPY.cashSales(usd(cashSales)) }, ...cashLines]} />
-            <SummaryCard title={COPY.card} tone="border-neutral-200" big={usd(s.card.total)}
-              lines={[{ text: COPY.cardWait(s.card.tickets) }]} />
-            <SummaryCard title={COPY.qr} tone={s.qr.noMoney ? 'border-red-300' : 'border-neutral-200'} big={COPY.qrMatched(s.qr.matched, s.qr.tickets)}
-              lines={[
-                ...(s.qr.noMoney ? [{ text: COPY.qrNoMoney(s.qr.noMoney), tone: 'font-semibold text-red-700' }] : []),
-                ...(s.qr.notUploaded ? [{ text: COPY.qrNotUploaded(s.qr.notUploaded) }] : []),
-                { text: usd(s.qr.total) },
-              ]} />
-            <SummaryCard title={COPY.bankNoTicket} tone={s.bank.noTicket || s.bank.rungAsOther ? 'border-amber-300' : 'border-neutral-200'}
-              big={s.bank.noTicket ? usd(s.bank.noTicketUsd) : COPY.bankNone}
-              lines={[
-                ...(s.bank.noTicket ? [{ text: COPY.bankSome(s.bank.noTicket) }] : []),
-                ...(s.bank.rungAsOther ? [{ text: COPY.rungAsOther(s.bank.rungAsOther), tone: 'font-semibold text-amber-800' }] : []),
-              ]} />
+          <section className="rounded-xl border border-neutral-300 bg-white px-4 py-3">
+            <p className={`text-xl font-black ${s.problems ? 'text-red-700' : 'text-green-800'}`}>{COPY.problems(s.problems)}</p>
+            <ProblemList items={problemsOf(day)} />
+            <table className="mt-2 w-full text-base">
+              <tbody>
+                <LedgerRow label={COPY.cash} amount={COPY.cashSales(usd(cashSales))}
+                  result={!s.cash.shifts ? '—' : s.cash.differenceUsd < 0 ? COPY.cashShort(usd(-s.cash.differenceUsd)) : s.cash.differenceUsd > 0 ? COPY.cashOver(usd(s.cash.differenceUsd)) : s.cash.open ? COPY.stillOpen(s.cash.open) : COPY.cashBalanced}
+                  tone={s.cash.shiftsOff ? 'text-red-700' : s.cash.open ? 'text-neutral-700' : 'text-green-800'} />
+                <LedgerRow label={COPY.card} amount={`${usd(s.card.total)} · ${s.card.tickets}`} result={COPY.toVerify} tone="text-neutral-700" />
+                <LedgerRow label={COPY.qr} amount={`${usd(s.qr.total)} · ${s.qr.tickets}`}
+                  result={s.qr.noMoney ? COPY.qrNoMoney(s.qr.noMoney) : s.qr.notUploaded ? COPY.qrNotUploaded(s.qr.notUploaded) : COPY.qrMatched(s.qr.matched, s.qr.tickets)}
+                  tone={s.qr.noMoney ? 'text-red-700' : s.qr.notUploaded ? 'text-neutral-700' : 'text-green-800'} />
+                <LedgerRow label={COPY.bankNoTicket} amount={s.bank.noTicket ? usd(s.bank.noTicketUsd) : ''}
+                  result={s.bank.rungAsOther ? COPY.rungAsOther(s.bank.rungAsOther) : s.bank.noTicket ? COPY.bankSome(s.bank.noTicket) : COPY.bankNone}
+                  tone={s.bank.noTicket || s.bank.rungAsOther ? 'text-amber-800' : 'text-neutral-700'} />
+              </tbody>
+            </table>
           </section>
 
-          <p className="text-xs text-neutral-500">
+          <p className="text-sm text-neutral-700">
             {day.bankCoverage.first && day.bankCoverage.last ? COPY.coverage(day.bankCoverage.first, day.bankCoverage.last) : COPY.noCoverage}
           </p>
 
@@ -355,17 +385,17 @@ export default function OfficePage() {
           </section>
 
           {day.bankOnly.length > 0 && (
-            <section className="rounded-2xl border-2 border-amber-300 bg-white">
-              <h2 className="px-4 pt-3 text-lg font-black">{COPY.bankNoTicket}</h2>
-              <table className="mt-1 w-full text-sm">
+            <section className="rounded-xl border border-neutral-300 border-l-[6px] border-l-amber-600 bg-white">
+              <h2 className="px-4 pt-4 text-xl font-black">{COPY.bankNoTicket}</h2>
+              <table className="mt-1 w-full text-base">
                 <tbody>
                   {day.bankOnly.map((b, i) => (
                     <tr key={b.depositId ?? i} className="border-t border-neutral-200">
-                      <td className="whitespace-nowrap px-4 py-2 tabular-nums">{b.time}</td>
-                      <td className="py-2 pr-3 text-right font-semibold tabular-nums">{money(b.amount, b.currency)}</td>
-                      <td className="py-2 pr-4">
+                      <td className="whitespace-nowrap px-4 py-3 tabular-nums">{b.time}</td>
+                      <td className="py-3 pr-3 text-right text-lg font-bold tabular-nums">{money(b.amount, b.currency)}</td>
+                      <td className="py-3 pr-4">
                         <Pill tone={b.status === 'large' ? 'bg-purple-100 text-purple-800' : 'bg-amber-100 text-amber-900'}>{b.status === 'large' ? COPY.large : COPY.bankOnly}</Pill>
-                        <span className="ml-2 text-xs text-neutral-500">{b.status === 'large' ? COPY.bankLargeHint : COPY.bankOnlyHint}</span>
+                        <span className="ml-2 text-sm text-neutral-700">{b.status === 'large' ? COPY.bankLargeHint : COPY.bankOnlyHint}</span>
                       </td>
                     </tr>
                   ))}
