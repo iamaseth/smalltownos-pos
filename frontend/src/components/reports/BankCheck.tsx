@@ -38,6 +38,20 @@ function localTime(utc: string, timezone: string): string {
   }
 }
 
+/** Words on the by-day list, kept together so they are easy to translate later. */
+const DAY_WORDS = {
+  totals: (bank: string, pos: string) => `Bank ${bank} · POS ${pos} · `,
+  dot: ' · ',
+  toCheck: (n: number) => `${n} to check`,
+  allMatched: 'all matched',
+  showMatched: (n: number) => `Show ${n} matched`,
+  hideMatched: 'Hide matched',
+};
+const COLS = {
+  time: 'Time', ticket: 'Ticket', table: 'Table', by: 'By', paidBy: 'Ticket paid by',
+  pos: 'POS', bankGot: 'Bank got', bank: 'Bank', status: 'Status',
+};
+
 /** Status → label, chip colours and row tint. Green needs nothing; the others need a look. */
 const STATUS: Record<Status, { label: string; chip: string; row: string; hint: string }> = {
   matched: { label: 'Matched', chip: 'bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-200', row: '', hint: 'The bank got the ticket amount.' },
@@ -201,10 +215,10 @@ export function BankCheck() {
                     className="flex w-full flex-wrap items-center justify-between gap-2 px-4 py-3 text-left hover:bg-muted/50">
                     <span className="text-base font-bold">{dayLabel(d.date)}</span>
                     <span className="text-sm text-muted-foreground tabular-nums">
-                      Bank {usd(d.bankUsd)} · POS {usd(d.posUsd)} ·{' '}
+                      {DAY_WORDS.totals(usd(d.bankUsd), usd(d.posUsd))}
                       <span className={even ? '' : d.differenceUsd < 0 ? 'font-semibold text-red-600' : 'font-semibold text-amber-700 dark:text-amber-400'}>{usd(d.differenceUsd)}</span>
-                      {' · '}
-                      {toCheck ? <span className="font-semibold text-red-600">{toCheck} to check</span> : <span className="font-semibold text-green-700 dark:text-green-400">all matched</span>}
+                      {DAY_WORDS.dot}
+                      {toCheck ? <span className="font-semibold text-red-600">{DAY_WORDS.toCheck(toCheck)}</span> : <span className="font-semibold text-green-700 dark:text-green-400">{DAY_WORDS.allMatched}</span>}
                     </span>
                   </button>
                   {shown.length > 0 && (
@@ -212,8 +226,8 @@ export function BankCheck() {
                       <table className="w-full text-sm">
                         <thead className="text-left text-xs uppercase text-muted-foreground">
                           <tr>
-                            <th className="px-4 py-1">Time</th><th className="py-1 pr-3">Ticket</th><th className="py-1 pr-3">Table</th><th className="py-1 pr-3">By</th>
-                            <th className="py-1 pr-3">Ticket paid by</th><th className="py-1 pr-3 text-right">POS</th><th className="py-1 pr-3">Bank got</th><th className="py-1 pr-3 text-right">Bank</th><th className="py-1 pr-4">Status</th>
+                            <th className="px-4 py-1">{COLS.time}</th><th className="py-1 pr-3">{COLS.ticket}</th><th className="py-1 pr-3">{COLS.table}</th><th className="py-1 pr-3">{COLS.by}</th>
+                            <th className="py-1 pr-3">{COLS.paidBy}</th><th className="py-1 pr-3 text-right">{COLS.pos}</th><th className="py-1 pr-3">{COLS.bankGot}</th><th className="py-1 pr-3 text-right">{COLS.bank}</th><th className="py-1 pr-4">{COLS.status}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -240,12 +254,12 @@ export function BankCheck() {
                   )}
                   {hidden > 0 && (
                     <button type="button" onClick={() => toggleDay(d.date)} className="w-full border-t border-border px-4 py-2 text-left text-sm font-semibold text-muted-foreground hover:bg-muted/50">
-                      Show {hidden} matched
+                      {DAY_WORDS.showMatched(hidden)}
                     </button>
                   )}
                   {open && lines.length > 0 && toCheck < lines.length && (
                     <button type="button" onClick={() => toggleDay(d.date)} className="w-full border-t border-border px-4 py-2 text-left text-sm font-semibold text-muted-foreground hover:bg-muted/50">
-                      Hide matched
+                      {DAY_WORDS.hideMatched}
                     </button>
                   )}
                 </div>
