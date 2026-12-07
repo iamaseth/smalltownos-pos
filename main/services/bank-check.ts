@@ -164,6 +164,8 @@ export function clearDeposits(db: Db = getDatabase()): number {
 const PAID = "('paid','partial','refunded')";
 /** Deposits this big that match no ticket are probably not table sales (owner transfers, events…). */
 const LARGE_USD = 100;
+/** How far past the last bank message to look for the ticket it belongs to. */
+const MATCH_SLACK_MS = 45 * 60000;
 
 interface Deposit { id: number; t: number; time: string; amount: number; currency: string; usd: number; kind: string; match: number | null; wrong?: PosLine }
 interface PosLine { t: number; time: string; amount: number; order: string; table: string; takenBy: string; method: string; match: number | null }
@@ -337,9 +339,14 @@ export function bankCheck(from: string, to: string, db: Db = getDatabase()): Ban
   // Only compare the stretch the pasted messages cover; otherwise every sale outside it looks unpaid.
   const coverStart = first ?? rangeStart;
   const coverEndMs = last ? ms(last) + 60000 : ms(rangeStart);
-  const coverEnd = new Date(coverEndMs).toISOString().replace('T', ' ').replace(/\..*$/, '');
-  const { acleda, other } = deposits.length ? posLines(db, coverStart, coverEnd) : { acleda: [], other: [] };
-  const { tips } = matchDeposits(deposits, acleda, other);
+  // Guests pay a minute or two before the cashier rings it up, so the export's last message can
+  // belong to a ticket just after it: look a little further for matches, but never call a ticket
+  // past the last message "no money".
+  const lookEnd = new Date(coverEndMs + MATCH_SLACK_MS).toISOString().replace('T', ' ').replace(/\..*$/, '');
+  const found = deposits.length ? posLines(db, coverStart, lookEnd) : { acleda: [], other: [] };
+  const { other } = found;
+  const { tips } = matchDeposits(deposits, found.acleda, other);
+  const acleda = found.acleda.filter((p) => p.match !== null || p.t <= coverEndMs);
 
   const dayOf = (t: number) => localDateInTimezone(new Date(t), tz, dayStart);
   const days = new Map<string, BankCheckDay>();

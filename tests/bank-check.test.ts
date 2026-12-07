@@ -126,6 +126,7 @@ async function main() {
   assert(r.posNoDeposit.length === 1 && r.posNoDeposit[0].amount === 15 && r.posNoDeposit[0].takenBy === 'Ly', 'the QR ticket with no deposit is listed with who took it');
   assert(r.largeDeposits.length === 1 && r.largeDeposits[0].amount === 500, 'the $500 transfer is set apart as large');
   assert(r.depositNoTicket.length === 1 && r.depositNoTicket[0].amount === 3.25, 'the small deposit with no ticket is listed');
+
   assert(r.days.length === 1 && r.days[0].date === '2026-12-05' && r.days[0].posCount === 5, 'one day row, 5 POS QR payments');
   const lines = r.days[0].lines;
   const count = (st: string) => lines.filter((l) => l.status === st).length;
@@ -152,6 +153,17 @@ async function main() {
   assert(mgrClear.status === 403, 'a cashier cannot clear');
   const clear = await request(app).delete('/api/bank-check/deposits').set('Authorization', `Bearer ${token('owner')}`);
   assert(clear.status === 200 && clear.body.removed === 7, 'owner can clear the pasted messages');
+
+  // The export's last message is usually a minute before the cashier rings the ticket up.
+  db.prepare(`INSERT INTO bank_deposits (bank, ref, paid_at, amount, currency, kind, added_at) VALUES ('acleda', 'h:edge0001', '2026-12-08 07:15:00', 11, 'USD', 'khqr', '2026-12-08 08:00:00')`).run();
+  sale('2026-12-08 06:54:00', 11, { method: 'cash' }); // same amount, rung as cash 20 min earlier
+  sale('2026-12-08 07:16:30', 11, acl);               // the QR ticket, 1.5 min after the last message
+  sale('2026-12-08 08:30:00', 7, acl);                // well after the last message: not judged
+  const edge = bankCheck('2026-12-08', '2026-12-08');
+  const edgeDay = edge.days[0];
+  assert(edgeDay.lines.some((l: any) => l.status === 'matched' && l.posAmount === 11 && l.method === 'ACLEDA'), 'last message matches the QR ticket rung just after it');
+  assert(!edgeDay.lines.some((l: any) => l.status === 'wrong_method'), 'it is not paired with the cash ticket instead');
+  assert(!edgeDay.lines.some((l: any) => l.status === 'no_money'), 'a ticket after the last message is not called "no money"');
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
