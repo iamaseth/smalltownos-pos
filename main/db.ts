@@ -6339,6 +6339,33 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    // Office: the owner's explanation for a line that needed checking (a QR ticket with no money,
+    // a ticket rung up wrong, a short or over shift, bank money with no ticket). Append-only:
+    // an explanation is undone by stamping undone_at, never deleted. Linked lines share group_id.
+    version: 119,
+    name: 'add_office_explanations',
+    up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS office_explanations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          business_date TEXT NOT NULL,
+          item_key TEXT NOT NULL,
+          group_id TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          note TEXT,
+          created_by TEXT,
+          created_by_name TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          undone_at TEXT,
+          undone_by_name TEXT,
+          undo_note TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_office_explanations_date ON office_explanations(business_date);
+        CREATE INDEX IF NOT EXISTS idx_office_explanations_item ON office_explanations(item_key);
+      `);
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {

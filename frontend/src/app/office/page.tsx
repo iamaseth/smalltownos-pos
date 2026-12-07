@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { CalendarDays, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import api from '@/lib/api';
@@ -9,19 +9,23 @@ import api from '@/lib/api';
 
 type TicketStatus = 'ok' | 'tip' | 'no_money' | 'not_uploaded' | 'bank_got_it' | 'to_verify' | 'shift_short' | 'shift_over' | 'shift_open' | 'not_counted';
 type ShiftCash = 'balanced' | 'short' | 'over' | 'open' | 'not_counted';
-interface Ticket {
+type ProblemKind = 'no_money' | 'rung_wrong' | 'shift' | 'bank';
+interface Explanation { id: number; reason: string; reasonLabel: string; note: string | null; by: string; at: string; alsoKeys: string[] }
+/** What every line that can need checking carries. */
+interface Checkable { key: string; problem?: ProblemKind; explanation?: Explanation; links?: string[] }
+interface Ticket extends Checkable {
   billId: number; lineIndex: number; time: string; order: string; table: string; takenBy: string;
   method: 'cash' | 'card' | 'qr' | 'other'; methodLabel: string; amount: number; status: TicketStatus;
   bank?: { time: string; amount: number; currency: string };
 }
-interface Shift {
+interface Shift extends Checkable {
   sessionId: number | null; cashier: string; opened: string | null; closed: string | null;
   cash: { status: ShiftCash; expectedUsd: number | null; countedUsd: number | null; differenceUsd: number | null; differenceKhr: number | null; reviewed: boolean };
   totals: { cash: number; card: number; qr: number; other: number };
   counts: { tickets: number; ok: number; toVerify: number; notMatched: number; inShiftOff: number };
   tickets: Ticket[];
 }
-interface BankLine { depositId: number | null; time: string; amount: number; currency: string; status: 'bank_only' | 'large' }
+interface BankLine extends Checkable { depositId: number | null; time: string; amount: number; currency: string; status: 'bank_only' | 'large' }
 interface Day {
   date: string;
   bankCoverage: { first: string | null; last: string | null; messages: number };
@@ -32,7 +36,9 @@ interface Day {
     bank: { noTicket: number; noTicketUsd: number; rungAsOther: number };
     tickets: { all: number; ok: number; toVerify: number; notMatched: number };
     problems: number;
+    explained: number;
   };
+  reasons: Record<ProblemKind, { code: string; label: string }[]>;
   shifts: Shift[];
   bankOnly: BankLine[];
 }
@@ -61,6 +67,22 @@ const COPY = {
   opened: 'opened the shift',
   closed: (n: number, cash: string) => `closed · ${n} tickets · cash ${cash}`,
   bankWho: 'Bank',
+  explain: 'Explain',
+  explained: (reason: string) => `✓ Explained: ${reason}`,
+  quoted: (note: string) => `“${note}”`,
+  by: (name: string) => (name ? `· ${name}` : ''),
+  undo: 'Undo',
+  save: 'Save',
+  cancel: 'Cancel',
+  pickReason: 'Reason',
+  noteLabel: 'Note',
+  noteOptional: 'Note (optional)',
+  noteNeeded: 'Write a short note',
+  alsoCloses: (what: string) => `Also closes: ${what}`,
+  alsoClosed: (what: string) => `· also closed ${what}`,
+  linkShift: (who: string, diff: number) => `${who.charAt(0).toUpperCase()}${who.slice(1)}'s shift ${diff < 0 ? 'short' : 'over'} ${usd(Math.abs(diff))}`,
+  linkTicket: (time: string, table: string, amount: string) => `${table} ${amount} at ${time}`,
+  explainedCount: (n: number) => `${n} explained`,
   bankIn: (amt: string, time: string) => `Bank ${amt} · ${time}`,
   colSale: 'Sale',
   colBank: 'Money now',
@@ -90,7 +112,9 @@ const COPY = {
   bankNone: 'None',
   bankSome: (n: number) => `${n} line${n === 1 ? '' : 's'} to look at`,
   rungAsOther: (n: number) => `${n} ticket${n === 1 ? '' : 's'} the bank paid by QR but rung as cash/card`,
-  problems: (n: number) => (n === 0 ? 'Nothing to check on this day' : `${n} thing${n === 1 ? '' : 's'} to check`),
+  problems: (n: number) => (n === 0 ? 'All checked' : `${n} thing${n === 1 ? '' : 's'} to check`),
+  checkedLabel: 'Nothing left to check',
+  shiftExplained: 'Shift explained',
   coverage: (first: string, last: string) => `Bank messages uploaded: ${first} → ${last}`,
   noCoverage: 'No bank messages uploaded yet. Upload the ACLEDA export in Reports → Bank check.',
   shiftTimes: (o: string | null, c: string | null) => `${o ?? '—'} → ${c ?? 'still open'}`,
@@ -118,7 +142,6 @@ const STATUS: Record<TicketStatus, { label: string; tone: string }> = {
   shift_open: { label: 'Shift still open', tone: 'bg-neutral-200 text-neutral-700' },
   not_counted: { label: 'No count on record', tone: 'bg-neutral-200 text-neutral-700' },
 };
-const NEEDS_LOOK: TicketStatus[] = ['no_money', 'bank_got_it'];
 
 const CASH: Record<ShiftCash, { label: (d: number | null) => string; tone: string }> = {
   balanced: { label: () => 'Cash balanced', tone: 'bg-green-100 text-green-800' },
@@ -163,7 +186,7 @@ function dayMinutes(t: string | null): number {
 type Line =
   | { kind: 'open'; at: number; time: string; who: string; color: string }
   | { kind: 'close'; at: number; time: string; who: string; color: string; shift: Shift }
-  | { kind: 'ticket'; at: number; time: string; who: string; color: string; t: Ticket; cash: ShiftCash }
+  | { kind: 'ticket'; at: number; time: string; who: string; color: string; t: Ticket; cash: ShiftCash; shiftExplained: boolean }
   | { kind: 'bank'; at: number; time: string; b: BankLine };
 
 function linesOf(day: Day): { lines: Line[]; people: { who: string; color: string }[] } {
@@ -177,7 +200,7 @@ function linesOf(day: Day): { lines: Line[]; people: { who: string; color: strin
     const who = sh.cashier;
     const color = colorOf(who);
     if (sh.opened) lines.push({ kind: 'open', at: dayMinutes(sh.opened) + 0.6, time: clock(sh.opened), who, color });
-    for (const t of sh.tickets) lines.push({ kind: 'ticket', at: dayMinutes(t.time), time: t.time, who: t.takenBy || who, color, t, cash: sh.cash.status });
+    for (const t of sh.tickets) lines.push({ kind: 'ticket', at: dayMinutes(t.time), time: t.time, who: t.takenBy || who, color, t, cash: sh.cash.status, shiftExplained: !!sh.explanation });
     if (sh.closed) lines.push({ kind: 'close', at: dayMinutes(sh.closed) + 0.3, time: clock(sh.closed), who, color, shift: sh });
   }
   for (const b of day.bankOnly) lines.push({ kind: 'bank', at: dayMinutes(b.time), time: b.time, b });
@@ -185,11 +208,99 @@ function linesOf(day: Day): { lines: Line[]; people: { who: string; color: strin
   return { lines, people: [...colors].map(([who, color]) => ({ who, color })) };
 }
 
+function itemOf(l: Line): Checkable | null {
+  if (l.kind === 'ticket') return l.t;
+  if (l.kind === 'bank') return l.b;
+  if (l.kind === 'close') return l.shift;
+  return null;
+}
+
+/** Needs checking and not explained yet. */
 function isProblem(l: Line): boolean {
-  if (l.kind === 'ticket') return NEEDS_LOOK.includes(l.t.status);
-  if (l.kind === 'bank') return true;
-  if (l.kind === 'close') return l.shift.cash.status === 'short' || l.shift.cash.status === 'over';
-  return false;
+  const it = itemOf(l);
+  return !!it?.problem && !it.explanation;
+}
+
+/** Short words for a line, to say which other line an explanation also closes. */
+function describe(day: Day, key: string): string {
+  for (const sh of day.shifts) {
+    if (sh.key === key) return COPY.linkShift(sh.cashier, sh.cash.differenceUsd ?? 0);
+    const t = sh.tickets.find((x) => x.key === key);
+    if (t) return COPY.linkTicket(t.time, t.table || t.order, usd(t.amount));
+  }
+  return key;
+}
+
+function ExplainRow({ item, day, onDay }: { item: Checkable; day: Day; onDay: (d: Day) => void }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [note, setNote] = useState('');
+  const [withLinks, setWithLinks] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const e = item.explanation;
+
+  const send = (path: string, body: Record<string, unknown>) => {
+    setBusy(true);
+    setErr(null);
+    api.post(path, body)
+      .then(({ data }) => { onDay(data); setOpen(false); setReason(''); setNote(''); })
+      .catch((x) => setErr(errorText(x)))
+      .finally(() => setBusy(false));
+  };
+
+  if (e) {
+    return (
+      <li className="flex flex-wrap items-center gap-x-2 bg-emerald-50/60 px-3 py-1 pl-[4.25rem] text-sm text-emerald-900">
+        <span className="font-semibold">{COPY.explained(e.reasonLabel)}</span>
+        {e.note && <span className="text-emerald-800">{COPY.quoted(e.note)}</span>}
+        {e.alsoKeys.length > 0 && <span className="text-emerald-800">{COPY.alsoClosed(e.alsoKeys.map((k) => describe(day, k)).join(', '))}</span>}
+        <span className="text-emerald-700">{COPY.by(e.by)}</span>
+        <button type="button" disabled={busy} onClick={() => send(`/office/explain/${e.id}/undo`, { date: day.date })}
+          className="ml-auto rounded-md px-2 py-0.5 text-sm font-semibold text-neutral-600 underline hover:bg-white disabled:opacity-50">{COPY.undo}</button>
+        {err && <span className="w-full text-red-700">{err}</span>}
+      </li>
+    );
+  }
+  if (!item.problem) return null;
+  if (!open) {
+    return (
+      <li className="flex bg-red-50/70 px-3 pb-1.5 pl-[4.25rem]">
+        <button type="button" onClick={() => setOpen(true)}
+          className="rounded-md border border-red-300 bg-white px-3 py-1 text-sm font-semibold text-red-800 hover:bg-red-50">{COPY.explain}</button>
+      </li>
+    );
+  }
+  const reasons = day.reasons[item.problem] || [];
+  const links = item.links || [];
+  return (
+    <li className="space-y-2 bg-red-50/70 px-3 pb-3 pl-[4.25rem]">
+      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={COPY.pickReason}>
+        {reasons.map((r) => (
+          <button key={r.code} type="button" role="radio" aria-checked={reason === r.code} onClick={() => setReason(r.code)}
+            className={`rounded-full border px-3 py-1 text-sm font-semibold ${reason === r.code ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-neutral-300 bg-white hover:bg-neutral-50'}`}>
+            {r.label}
+          </button>
+        ))}
+      </div>
+      <input type="text" value={note} maxLength={500} onChange={(x) => setNote(x.target.value)}
+        placeholder={reason === 'other' ? COPY.noteNeeded : COPY.noteOptional} aria-label={COPY.noteLabel}
+        className="h-9 w-full max-w-xl rounded-lg border border-neutral-300 bg-white px-3 text-sm" />
+      {links.length > 0 && (
+        <label className="flex items-center gap-2 text-sm text-neutral-800">
+          <input type="checkbox" checked={withLinks} onChange={(x) => setWithLinks(x.target.checked)} className="size-4" />
+          {COPY.alsoCloses(links.map((k) => describe(day, k)).join(', '))}
+        </label>
+      )}
+      <div className="flex items-center gap-2">
+        <button type="button" disabled={!reason || busy || (reason === 'other' && !note.trim())}
+          onClick={() => send('/office/explain', { date: day.date, key: item.key, reason, note, withLinks: links.length > 0 && withLinks })}
+          className="h-9 rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white disabled:opacity-40">{COPY.save}</button>
+        <button type="button" onClick={() => setOpen(false)} className="h-9 rounded-lg px-3 text-sm font-semibold text-neutral-700 hover:bg-white">{COPY.cancel}</button>
+        {err && <span className="text-sm text-red-700">{err}</span>}
+      </div>
+    </li>
+  );
 }
 
 function Name({ who, color }: { who: string; color: string }) {
@@ -201,7 +312,10 @@ function Name({ who, color }: { who: string; color: string }) {
   );
 }
 
-function Proof({ t }: { t: Ticket }) {
+function Proof({ t, shiftExplained }: { t: Ticket; shiftExplained: boolean }) {
+  if ((t.status === 'shift_short' || t.status === 'shift_over') && shiftExplained) {
+    return <span className="text-sm font-medium text-emerald-700">{COPY.shiftExplained}</span>;
+  }
   if (t.status === 'ok' || t.status === 'tip') {
     return <span className="text-sm font-semibold text-emerald-700">{t.status === 'tip' ? COPY.okTip : COPY.ok}</span>;
   }
@@ -262,7 +376,7 @@ function DayLine({ l }: { l: Line }) {
       <span className="text-right text-lg font-black tabular-nums">{usd(t.amount)}</span>
       <span className="hidden whitespace-nowrap text-right text-sm tabular-nums text-neutral-700 sm:block">{where}</span>
       <span className="col-start-3 row-start-2 text-right sm:col-start-auto sm:row-start-auto sm:text-left">
-        <Proof t={t} />
+        <Proof t={t} shiftExplained={l.shiftExplained} />
         {where && <span className="block text-xs tabular-nums text-neutral-600 sm:hidden">{where}</span>}
       </span>
     </li>
@@ -355,8 +469,9 @@ export default function OfficePage() {
               ))}
               <button type="button" onClick={() => setOnlyProblems((v) => !v)}
                 className={`rounded-xl border px-3 py-2 text-left ${s.problems ? (onlyProblems ? 'border-red-600 bg-red-600 text-white' : 'border-red-200 bg-red-50 text-red-800') : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
-                <p className="text-xs font-semibold opacity-80">{onlyProblems ? COPY.showWholeDay : COPY.needsReview}</p>
+                <p className="text-xs font-semibold opacity-80">{onlyProblems ? COPY.showWholeDay : s.problems ? COPY.needsReview : COPY.checkedLabel}</p>
                 <p className="text-lg font-bold">{COPY.problems(s.problems)}</p>
+                {s.explained > 0 && <p className="text-xs font-semibold opacity-80">{COPY.explainedCount(s.explained)}</p>}
               </button>
             </section>
 
@@ -373,7 +488,15 @@ export default function OfficePage() {
                     <span>{COPY.cols.time}</span><span>{COPY.cols.by}</span><span>{COPY.cols.table}</span><span>{COPY.cols.paid}</span>
                     <span className="text-right">{COPY.colSale}</span><span className="text-right">{COPY.colBank}</span><span>{COPY.cols.proof}</span>
                   </li>
-                  {shown.map((l, i) => <DayLine key={i} l={l} />)}
+                  {shown.map((l, i) => {
+                    const it = itemOf(l);
+                    return (
+                      <Fragment key={it?.key ?? `l${i}`}>
+                        <DayLine l={l} />
+                        {it && (it.problem || it.explanation) && <ExplainRow item={it} day={day} onDay={setDay} />}
+                      </Fragment>
+                    );
+                  })}
                 </ol>
               )}
           </>

@@ -1,7 +1,9 @@
 import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
+import { getDatabase } from '../db';
 import { requireRole } from '../middleware/security';
-import { OfficeError, officeDay, officeToday } from '../services/office-day';
+import { OfficeError, explainLine, officeDay, officeToday } from '../services/office-day';
+import { undoExplanation } from '../services/office-explain';
 
 /**
  * BackStreet Office (/office): the owner's money pages. Owner only, checked here on the server for
@@ -45,6 +47,36 @@ router.get('/me', (req: Request, res: Response) => {
 router.get('/day', (req: Request, res: Response) => {
   try {
     const date = typeof req.query.date === 'string' ? req.query.date : officeToday();
+    res.json(officeDay(date));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+function who(req: Request): { id: string | null; name: string } {
+  const user = (req as unknown as { user?: { userId?: string | number; email?: string } }).user;
+  const id = user?.userId != null ? String(user.userId) : null;
+  const row = id ? getDatabase().prepare('SELECT name FROM users WHERE id = ?').get(id) as { name?: string } | undefined : undefined;
+  return { id, name: row?.name || user?.email || 'Owner' };
+}
+
+router.post('/explain', (req: Request, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    res.json(explainLine({ date: body.date, key: body.key, reason: body.reason, note: body.note, withLinks: body.withLinks }, who(req)));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/explain/:id/undo', (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw new OfficeError(400, 'bad_id', 'Choose an explanation.');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) || null : null;
+    if (!undoExplanation(id, who(req), note)) throw new OfficeError(404, 'not_found', 'That explanation was already undone.');
+    const date = typeof body.date === 'string' ? body.date : officeToday();
     res.json(officeDay(date));
   } catch (error) {
     fail(res, error);

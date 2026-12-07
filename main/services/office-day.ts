@@ -11,6 +11,7 @@
 import { dayBoundsInTimezone, getDatabase, localDateInTimezone, parseDbTimestamp, tenantBusinessDayStartTime } from '../db';
 import { tenantTimezone } from '../routes/cash-closures';
 import { BankCheckError, bankCheck, type BankCheckRow } from './bank-check';
+import { REASONS, explanationsFor, saveExplanation, type OfficeExplanation, type ProblemKind } from './office-explain';
 
 type Db = ReturnType<typeof getDatabase>;
 
@@ -38,6 +39,13 @@ export interface OfficeTicket {
   /** For ordering only (night shifts cross midnight). */
   at: number;
   bank?: { time: string; amount: number; currency: string };
+  /** Line key, for explanations: t:<bill>:<line>. */
+  key: string;
+  /** Set when the line needs checking. */
+  problem?: ProblemKind;
+  explanation?: OfficeExplanation;
+  /** Other lines one explanation closes too (a QR rung as cash and its short shift). */
+  links?: string[];
 }
 
 export interface OfficeShift {
@@ -48,12 +56,19 @@ export interface OfficeShift {
   totals: { cash: number; card: number; qr: number; other: number };
   counts: { tickets: number; ok: number; toVerify: number; notMatched: number; inShiftOff: number };
   tickets: OfficeTicket[];
+  key: string;
+  problem?: ProblemKind;
+  explanation?: OfficeExplanation;
+  links?: string[];
 }
 
 export interface OfficeBankLine {
   depositId: number | null;
   time: string; amount: number; currency: string;
   status: 'bank_only' | 'large';
+  key: string;
+  problem: ProblemKind;
+  explanation?: OfficeExplanation;
 }
 
 export interface OfficeDay {
@@ -65,9 +80,13 @@ export interface OfficeDay {
     qr: { total: number; tickets: number; matched: number; noMoney: number; notUploaded: number };
     bank: { noTicket: number; noTicketUsd: number; rungAsOther: number };
     tickets: { all: number; ok: number; toVerify: number; notMatched: number };
-    /** Problems to look at: wrong tickets, shifts short/over, bank money with no ticket. */
+    /** Problems still to look at: wrong tickets, shifts short/over, bank money with no ticket — not yet explained. */
     problems: number;
+    /** Problems already explained. */
+    explained: number;
   };
+  /** Reasons the owner can pick, by kind of problem. */
+  reasons: typeof REASONS;
   shifts: OfficeShift[];
   bankOnly: OfficeBankLine[];
 }
@@ -185,7 +204,10 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
       table: r.table_number || r.tab_name || '',
       takenBy: typeof line.taken_by_name === 'string' ? line.taken_by_name : '',
       method, methodLabel, amount: round2(amount), status, at: t,
+      key: `t:${Number(r.bill_id)}:${Number(r.line_index)}`,
     };
+    if (status === 'no_money') ticket.problem = 'no_money';
+    if (status === 'bank_got_it') ticket.problem = 'rung_wrong';
     if (bankRow && bankRow.bankAmount !== undefined && bankRow.status !== 'no_money') {
       ticket.bank = { time: bankRow.time ? (localParts(bankRow.time, tz)?.hm ?? '') : '', amount: bankRow.bankAmount, currency: bankRow.bankCurrency || 'USD' };
     }
@@ -244,14 +266,40 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
         inShiftOff: tickets.filter((t) => t.status === 'shift_short' || t.status === 'shift_over').length,
       },
       tickets,
+      key: `s:${id ?? 'none'}`,
+      ...(cashStatus === 'short' || cashStatus === 'over' ? { problem: 'shift' as ProblemKind } : {}),
     });
+  }
+
+  // A ticket rung as cash that the bank got by QR leaves its shift short by the same amount:
+  // one explanation closes both.
+  for (const sh of shifts) {
+    if (sh.problem !== 'shift' || sh.cash.differenceUsd === null) continue;
+    const short = -sh.cash.differenceUsd;
+    for (const tk of sh.tickets) {
+      if (tk.problem === 'rung_wrong' && tk.method === 'cash' && Math.abs(tk.amount - short) < 0.005) {
+        tk.links = [sh.key];
+        sh.links = [...(sh.links || []), tk.key];
+      }
+    }
   }
 
   const bankOnly: OfficeBankLine[] = bank.rows
     .filter((r) => r.status === 'bank_only' || r.status === 'large')
-    .map((r) => ({ depositId: r.depositId ?? null, time: localParts(r.time, tz)?.hm ?? '', amount: r.bankAmount ?? 0, currency: r.bankCurrency || 'USD', status: r.status as 'bank_only' | 'large', at: parseDbTimestamp(r.time).getTime() }))
+    .map((r) => ({ depositId: r.depositId ?? null, time: localParts(r.time, tz)?.hm ?? '', amount: r.bankAmount ?? 0, currency: r.bankCurrency || 'USD', status: r.status as 'bank_only' | 'large', key: `b:${r.depositId ?? 'none'}`, problem: 'bank' as ProblemKind, at: parseDbTimestamp(r.time).getTime() }))
     .sort((a, b) => a.at - b.at)
     .map(({ at: _at, ...line }) => line);
+
+  const explained = explanationsFor(date, db);
+  const items: { key: string; problem?: ProblemKind; explanation?: OfficeExplanation }[] = [
+    ...shifts, ...shifts.flatMap((s) => s.tickets), ...bankOnly,
+  ];
+  for (const it of items) {
+    const e = it.problem ? explained.get(it.key) : undefined;
+    if (e) it.explanation = e;
+  }
+  const open = items.filter((it) => it.problem && !it.explanation).length;
+  const done = items.filter((it) => it.problem && it.explanation).length;
 
   const all = shifts.flatMap((s) => s.tickets);
   const qr = all.filter((t) => t.method === 'qr');
@@ -287,11 +335,46 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
         toVerify: shifts.reduce((a, s) => a + s.counts.toVerify, 0),
         notMatched: shifts.reduce((a, s) => a + s.counts.notMatched, 0),
       },
-      problems: shifts.reduce((a, s) => a + s.counts.notMatched + (s.cash.status === 'short' || s.cash.status === 'over' ? 1 : 0), 0) + bankOnly.length,
+      problems: open,
+      explained: done,
     },
+    reasons: REASONS,
     shifts,
     bankOnly,
   };
+}
+
+/**
+ * Explain one line that needs checking, and the lines linked to it if asked. Checked against the
+ * day as it is now: the line must still need checking and not be explained already.
+ */
+export function explainLine(
+  input: { date: unknown; key: unknown; reason: unknown; note: unknown; withLinks: unknown },
+  user: { id: string | null; name: string },
+  db: Db = getDatabase(),
+): OfficeDay {
+  if (!isIsoDate(input.date)) throw new OfficeError(400, 'bad_date', 'Choose a date.');
+  if (typeof input.key !== 'string' || input.key.length > 40) throw new OfficeError(400, 'bad_line', 'Choose a line to explain.');
+  const note = typeof input.note === 'string' ? input.note.trim().slice(0, 500) : '';
+  const day = officeDay(input.date, db);
+  const lines: { key: string; problem?: ProblemKind; explanation?: OfficeExplanation; links?: string[] }[] = [
+    ...day.shifts, ...day.shifts.flatMap((s) => s.tickets), ...day.bankOnly,
+  ];
+  const line = lines.find((l) => l.key === input.key);
+  if (!line || !line.problem) throw new OfficeError(404, 'not_a_problem', 'That line does not need checking any more. Refresh the day.');
+  if (line.explanation) throw new OfficeError(409, 'already_explained', 'That line is already explained.');
+  const reason = REASONS[line.problem].find((r) => r.code === input.reason);
+  if (!reason) throw new OfficeError(400, 'bad_reason', 'Choose a reason.');
+  if (reason.code === 'other' && !note) throw new OfficeError(400, 'note_needed', 'Write a short note for "Other".');
+  const keys = [line.key];
+  if (input.withLinks === true) {
+    for (const k of line.links || []) {
+      const other = lines.find((l) => l.key === k);
+      if (other && other.problem && !other.explanation) keys.push(k);
+    }
+  }
+  saveExplanation({ date: input.date, keys, reason: reason.code, note: note || null }, user, db);
+  return officeDay(input.date, db);
 }
 
 /** The business date "today" for the restaurant (the day starts at the business-day start time). */
