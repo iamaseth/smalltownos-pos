@@ -61,10 +61,10 @@ const COPY = {
   opened: 'opened the shift',
   closed: (n: number, cash: string) => `closed · ${n} tickets · cash ${cash}`,
   bankWho: 'Bank',
-  bankIn: (amt: string, time: string) => `Bank ${amt} at ${time}`,
+  bankIn: (amt: string, time: string) => `Bank ${amt} · ${time}`,
   colSale: 'Sale',
   colBank: 'Money now',
-  inEnvelope: 'Envelope · not banked',
+  inEnvelope: 'Envelope',
   inDrawer: 'In the drawer',
   notCounted: 'Not counted',
   showWholeDay: 'Tap to show the whole day',
@@ -250,7 +250,7 @@ function DayLine({ l }: { l: Line }) {
       ? (l.cash === 'open' ? COPY.inDrawer : l.cash === 'not_counted' ? COPY.notCounted : COPY.inEnvelope)
       : '';
   return (
-    <li className={`grid grid-cols-[3rem_1fr_auto] items-center gap-x-3 px-3 py-1.5 sm:grid-cols-[3rem_6rem_1fr_8.5rem_5rem_7.5rem_11rem] ${bad ? 'bg-red-50/70' : ''}`} style={{ boxShadow: `inset 4px 0 ${l.color}` }}>
+    <li className={`grid grid-cols-[3rem_1fr_auto] items-center gap-x-3 px-3 py-1.5 sm:grid-cols-[3rem_5.5rem_1fr_8.5rem_5rem_9.5rem_13rem] ${bad ? 'bg-red-50/70' : ''}`} style={{ boxShadow: `inset 4px 0 ${l.color}` }}>
       <span className="tabular-nums text-neutral-700">{t.time}</span>
       <span className="hidden truncate text-sm font-semibold capitalize sm:block" style={{ color: l.color }}>{l.who}</span>
       <span className="min-w-0 truncate">
@@ -260,7 +260,7 @@ function DayLine({ l }: { l: Line }) {
       </span>
       <span className="hidden truncate text-neutral-700 sm:block">{ICON[t.method]} {t.methodLabel}</span>
       <span className="text-right text-lg font-black tabular-nums">{usd(t.amount)}</span>
-      <span className="hidden text-right text-sm tabular-nums text-neutral-700 sm:block">{where}</span>
+      <span className="hidden whitespace-nowrap text-right text-sm tabular-nums text-neutral-700 sm:block">{where}</span>
       <span className="col-start-3 row-start-2 text-right sm:col-start-auto sm:row-start-auto sm:text-left">
         <Proof t={t} />
         {where && <span className="block text-xs tabular-nums text-neutral-600 sm:hidden">{where}</span>}
@@ -369,7 +369,7 @@ export default function OfficePage() {
               ? <p className="text-neutral-600">{COPY.noShifts}</p>
               : (
                 <ol className="divide-y divide-neutral-100 overflow-hidden rounded-2xl border border-neutral-200 bg-white">
-                  <li className="hidden grid-cols-[3rem_6rem_1fr_8.5rem_5rem_7.5rem_11rem] gap-x-3 bg-neutral-50 px-3 py-1.5 text-xs font-semibold text-neutral-600 sm:grid">
+                  <li className="hidden grid-cols-[3rem_5.5rem_1fr_8.5rem_5rem_9.5rem_13rem] gap-x-3 bg-neutral-50 px-3 py-1.5 text-xs font-semibold text-neutral-600 sm:grid">
                     <span>{COPY.cols.time}</span><span>{COPY.cols.by}</span><span>{COPY.cols.table}</span><span>{COPY.cols.paid}</span>
                     <span className="text-right">{COPY.colSale}</span><span className="text-right">{COPY.colBank}</span><span>{COPY.cols.proof}</span>
                   </li>
