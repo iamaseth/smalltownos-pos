@@ -259,6 +259,40 @@ export function isOvernightSession(session: { opened_at: string } | undefined | 
  * and is one open? Only needs orders.create so waiters without cash permissions
  * can show "Ask the cashier to open the shift" instead of failing on send.
  */
+const RECENT_CLOSE_HOURS = 8;
+/** A close counts as the night close when it happens between 22:00 and 06:00 local time. */
+const NIGHT_CLOSE_FROM_HOUR = 22;
+const NIGHT_CLOSE_UNTIL_HOUR = 6;
+
+/** Local hour (0-23) of a server time ("YYYY-MM-DD HH:MM:SS" UTC, or full ISO) in the tenant's time zone. */
+function localHour(serverTime: string, timeZone: string): number | null {
+  const d = new Date(serverTime.includes('T') ? serverTime : `${serverTime.replace(' ', 'T')}Z`);
+  if (Number.isNaN(d.getTime())) return null;
+  try {
+    const hour = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', hourCycle: 'h23' }).format(d);
+    return Number(hour);
+  } catch { return null; }
+}
+
+/**
+ * The last closed shift, when it was the night close (22:00-06:00 local) and less than
+ * RECENT_CLOSE_HOURS ago. A day-time close returns null, so the normal Open shift cover shows.
+ */
+export function recentlyClosedShift(db: ReturnType<typeof getDatabase>, timeZone = tenantTimezone()): { id: number; closed_at: string; closed_by_name: string } | null {
+  const row = db.prepare(`
+    SELECT s.id, s.closed_at, COALESCE(u.name, '') AS closed_by_name
+    FROM cash_sessions s LEFT JOIN users u ON u.id = s.closed_by
+    WHERE s.status = 'closed' AND s.closed_at IS NOT NULL
+      AND julianday('now') - julianday(s.closed_at) BETWEEN 0 AND ? / 24.0
+    ORDER BY s.closed_at DESC, s.id DESC LIMIT 1
+  `).get(RECENT_CLOSE_HOURS) as { id: number; closed_at: string; closed_by_name: string } | undefined;
+  if (!row) return null;
+  const hour = localHour(row.closed_at, timeZone);
+  if (hour === null) return null;
+  const night = hour >= NIGHT_CLOSE_FROM_HOUR || hour < NIGHT_CLOSE_UNTIL_HOUR;
+  return night ? row : null;
+}
+
 router.get('/gate', requirePermission('orders.create'), (_req: Request, res: Response) => {
   try {
     const db = getDatabase();
@@ -268,6 +302,10 @@ router.get('/gate', requirePermission('orders.create'), (_req: Request, res: Res
       open: !!session,
       session: session ? { id: session.id, opened_by_name: session.opened_by_name, opened_at: session.opened_at } : null,
       overnight: isOvernightSession(session),
+      // BackStreet: no shift open and the night close was in the last 8 hours, so the POS tells staff
+      // the day is closed instead of only offering "Open shift" (staff opened empty shifts at
+      // closing time just to get past the cover).
+      recently_closed: session ? null : recentlyClosedShift(db),
     });
   } catch (error: unknown) {
     const status = errorStatus(error);
