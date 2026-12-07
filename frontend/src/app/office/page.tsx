@@ -61,12 +61,15 @@ const COPY = {
   opened: 'opened the shift',
   closed: (n: number, cash: string) => `closed · ${n} tickets · cash ${cash}`,
   bankWho: 'Bank',
+  bankIn: (amt: string, time: string) => `Bank ${amt} at ${time}`,
+  colSale: 'Sale',
+  colBank: 'Bank got',
   showWholeDay: 'Tap to show the whole day',
   needsReview: 'Needs review · tap to show only these',
   pCashShort: 'Cash short',
   pCashOver: 'Cash over',
   pNoMoney: 'QR rung, no money arrived',
-  pRungAs: (m: string) => `Bank got it by QR, rung as ${m.toLowerCase()}`,
+  pRungAs: (m: string) => `Rung as ${m.toLowerCase()}, paid by QR`,
   pLarge: 'Large bank payment, no ticket',
   pBankOnly: 'Bank payment, no ticket',
   pBankWhere: 'ACLEDA',
@@ -105,7 +108,7 @@ const STATUS: Record<TicketStatus, { label: string; tone: string }> = {
   tip: { label: 'Proven + tip', tone: 'bg-green-100 text-green-800' },
   no_money: { label: 'No money arrived', tone: 'bg-red-100 text-red-800' },
   not_uploaded: { label: 'Bank not uploaded', tone: 'bg-neutral-200 text-neutral-700' },
-  bank_got_it: { label: 'Bank got it by QR', tone: 'bg-amber-100 text-amber-900' },
+  bank_got_it: { label: 'Rung as cash, paid by QR', tone: 'bg-amber-100 text-amber-900' },
   to_verify: { label: 'To verify', tone: 'bg-neutral-200 text-neutral-700' },
   shift_short: { label: 'Shift was short', tone: 'text-neutral-500 font-medium' },
   shift_over: { label: 'Shift was over', tone: 'text-neutral-500 font-medium' },
@@ -170,9 +173,9 @@ function linesOf(day: Day): { lines: Line[]; people: { who: string; color: strin
   for (const sh of day.shifts) {
     const who = sh.cashier;
     const color = colorOf(who);
-    if (sh.opened) lines.push({ kind: 'open', at: dayMinutes(sh.opened) - 0.5, time: clock(sh.opened), who, color });
+    if (sh.opened) lines.push({ kind: 'open', at: dayMinutes(sh.opened) + 0.6, time: clock(sh.opened), who, color });
     for (const t of sh.tickets) lines.push({ kind: 'ticket', at: dayMinutes(t.time), time: t.time, who: t.takenBy || who, color, t });
-    if (sh.closed) lines.push({ kind: 'close', at: dayMinutes(sh.closed) + 0.5, time: clock(sh.closed), who, color, shift: sh });
+    if (sh.closed) lines.push({ kind: 'close', at: dayMinutes(sh.closed) + 0.3, time: clock(sh.closed), who, color, shift: sh });
   }
   for (const b of day.bankOnly) lines.push({ kind: 'bank', at: dayMinutes(b.time), time: b.time, b });
   lines.sort((x, y) => x.at - y.at);
@@ -200,7 +203,8 @@ function Proof({ t }: { t: Ticket }) {
     return <span className="text-sm font-semibold text-emerald-700">{t.status === 'tip' ? COPY.okTip : COPY.ok}</span>;
   }
   const st = STATUS[t.status];
-  return <span className={`rounded-md px-2 py-0.5 text-sm font-bold ${st.tone}`}>{st.label}</span>;
+  const label = t.status === 'bank_got_it' ? COPY.pRungAs(t.methodLabel) : st.label;
+  return <span className={`rounded-md px-2 py-0.5 text-sm font-bold ${st.tone}`}>{label}</span>;
 }
 
 function DayLine({ l }: { l: Line }) {
@@ -238,7 +242,7 @@ function DayLine({ l }: { l: Line }) {
   const t = l.t;
   const bad = isProblem(l);
   return (
-    <li className={`grid grid-cols-[3rem_1fr_auto] items-center gap-x-3 px-3 py-1.5 sm:grid-cols-[3rem_7rem_1fr_9rem_5rem_11rem] ${bad ? 'bg-red-50/70' : ''}`} style={{ boxShadow: `inset 4px 0 ${l.color}` }}>
+    <li className={`grid grid-cols-[3rem_1fr_auto] items-center gap-x-3 px-3 py-1.5 sm:grid-cols-[3rem_6rem_1fr_8.5rem_5rem_7.5rem_11rem] ${bad ? 'bg-red-50/70' : ''}`} style={{ boxShadow: `inset 4px 0 ${l.color}` }}>
       <span className="tabular-nums text-neutral-700">{t.time}</span>
       <span className="hidden truncate text-sm font-semibold capitalize sm:block" style={{ color: l.color }}>{l.who}</span>
       <span className="min-w-0 truncate">
@@ -248,7 +252,11 @@ function DayLine({ l }: { l: Line }) {
       </span>
       <span className="hidden truncate text-neutral-700 sm:block">{ICON[t.method]} {t.methodLabel}</span>
       <span className="text-right text-lg font-black tabular-nums">{usd(t.amount)}</span>
-      <span className="col-start-3 row-start-2 text-right sm:col-start-auto sm:row-start-auto sm:text-left"><Proof t={t} /></span>
+      <span className="hidden text-right text-sm tabular-nums text-neutral-700 sm:block">{t.bank ? COPY.bankIn(money(t.bank.amount, t.bank.currency), t.bank.time) : ''}</span>
+      <span className="col-start-3 row-start-2 text-right sm:col-start-auto sm:row-start-auto sm:text-left">
+        <Proof t={t} />
+        {t.bank && <span className="block text-xs tabular-nums text-neutral-600 sm:hidden">{COPY.bankIn(money(t.bank.amount, t.bank.currency), t.bank.time)}</span>}
+      </span>
     </li>
   );
 }
@@ -353,6 +361,10 @@ export default function OfficePage() {
               ? <p className="text-neutral-600">{COPY.noShifts}</p>
               : (
                 <ol className="divide-y divide-neutral-100 overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+                  <li className="hidden grid-cols-[3rem_6rem_1fr_8.5rem_5rem_7.5rem_11rem] gap-x-3 bg-neutral-50 px-3 py-1.5 text-xs font-semibold text-neutral-600 sm:grid">
+                    <span>{COPY.cols.time}</span><span>{COPY.cols.by}</span><span>{COPY.cols.table}</span><span>{COPY.cols.paid}</span>
+                    <span className="text-right">{COPY.colSale}</span><span className="text-right">{COPY.colBank}</span><span>{COPY.cols.proof}</span>
+                  </li>
                   {shown.map((l, i) => <DayLine key={i} l={l} />)}
                 </ol>
               )}
