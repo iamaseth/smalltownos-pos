@@ -80,6 +80,13 @@ async function main() {
   const fromHtml = parseBankMessages(html);
   assert(fromHtml.deposits.length === 1 && fromHtml.deposits[0].localTime === '2026-12-01 09:05', 'Telegram HTML export works too');
   assert(parseBankMessages('Received 1.00 USD from X, on 01-Dec-2026 12:00AM (Hash. abcdef99)').deposits[0].localTime === '2026-12-01 00:00', '12 AM is midnight');
+  // Telegram's export turns "Ref.ID" and all-digit hashes into links; both must still be read.
+  const linked = `<div class="text">Received 10.00 USD from 098**5552 Someone, 23-Nov-2026, 09:11 PM. <a href="https://ref.id">Ref.ID</a>: 63276153087, at X STAND: 1.</div>
+<div class="text">Received  5,000.00 USD from SOMEONE,ABA Bank by KHQR,on 27-Nov-2026 09:35PM, at X , STAND:1 (Hash. <a href="tel:11170790">11170790</a>).</div>`;
+  const fromLinks = parseBankMessages(linked);
+  assert(fromLinks.unreadable === 0 && fromLinks.deposits.length === 2, `export links: both messages read (got ${fromLinks.deposits.length}, unreadable ${fromLinks.unreadable})`);
+  assert(fromLinks.deposits[0].ref === 'r:63276153087' && fromLinks.deposits[0].amount === 10, 'export: Ref.ID inside a link is read');
+  assert(fromLinks.deposits[1].ref === 'h:11170790' && fromLinks.deposits[1].amount === 5000, 'export: all-digit hash inside a phone link is read');
   assert(localToUtc('2026-12-05 12:09', 'Asia/Phnom_Penh') === '2026-12-05 05:09:00', 'Phnom Penh time → UTC');
 
   console.log('\nPasting');
