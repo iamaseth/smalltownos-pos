@@ -107,8 +107,8 @@ const STATUS: Record<TicketStatus, { label: string; tone: string }> = {
   not_uploaded: { label: 'Bank not uploaded', tone: 'bg-neutral-200 text-neutral-700' },
   bank_got_it: { label: 'Bank got it by QR', tone: 'bg-amber-100 text-amber-900' },
   to_verify: { label: 'To verify', tone: 'bg-neutral-200 text-neutral-700' },
-  shift_short: { label: 'In a short shift', tone: 'bg-amber-50 text-amber-800' },
-  shift_over: { label: 'In an over shift', tone: 'bg-amber-50 text-amber-800' },
+  shift_short: { label: 'Shift was short', tone: 'text-neutral-500 font-medium' },
+  shift_over: { label: 'Shift was over', tone: 'text-neutral-500 font-medium' },
   shift_open: { label: 'Shift still open', tone: 'bg-neutral-200 text-neutral-700' },
   not_counted: { label: 'No count on record', tone: 'bg-neutral-200 text-neutral-700' },
 };
@@ -146,9 +146,10 @@ const PEOPLE = ['#1d4ed8', '#b45309', '#7e22ce', '#0f766e', '#be123c', '#4d7c0f'
 const ICON: Record<Ticket['method'], string> = { cash: '💵', card: '💳', qr: '📱', other: '•' };
 
 /** Minutes into the business day (it starts at 08:00, so 01:30 sorts after 23:00). */
+const clock = (t: string) => t.split(' ').pop() ?? t;
 function dayMinutes(t: string | null): number {
   if (!t) return 9999;
-  const [h, m] = t.split(':').map(Number);
+  const [h, m] = clock(t).split(':').map(Number);
   const mins = (h || 0) * 60 + (m || 0);
   return mins < 8 * 60 ? mins + 24 * 60 : mins;
 }
@@ -169,9 +170,9 @@ function linesOf(day: Day): { lines: Line[]; people: { who: string; color: strin
   for (const sh of day.shifts) {
     const who = sh.cashier;
     const color = colorOf(who);
-    if (sh.opened) lines.push({ kind: 'open', at: dayMinutes(sh.opened) - 0.5, time: sh.opened, who, color });
+    if (sh.opened) lines.push({ kind: 'open', at: dayMinutes(sh.opened) - 0.5, time: clock(sh.opened), who, color });
     for (const t of sh.tickets) lines.push({ kind: 'ticket', at: dayMinutes(t.time), time: t.time, who: t.takenBy || who, color, t });
-    if (sh.closed) lines.push({ kind: 'close', at: dayMinutes(sh.closed) + 0.5, time: sh.closed, who, color, shift: sh });
+    if (sh.closed) lines.push({ kind: 'close', at: dayMinutes(sh.closed) + 0.5, time: clock(sh.closed), who, color, shift: sh });
   }
   for (const b of day.bankOnly) lines.push({ kind: 'bank', at: dayMinutes(b.time), time: b.time, b });
   lines.sort((x, y) => x.at - y.at);
@@ -243,6 +244,7 @@ function DayLine({ l }: { l: Line }) {
       <span className="min-w-0 truncate">
         <span className="font-semibold">{t.table || t.order}</span>
         <span className="ml-2 text-neutral-700 sm:hidden">{ICON[t.method]} {t.methodLabel}</span>
+        <span className="ml-2 text-sm font-semibold capitalize sm:hidden" style={{ color: l.color }}>{l.who}</span>
       </span>
       <span className="hidden truncate text-neutral-700 sm:block">{ICON[t.method]} {t.methodLabel}</span>
       <span className="text-right text-lg font-black tabular-nums">{usd(t.amount)}</span>
