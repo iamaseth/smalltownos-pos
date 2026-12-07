@@ -68,8 +68,18 @@ function plainText(input: string): string {
   if (!input.includes('<')) return input;
   let out = '';
   let inTag = false;
+  let tag = '';
   for (const ch of input) {
-    if (inTag) { if (ch === '>') { inTag = false; out += '\n'; } continue; }
+    if (inTag) {
+      if (ch !== '>') { tag += ch; continue; }
+      inTag = false;
+      // Telegram wraps "Ref.ID" and all-digit hashes ("Hash. 16720153") in <a> links. A link is
+      // part of the sentence, so it adds nothing; every other tag ends a line.
+      const name = tag.trim().toLowerCase();
+      if (!(name === 'a' || name === '/a' || name.startsWith('a '))) out += '\n';
+      tag = '';
+      continue;
+    }
     if (ch === '<') { inTag = true; continue; }
     out += ch;
   }
