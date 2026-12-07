@@ -6366,6 +6366,42 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    // Office: cash taken to the bank. One deposit covers the envelopes of one or more shifts
+    // (often two or three days). The receipt photo is kept with it, as a small data URI, so it
+    // travels with the backup. Append-only: a wrong deposit is undone (stamped), never deleted.
+    version: 120,
+    name: 'add_office_deposits',
+    up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS office_deposits (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          bank TEXT NOT NULL CHECK (bank IN ('ABA', 'ACLEDA')),
+          deposited_on TEXT NOT NULL,
+          usd_cents INTEGER NOT NULL CHECK (usd_cents >= 0),
+          khr_riel INTEGER NOT NULL DEFAULT 0 CHECK (khr_riel >= 0),
+          expected_usd_cents INTEGER NOT NULL,
+          expected_khr_riel INTEGER NOT NULL DEFAULT 0,
+          receipt_photo TEXT NOT NULL,
+          note TEXT,
+          created_by TEXT,
+          created_by_name TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          undone_at TEXT,
+          undone_by_name TEXT,
+          undo_note TEXT
+        );
+        CREATE TABLE IF NOT EXISTS office_deposit_shifts (
+          deposit_id INTEGER NOT NULL REFERENCES office_deposits(id),
+          session_id INTEGER NOT NULL REFERENCES cash_sessions(id),
+          usd_cents INTEGER NOT NULL,
+          khr_riel INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (deposit_id, session_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_office_deposit_shifts_session ON office_deposit_shifts(session_id);
+      `);
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {

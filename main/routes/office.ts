@@ -4,6 +4,7 @@ import { getDatabase } from '../db';
 import { requireRole } from '../middleware/security';
 import { OfficeError, explainLine, officeDay, officeToday, officeWeek } from '../services/office-day';
 import { undoExplanation } from '../services/office-explain';
+import { DepositError, depositsPage, receiptPhoto, saveDeposit, undoDeposit } from '../services/office-deposits';
 
 /**
  * BackStreet Office (/office): the owner's money pages. Owner only, checked here on the server for
@@ -31,7 +32,7 @@ router.use((req: Request, res: Response, next) => {
 });
 
 function fail(res: Response, error: unknown): void {
-  if (error instanceof OfficeError) {
+  if (error instanceof OfficeError || error instanceof DepositError) {
     res.status(error.statusCode).json({ error: error.message, code: error.code });
     return;
   }
@@ -87,6 +88,56 @@ router.post('/explain/:id/undo', (req: Request, res: Response) => {
     if (!undoExplanation(id, who(req), note)) throw new OfficeError(404, 'not_found', 'That explanation was already undone.');
     const date = typeof body.date === 'string' ? body.date : officeToday();
     res.json(officeDay(date));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+function sendReceipt(res: Response, photo: { mime: string; bytes: Buffer }): void {
+  res.setHeader('Content-Type', photo.mime);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send(photo.bytes);
+}
+
+router.get('/deposits', (_req: Request, res: Response) => {
+  try {
+    res.json(depositsPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/deposits', (req: Request, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    saveDeposit({
+      bank: body.bank, on: body.on, usdCents: body.usdCents, khrRiel: body.khrRiel,
+      sessionIds: body.sessionIds, photo: body.photo, note: body.note,
+    }, who(req));
+    res.json(depositsPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/deposits/:id/undo', (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw new OfficeError(400, 'bad_id', 'Choose a deposit.');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    undoDeposit(id, who(req), typeof body.note === 'string' ? body.note.trim().slice(0, 500) || null : null);
+    res.json(depositsPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.get('/deposits/:id/receipt', (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw new OfficeError(400, 'bad_id', 'Choose a deposit.');
+    sendReceipt(res, receiptPhoto(id));
   } catch (error) {
     fail(res, error);
   }

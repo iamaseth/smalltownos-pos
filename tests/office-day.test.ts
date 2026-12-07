@@ -179,6 +179,38 @@ async function main() {
   const wkMgr = await request(app).get('/api/office/week?date=2026-12-05').set('Authorization', `Bearer ${token('manager')}`);
   assert(wkMgr.status === 403, 'a manager cannot open the week');
 
+  console.log('\nDeposits');
+  db.prepare(`INSERT INTO cash_envelopes (session_id, usd_cents, khr_riel, created_by, created_at) VALUES (?, 3600, 0, 'u-owner', '2026-12-05 09:30:00')`).run(day);
+  db.prepare(`INSERT INTO cash_envelopes (session_id, usd_cents, khr_riel, created_by, created_at) VALUES (?, 2000, 4000, 'u-owner', '2026-12-05 18:30:00')`).run(night);
+  const page = await request(app).get('/api/office/deposits').set('Authorization', ownerAuth);
+  assert(page.status === 200 && page.body.inSafe.length === 2 && page.body.inSafe[0].usdCents === 3600 && page.body.inSafe[1].khrRiel === 4000, 'both envelopes wait in the safe, with their amounts');
+  const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const base = { bank: 'ABA', on: '2026-12-06', usdCents: 5600, khrRiel: 4000, sessionIds: [day, night], photo };
+  const post = (body: Record<string, unknown>, auth = ownerAuth) => request(app).post('/api/office/deposits').set('Authorization', auth).send(body);
+  assert((await post(base, `Bearer ${token('manager')}`)).status === 403, 'a manager cannot record a deposit');
+  assert((await post({ ...base, photo: '' })).status === 400, 'a deposit needs the receipt photo');
+  assert((await post({ ...base, photo: 'data:text/html;base64,PGI+' })).status === 400, 'only an image is taken as the photo');
+  assert((await post({ ...base, bank: 'Wing' })).status === 400, 'only ABA or ACLEDA');
+  assert((await post({ ...base, on: '2099-01-01' })).status === 400, 'a deposit date cannot be in the future');
+  assert((await post({ ...base, usdCents: 0, khrRiel: 0 })).status === 400, 'a deposit needs an amount');
+  assert((await post({ ...base, sessionIds: [] })).status === 400, 'a deposit needs at least one envelope');
+  const saved = await post({ ...base, usdCents: 5500, note: 'one dollar short at the bank' });
+  assert(saved.status === 200 && saved.body.inSafe.length === 0, 'after the deposit nothing is left in the safe');
+  const dep = saved.body.deposits[0];
+  assert(dep.bank === 'ABA' && dep.on === '2026-12-06' && dep.usdCents === 5500 && dep.expectedUsdCents === 5600 && dep.expectedKhrRiel === 4000 && dep.shifts.length === 2, 'the deposit keeps the receipt amount and what the envelopes held');
+  const dayAfter = officeDay('2026-12-05');
+  assert(dayAfter.shifts.every((sh: any) => sh.banked?.on === '2026-12-06' && sh.banked.bank === 'ABA'), 'both shifts now show "Banked 6 Dec, ABA"');
+  assert((await post(base)).status === 409, 'an envelope cannot go into two deposits');
+  const pic = await request(app).get(`/api/office/deposits/${dep.id}/receipt`).set('Authorization', ownerAuth);
+  assert(pic.status === 200 && String(pic.headers['content-type']).startsWith('image/png'), 'the owner can see the receipt photo');
+  const picMgr = await request(app).get(`/api/office/deposits/${dep.id}/receipt`).set('Authorization', `Bearer ${token('manager')}`);
+  assert(picMgr.status === 403, 'a manager cannot see the receipt photo');
+  const undone = await request(app).post(`/api/office/deposits/${dep.id}/undo`).set('Authorization', ownerAuth).send({ note: 'wrong bank' });
+  assert(undone.status === 200 && undone.body.inSafe.length === 2 && undone.body.deposits.length === 0, 'undo puts the envelopes back in the safe');
+  assert(officeDay('2026-12-05').shifts.every((sh: any) => !sh.banked), 'the shifts no longer show as banked');
+  const keptDep = db.prepare('SELECT COUNT(*) AS n FROM office_deposits WHERE undone_at IS NOT NULL').get() as { n: number };
+  assert(keptDep.n === 1, 'an undone deposit is kept, not deleted');
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
 }

@@ -24,6 +24,7 @@ interface Shift extends Checkable {
   totals: { cash: number; card: number; qr: number; other: number };
   counts: { tickets: number; ok: number; toVerify: number; notMatched: number; inShiftOff: number };
   tickets: Ticket[];
+  banked?: { depositId: number; on: string; bank: string };
 }
 interface BankLine extends Checkable { depositId: number | null; time: string; amount: number; currency: string; status: 'bank_only' | 'large' }
 interface Day {
@@ -46,6 +47,13 @@ interface Day {
 type WeekState = 'done' | 'to_check' | 'waiting' | 'empty' | 'future';
 interface WeekDay { date: string; sales: number; cash: number; card: number; qr: number; tickets: number; problems: number; explained: number; waiting: number; state: WeekState }
 interface Week { start: string; end: string; today: string; days: WeekDay[] }
+
+interface Envelope { sessionId: number; cashier: string; date: string; closedAt: string | null; usdCents: number; khrRiel: number }
+interface Deposit {
+  id: number; bank: 'ABA' | 'ACLEDA'; on: string; usdCents: number; khrRiel: number; expectedUsdCents: number; expectedKhrRiel: number;
+  note: string | null; by: string; at: string; shifts: { sessionId: number; cashier: string; date: string; usdCents: number; khrRiel: number }[];
+}
+interface DepositsPage { inSafe: Envelope[]; deposits: Deposit[]; today: string }
 
 /* ── Words (kept together so they are easy to translate later) ─────────── */
 
@@ -89,6 +97,34 @@ const COPY = {
   explainedCount: (n: number) => `${n} explained`,
   viewDay: 'Day',
   viewWeek: 'Week',
+  viewDeposits: 'Deposits',
+  bankedOn: (on: string, bank: string) => `Banked ${on} · ${bank}`,
+  inSafe: 'In safe',
+  dp: {
+    inSafe: 'Envelopes in the safe',
+    none: 'No envelopes waiting. Every closed shift has been banked.',
+    selectAll: 'Tick all',
+    selected: (n: number, total: string) => `${n} ticked · ${total}`,
+    bank: 'Bank',
+    date: 'Date on the receipt',
+    amount: 'Amount on the receipt ($)',
+    riel: 'Riel on the receipt (if any)',
+    photo: 'Photo of the bank receipt',
+    takePhoto: 'Take or choose photo',
+    retake: 'Change photo',
+    note: 'Note (optional)',
+    save: 'Save deposit',
+    matches: 'Matches the envelopes',
+    less: (d: string) => `${d} less than the envelopes`,
+    more: (d: string) => `${d} more than the envelopes`,
+    recent: 'Deposits',
+    noneYet: 'No deposits yet.',
+    shifts: (n: number) => `${n} envelope${n === 1 ? '' : 's'}`,
+    receipt: 'Receipt',
+    undo: 'Undo',
+    photoFailed: 'Could not read that photo. Try another.',
+    envelopes: (list: string) => `Envelopes: ${list}`,
+  },
   weekLabel: (a: string, b: string) => `${a} – ${b}`,
   prevWeek: 'Previous week',
   nextWeek: 'Next week',
@@ -203,7 +239,7 @@ function dayMinutes(t: string | null): number {
 type Line =
   | { kind: 'open'; at: number; time: string; who: string; color: string }
   | { kind: 'close'; at: number; time: string; who: string; color: string; shift: Shift }
-  | { kind: 'ticket'; at: number; time: string; who: string; color: string; t: Ticket; cash: ShiftCash; shiftExplained: boolean }
+  | { kind: 'ticket'; at: number; time: string; who: string; color: string; t: Ticket; cash: ShiftCash; shiftExplained: boolean; banked: string | null }
   | { kind: 'bank'; at: number; time: string; b: BankLine };
 
 function linesOf(day: Day): { lines: Line[]; people: { who: string; color: string }[] } {
@@ -217,7 +253,7 @@ function linesOf(day: Day): { lines: Line[]; people: { who: string; color: strin
     const who = sh.cashier;
     const color = colorOf(who);
     if (sh.opened) lines.push({ kind: 'open', at: dayMinutes(sh.opened) + 0.6, time: clock(sh.opened), who, color });
-    for (const t of sh.tickets) lines.push({ kind: 'ticket', at: dayMinutes(t.time), time: t.time, who: t.takenBy || who, color, t, cash: sh.cash.status, shiftExplained: !!sh.explanation });
+    for (const t of sh.tickets) lines.push({ kind: 'ticket', at: dayMinutes(t.time), time: t.time, who: t.takenBy || who, color, t, cash: sh.cash.status, shiftExplained: !!sh.explanation, banked: sh.banked ? COPY.bankedOn(dayLabel(sh.banked.on), sh.banked.bank) : null });
     if (sh.closed) lines.push({ kind: 'close', at: dayMinutes(sh.closed) + 0.3, time: clock(sh.closed), who, color, shift: sh });
   }
   for (const b of day.bankOnly) lines.push({ kind: 'bank', at: dayMinutes(b.time), time: b.time, b });
@@ -359,6 +395,11 @@ function DayLine({ l }: { l: Line }) {
         <span className="w-12 shrink-0 tabular-nums text-neutral-700">{l.time}</span>
         <Name who={l.who} color={l.color} />
         <span className="text-neutral-700">{COPY.closed(l.shift.counts.tickets, usd(l.shift.totals.cash))}</span>
+        {l.shift.cash.status !== 'open' && (
+          <span className={`text-sm font-semibold ${l.shift.banked ? 'text-emerald-700' : 'text-neutral-600'}`}>
+            {l.shift.banked ? COPY.bankedOn(dayLabel(l.shift.banked.on), l.shift.banked.bank) : COPY.inSafe}
+          </span>
+        )}
         <span className={`ml-auto rounded-md px-2 py-0.5 text-sm font-bold ${c.tone}`}>{c.label(l.shift.cash.differenceUsd)}</span>
       </li>
     );
@@ -378,7 +419,7 @@ function DayLine({ l }: { l: Line }) {
   const where = t.bank
     ? COPY.bankIn(money(t.bank.amount, t.bank.currency), t.bank.time)
     : t.method === 'cash' && t.status !== 'bank_got_it'
-      ? (l.cash === 'open' ? COPY.inDrawer : l.cash === 'not_counted' ? COPY.notCounted : COPY.inEnvelope)
+      ? (l.banked ?? (l.cash === 'open' ? COPY.inDrawer : l.cash === 'not_counted' ? COPY.notCounted : COPY.inEnvelope))
       : '';
   return (
     <li className={`grid grid-cols-[3rem_1fr_auto] items-center gap-x-3 px-3 py-1.5 sm:grid-cols-[3rem_5.5rem_1fr_8.5rem_5rem_9.5rem_13rem] ${bad ? 'bg-red-50/70' : ''}`} style={{ boxShadow: `inset 4px 0 ${l.color}` }}>
@@ -444,6 +485,169 @@ function WeekTable({ week, onPick }: { week: Week; onPick: (d: string) => void }
   );
 }
 
+const riel = (n: number) => `${Math.round(n).toLocaleString('en-US')}៛`;
+const both = (usdCents: number, khr: number) => [usd(usdCents / 100), khr ? riel(khr) : ''].filter(Boolean).join(' + ');
+
+function shrinkPhoto(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 1400 / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext('2d');
+      URL.revokeObjectURL(url);
+      if (!ctx) { reject(new Error('no canvas')); return; }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL('image/jpeg', 0.72));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad image')); };
+    img.src = url;
+  });
+}
+
+function cents(text: string): number | null {
+  const t = text.trim().split(',').join('');
+  if (!t) return 0;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null;
+}
+
+function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: DepositsPage) => void }) {
+  const [ticked, setTicked] = useState<number[]>([]);
+  const [bank, setBank] = useState<'ABA' | 'ACLEDA'>('ABA');
+  const [on, setOn] = useState(page.today);
+  const [amount, setAmount] = useState('');
+  const [khr, setKhr] = useState('');
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const picked = page.inSafe.filter((e) => ticked.includes(e.sessionId));
+  const expUsd = picked.reduce((a, e) => a + e.usdCents, 0);
+  const expKhr = picked.reduce((a, e) => a + e.khrRiel, 0);
+  const amt = cents(amount);
+  const rielAmt = khr.trim() ? Math.round(Number(khr.split(',').join(''))) : 0;
+  const diff = amt === null ? null : amt - expUsd;
+  const ready = picked.length > 0 && amt !== null && amt + rielAmt > 0 && Number.isFinite(rielAmt) && rielAmt >= 0 && !!photo && !!on;
+
+  const toggle = (id: number) => setTicked((t) => (t.includes(id) ? t.filter((x) => x !== id) : [...t, id]));
+  const save = () => {
+    setBusy(true); setErr(null);
+    api.post('/office/deposits', { bank, on, usdCents: amt, khrRiel: rielAmt, sessionIds: ticked, photo, note })
+      .then(({ data }) => { onPage(data); setTicked([]); setAmount(''); setKhr(''); setPhoto(null); setNote(''); })
+      .catch((x) => setErr(errorText(x)))
+      .finally(() => setBusy(false));
+  };
+  const undo = (id: number) => {
+    setBusy(true); setErr(null);
+    api.post(`/office/deposits/${id}/undo`, {})
+      .then(({ data }) => onPage(data))
+      .catch((x) => setErr(errorText(x)))
+      .finally(() => setBusy(false));
+  };
+  const openReceipt = (id: number) => {
+    api.get(`/office/deposits/${id}/receipt`, { responseType: 'blob' })
+      .then(({ data }) => { window.open(URL.createObjectURL(data as Blob), '_blank', 'noopener'); })
+      .catch((x) => setErr(errorText(x)));
+  };
+  const field = 'h-10 w-full rounded-lg border border-neutral-300 bg-white px-3 text-base';
+
+  return (
+    <div className="grid gap-3 lg:grid-cols-[1fr_22rem]">
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <div className="flex items-center gap-3 border-b border-neutral-100 px-3 py-2">
+          <h2 className="font-bold">{COPY.dp.inSafe}</h2>
+          {page.inSafe.length > 0 && (
+            <button type="button" onClick={() => setTicked(page.inSafe.map((e) => e.sessionId))} className="ml-auto text-sm font-semibold text-neutral-700 underline">{COPY.dp.selectAll}</button>
+          )}
+        </div>
+        {page.inSafe.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.dp.none}</p>}
+        <ul className="divide-y divide-neutral-100">
+          {page.inSafe.map((e) => (
+            <li key={e.sessionId}>
+              <label className={`flex cursor-pointer items-center gap-3 px-3 py-2.5 ${ticked.includes(e.sessionId) ? 'bg-emerald-50' : 'hover:bg-neutral-50'}`}>
+                <input type="checkbox" checked={ticked.includes(e.sessionId)} onChange={() => toggle(e.sessionId)} className="size-5" />
+                <span className="w-24 font-semibold">{dayLabel(e.date)}</span>
+                <span className="capitalize text-neutral-700">{e.cashier}</span>
+                <span className="ml-auto text-lg font-black tabular-nums">{both(e.usdCents, e.khrRiel)}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+        {picked.length > 0 && <p className="border-t border-neutral-100 bg-neutral-50 px-3 py-2 font-bold">{COPY.dp.selected(picked.length, both(expUsd, expKhr))}</p>}
+      </section>
+
+      <section className="space-y-3 rounded-2xl border border-neutral-200 bg-white p-3">
+        <div>
+          <p className="mb-1 text-sm font-semibold text-neutral-700">{COPY.dp.bank}</p>
+          <div className="grid grid-cols-2 gap-2">
+            {(['ABA', 'ACLEDA'] as const).map((b) => (
+              <button key={b} type="button" onClick={() => setBank(b)}
+                className={`h-10 rounded-lg border text-base font-bold ${bank === b ? 'border-neutral-900 bg-neutral-900 text-white' : 'border-neutral-300 bg-white'}`}>{b}</button>
+            ))}
+          </div>
+        </div>
+        <label className="block text-sm font-semibold text-neutral-700">{COPY.dp.date}
+          <input type="date" value={on} max={page.today} onChange={(x) => setOn(x.target.value)} className={`${field} mt-1`} />
+        </label>
+        <label className="block text-sm font-semibold text-neutral-700">{COPY.dp.amount}
+          <input inputMode="decimal" value={amount} onChange={(x) => setAmount(x.target.value)} className={`${field} mt-1 text-lg font-bold tabular-nums`} />
+        </label>
+        <label className="block text-sm font-semibold text-neutral-700">{COPY.dp.riel}
+          <input inputMode="numeric" value={khr} onChange={(x) => setKhr(x.target.value)} className={`${field} mt-1 tabular-nums`} />
+        </label>
+        {picked.length > 0 && amount.trim() && diff !== null && (
+          <p className={`text-sm font-bold ${diff === 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+            {diff === 0 ? COPY.dp.matches : diff < 0 ? COPY.dp.less(usd(-diff / 100)) : COPY.dp.more(usd(diff / 100))}
+          </p>
+        )}
+        <div>
+          <p className="mb-1 text-sm font-semibold text-neutral-700">{COPY.dp.photo}</p>
+          {photo && <img src={photo} alt={COPY.dp.photo} className="mb-2 max-h-48 rounded-lg border border-neutral-200" />}
+          <label className="flex h-10 cursor-pointer items-center justify-center rounded-lg border border-dashed border-neutral-400 bg-neutral-50 text-sm font-semibold">
+            {photo ? COPY.dp.retake : COPY.dp.takePhoto}
+            <input type="file" accept="image/*" capture="environment" className="hidden"
+              onChange={(x) => { const f = x.target.files?.[0]; if (f) shrinkPhoto(f).then(setPhoto).catch(() => setErr(COPY.dp.photoFailed)); }} />
+          </label>
+        </div>
+        <input value={note} maxLength={500} onChange={(x) => setNote(x.target.value)} placeholder={COPY.dp.note} aria-label={COPY.dp.note} className={field} />
+        <button type="button" disabled={!ready || busy} onClick={save} className="h-11 w-full rounded-lg bg-emerald-700 text-base font-bold text-white disabled:opacity-40">{COPY.dp.save}</button>
+        {err && <p className="text-sm font-semibold text-red-700">{err}</p>}
+      </section>
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white lg:col-span-2">
+        <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.dp.recent}</h2>
+        {page.deposits.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.dp.noneYet}</p>}
+        <ul className="divide-y divide-neutral-100">
+          {page.deposits.map((d) => {
+            const dd = d.usdCents - d.expectedUsdCents;
+            return (
+              <li key={d.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2.5">
+                <span className="w-24 font-semibold">{dayLabel(d.on)}</span>
+                <span className="font-bold">{d.bank}</span>
+                <span className="text-lg font-black tabular-nums">{both(d.usdCents, d.khrRiel)}</span>
+                <span className={`text-sm font-semibold ${dd === 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                  {dd === 0 ? COPY.dp.matches : dd < 0 ? COPY.dp.less(usd(-dd / 100)) : COPY.dp.more(usd(dd / 100))}
+                </span>
+                <span className="text-sm text-neutral-600">{COPY.dp.envelopes(d.shifts.map((x) => `${dayLabel(x.date)} ${x.cashier}`).join(', '))}</span>
+                {d.note && <span className="text-sm text-neutral-700">{COPY.quoted(d.note)}</span>}
+                <span className="ml-auto flex gap-2">
+                  <button type="button" onClick={() => openReceipt(d.id)} className="rounded-md border border-neutral-300 px-2 py-0.5 text-sm font-semibold">{COPY.dp.receipt}</button>
+                  <button type="button" disabled={busy} onClick={() => undo(d.id)} className="rounded-md px-2 py-0.5 text-sm font-semibold text-neutral-600 underline disabled:opacity-40">{COPY.dp.undo}</button>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
 /* ── Page ─────────────────────────────────────────────────────────────── */
 
 export default function OfficePage() {
@@ -453,7 +657,8 @@ export default function OfficePage() {
   const [day, setDay] = useState<Day | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
-  const [view, setView] = useState<'day' | 'week'>('day');
+  const [view, setView] = useState<'day' | 'week' | 'deposits'>('day');
+  const [dep, setDep] = useState<DepositsPage | null>(null);
   const [week, setWeek] = useState<Week | null>(null);
 
   useEffect(() => {
@@ -483,6 +688,14 @@ export default function OfficePage() {
       .catch((e) => { if (live) setError(errorText(e)); });
     return () => { live = false; };
   }, [date, tick, view]);
+  useEffect(() => {
+    if (view !== 'deposits') return;
+    let live = true;
+    api.get('/office/deposits')
+      .then(({ data }) => { if (live) setDep(data); })
+      .catch((e) => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [tick, view]);
 
   const s = day?.summary;
   const cashSales = useMemo(() => (day ? day.shifts.reduce((a, sh) => a + sh.totals.cash, 0) : 0), [day]);
@@ -503,11 +716,13 @@ export default function OfficePage() {
       <nav className="flex flex-wrap items-center gap-2" aria-label={COPY.pickDate}>
         <h1 className="mr-3 text-2xl font-bold tracking-tight">{COPY.title}</h1>
         <div className="flex h-9 rounded-lg border border-neutral-200 bg-white p-0.5" role="tablist">
-          {(['day', 'week'] as const).map((v) => (
+          {(['day', 'week', 'deposits'] as const).map((v) => (
             <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
-              className={`rounded-md px-3 text-sm font-semibold ${view === v ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{v === 'day' ? COPY.viewDay : COPY.viewWeek}</button>
+              className={`rounded-md px-3 text-sm font-semibold ${view === v ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{v === 'day' ? COPY.viewDay : v === 'week' ? COPY.viewWeek : COPY.viewDeposits}</button>
           ))}
         </div>
+        {view !== 'deposits' && (
+          <>
         <button type="button" className={dayBtn(date === today)} onClick={() => setDate(today)}>{COPY.today}</button>
         <button type="button" className={dayBtn(date === shiftDate(today, -1))} onClick={() => setDate(shiftDate(today, -1))}>{COPY.yesterday}</button>
         <div className="flex h-9 items-center rounded-lg border border-neutral-200 bg-white">
@@ -519,6 +734,8 @@ export default function OfficePage() {
           <CalendarDays className="size-5" aria-hidden />
           <input type="date" aria-label={COPY.pickDate} value={date} max={today} onChange={(e) => e.target.value && setDate(e.target.value)} className="bg-transparent text-sm" />
         </label>
+          </>
+        )}
         <button type="button" aria-label={COPY.refresh} onClick={() => setTick((n) => n + 1)} className="ml-auto flex size-9 items-center justify-center rounded-lg border border-neutral-200 bg-white">
           <RefreshCw className={`size-5 ${loading ? 'animate-spin' : ''}`} />
         </button>
@@ -527,6 +744,8 @@ export default function OfficePage() {
 
       {error && <p className="rounded-xl bg-red-100 p-3 font-semibold text-red-800">{error}</p>}
       {!day && !error && <p className="text-neutral-500">{COPY.loading}</p>}
+
+      {view === 'deposits' && dep && <DepositsView page={dep} onPage={setDep} />}
 
       {view === 'week' && week && <WeekTable week={week} onPick={(d) => { setDate(d); setView('day'); }} />}
 
