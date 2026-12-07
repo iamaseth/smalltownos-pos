@@ -170,7 +170,7 @@ const CASH: Record<ShiftCash, { label: (d: number | null) => string; tone: strin
 
 /* ── Helpers ──────────────────────────────────────────────────────────── */
 
-const usd = (n: number) => `$${n.toFixed(2)}`;
+const usd = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const money = (n: number, cur: string) => (cur === 'KHR' ? `${Math.round(n).toLocaleString('en-US')}៛` : usd(n));
 function shiftDate(date: string, days: number): string {
   const d = new Date(`${date}T12:00:00Z`);
