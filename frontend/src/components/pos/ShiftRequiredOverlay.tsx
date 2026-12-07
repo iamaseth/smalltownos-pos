@@ -15,9 +15,24 @@ interface ShiftGate {
   recently_closed?: { id: number; closed_at: string; closed_by_name: string } | null;
 }
 
-/** Server times are UTC "YYYY-MM-DD HH:MM:SS"; show them as the till's local time. */
+/** Words on the closed-shift cover, kept together so they are easy to translate later. */
+const COPY = {
+  reports: 'Reports',
+  orders: 'Orders',
+  closedTitle: 'The shift is closed',
+  someone: 'Someone',
+  closedShift: (id: number, at: string) => ` closed shift #${id}${at ? ` at ${at}` : ''}.`,
+  noNeed: 'You do not need to open a shift to look at Reports or Orders.',
+  confirm: 'Only open a new shift if you are starting work now and will take orders.',
+  cancel: 'Cancel',
+  yesOpen: 'Yes, open shift',
+  startNew: 'Start a new shift…',
+  justLooking: 'Just looking? Reports and Orders work without a shift.',
+};
+
+/** Server times are UTC "YYYY-MM-DD HH:MM:SS" (or full ISO); show them as the till's local time. */
 function localTime(serverTime: string): string {
-  const iso = /[zZ]|[+-]\d\d:?\d\d$/.test(serverTime) ? serverTime : `${serverTime.replace(' ', 'T')}Z`;
+  const iso = serverTime.includes('T') ? serverTime : `${serverTime.replace(' ', 'T')}Z`;
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
@@ -62,11 +77,11 @@ export function ShiftRequiredOverlay({ canOpenShift, onCheckAgain, recentlyClose
     <div className="mt-4 grid grid-cols-2 gap-3">
       <button type="button" onClick={() => router.push('/reports')}
         className="inline-flex h-14 items-center justify-center gap-2 rounded-xl bg-blue-700 text-lg font-black text-white hover:bg-blue-800 active:scale-[0.98]">
-        <BarChart3 className="size-5" aria-hidden /> Reports
+        <BarChart3 className="size-5" aria-hidden /> {COPY.reports}
       </button>
       <button type="button" onClick={() => router.push('/orders')}
         className="inline-flex h-14 items-center justify-center gap-2 rounded-xl bg-blue-700 text-lg font-black text-white hover:bg-blue-800 active:scale-[0.98]">
-        <ClipboardList className="size-5" aria-hidden /> Orders
+        <ClipboardList className="size-5" aria-hidden /> {COPY.orders}
       </button>
     </div>
   );
@@ -79,24 +94,24 @@ export function ShiftRequiredOverlay({ canOpenShift, onCheckAgain, recentlyClose
         className="absolute inset-0 z-30 flex items-center justify-center bg-slate-900/70 p-6 backdrop-blur-[2px]">
         <div className="w-full max-w-md rounded-2xl border-2 border-indigo-500 bg-card p-6 text-center text-foreground shadow-2xl">
           <Moon className="mx-auto size-12 text-indigo-500" aria-hidden />
-          <h2 id="shift-required-title" className="mt-3 text-2xl font-black">The shift is closed</h2>
+          <h2 id="shift-required-title" className="mt-3 text-2xl font-black">{COPY.closedTitle}</h2>
           <p className="mt-2 text-base text-muted-foreground">
-            {recentlyClosed.closed_by_name ? <b className="text-foreground">{recentlyClosed.closed_by_name}</b> : 'Someone'} closed shift #{recentlyClosed.id}{at ? ` at ${at}` : ''}.
-            {' '}You do <b className="text-foreground">not</b> need to open a shift to look at Reports or Orders.
+            <b className="text-foreground">{recentlyClosed.closed_by_name || COPY.someone}</b>{COPY.closedShift(recentlyClosed.id, at)}
+            {' '}{COPY.noNeed}
           </p>
           {lookButtons}
           {canOpenShift && (confirmNew ? (
             <div className="mt-5 rounded-xl border-2 border-amber-500 bg-amber-50 p-4 text-amber-950">
-              <p className="font-bold">Only open a new shift if you are starting work now and will take orders.</p>
+              <p className="font-bold">{COPY.confirm}</p>
               <div className="mt-3 grid grid-cols-2 gap-2">
-                <button type="button" onClick={() => setConfirmNew(false)} className="h-12 rounded-lg border-2 border-amber-600 bg-white font-bold">Cancel</button>
-                <button type="button" onClick={() => router.push('/cash?go=open')} className="h-12 rounded-lg bg-green-700 font-black text-white">Yes, open shift</button>
+                <button type="button" onClick={() => setConfirmNew(false)} className="h-12 rounded-lg border-2 border-amber-600 bg-white font-bold">{COPY.cancel}</button>
+                <button type="button" onClick={() => router.push('/cash?go=open')} className="h-12 rounded-lg bg-green-700 font-black text-white">{COPY.yesOpen}</button>
               </div>
             </div>
           ) : (
             <button type="button" onClick={() => setConfirmNew(true)}
               className="mt-5 inline-flex h-11 items-center gap-2 rounded-xl border-2 border-border px-4 text-sm font-semibold hover:bg-muted">
-              <LockOpen className="size-4" aria-hidden /> Start a new shift…
+              <LockOpen className="size-4" aria-hidden /> {COPY.startNew}
             </button>
           ))}
         </div>
@@ -120,7 +135,7 @@ export function ShiftRequiredOverlay({ canOpenShift, onCheckAgain, recentlyClose
         ) : (
           <p className="mt-5 rounded-xl bg-amber-100 px-4 py-4 text-lg font-bold text-amber-950">Ask the cashier to open the shift.</p>
         )}
-        <p className="mt-4 text-sm text-muted-foreground">Just looking? Reports and Orders work without a shift.</p>
+        <p className="mt-4 text-sm text-muted-foreground">{COPY.justLooking}</p>
         {lookButtons}
         <button type="button" onClick={onCheckAgain}
           className="mt-3 inline-flex h-11 items-center gap-2 rounded-xl border-2 border-border px-4 text-sm font-semibold hover:bg-muted">

@@ -264,9 +264,9 @@ const RECENT_CLOSE_HOURS = 8;
 const NIGHT_CLOSE_FROM_HOUR = 22;
 const NIGHT_CLOSE_UNTIL_HOUR = 6;
 
-/** Local hour (0-23) of a server time ("YYYY-MM-DD HH:MM:SS" UTC) in the tenant's time zone. */
+/** Local hour (0-23) of a server time ("YYYY-MM-DD HH:MM:SS" UTC, or full ISO) in the tenant's time zone. */
 function localHour(serverTime: string, timeZone: string): number | null {
-  const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(serverTime) ? serverTime : `${serverTime.replace(' ', 'T')}Z`);
+  const d = new Date(serverTime.includes('T') ? serverTime : `${serverTime.replace(' ', 'T')}Z`);
   if (Number.isNaN(d.getTime())) return null;
   try {
     const hour = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', hourCycle: 'h23' }).format(d);
