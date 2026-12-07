@@ -13,5 +13,5 @@ export const viewport: Viewport = {
 };
 
 export default function OfficeLayout({ children }: { children: React.ReactNode }) {
-  return <div className="min-h-[100dvh] bg-[#f1f0ec] text-[17px] text-neutral-950">{children}</div>;
+  return <div className="min-h-[100dvh] bg-[#fafafa] text-[15px] text-neutral-900">{children}</div>;
 }
