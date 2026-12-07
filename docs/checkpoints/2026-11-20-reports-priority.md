@@ -2,7 +2,7 @@
 
 **Date:** 20 November 2026  
 **Status:** Scheduling work preserved; pause feature expansion and prioritize operational reports and receipt-printer output.  
-**Repository:** https://github.com/iamaseth/smalltownos-pos
+**Repository:** <https://github.com/iamaseth/smalltownos-pos>
 
 ## Current project state
 
@@ -82,6 +82,7 @@ Reports and reliable printer output are the immediate priority over further sche
 ## Scheduling checkpoint — resume later
 
 The scheduling work already implemented includes:
+
 - By-shift and by-person views.
 - Day, week and month views.
 - Staff bar with drag or tap-to-place.
@@ -95,6 +96,7 @@ The scheduling work already implemented includes:
 - Database version 106 changes and automated tests.
 
 Outstanding decisions before scheduling release:
+
 - Whether staff can view their own published shifts.
 - How to support staff who do not need POS login credentials.
 - Coordinate schema version 106 with the ongoing iB4 historical import process.

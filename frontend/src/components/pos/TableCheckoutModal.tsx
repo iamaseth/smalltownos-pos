@@ -198,12 +198,20 @@ export default function TableCheckoutModal({
     }
   };
 
+  /** The item's own choices and extras, to send again (only ones still on the menu have an id). */
+  const repeatAddons = (item: OrderItem) => {
+    const list = (item.addons || []).filter((a) => typeof a.id === 'string' && a.id);
+    return list.length ? list.map((a) => ({ id: String(a.id), name: a.name, price: Number(a.price) || 0, quantity: a.quantity || 1 })) : null;
+  };
+
   const addOneMore = async (item: OrderItem) => {
     if (!order) return;
     try {
       const { data } = await api.post(`/orders/${order.id}/items`, {
         items: [{
-          product_id: item.product_id, quantity: 1, addons: null, special_instructions: item.special_instructions || null,
+          // Repeat the same choices and extras (e.g. Amok — Fish, or Extra Coke), so a required
+          // choice is not skipped and extras are not dropped from the bill.
+          product_id: item.product_id, quantity: 1, addons: repeatAddons(item), special_instructions: item.special_instructions || null,
           // A Special item repeats its own name and price; the server ignores these on normal items.
           custom_name: item.product_name, custom_price: Number(item.unit_price),
         }],
@@ -239,6 +247,11 @@ export default function TableCheckoutModal({
 
   const changeTo = async (item: OrderItem, product: Product, note: string, pin: string) => {
     if (!order) return;
+    const mustChoose = (product.addon_groups || []).filter((g) => g.is_active && (g.is_required || g.min_selection > 0));
+    if (mustChoose.length > 0) {
+      toast.error(`${product.name} needs a choice (${mustChoose.map((g) => g.name).join(', ')}). Add it from the menu, then cancel ${item.product_name}.`);
+      return;
+    }
     let added: OrderItem[] = [];
     try {
       const { data } = await api.post(`/orders/${order.id}/items`, {

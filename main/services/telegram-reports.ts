@@ -390,6 +390,7 @@ export async function buildMonthlyItemsReport(db: Db, startDate: string, endDate
     `<b>${escapeHtml(name)} - ${escapeHtml(title)}</b>`,
     pre([
       `Total sales     ${money(t.totalSales)}`,
+      ...(report.extrasTotals.totalSales ? [`  of it extras  ${money(report.extrasTotals.totalSales)}`] : []),
       `Discounts       ${money(t.discount)}`,
       `Bill discounts  ${money(t.billDiscount)}`,
       `Charged         ${money(t.price)}`,
