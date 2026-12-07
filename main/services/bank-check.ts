@@ -168,7 +168,7 @@ const LARGE_USD = 100;
 const MATCH_SLACK_MS = 45 * 60000;
 
 interface Deposit { id: number; t: number; time: string; amount: number; currency: string; usd: number; kind: string; match: number | null; wrong?: PosLine }
-interface PosLine { t: number; time: string; amount: number; order: string; table: string; takenBy: string; method: string; match: number | null }
+interface PosLine { t: number; time: string; amount: number; order: string; table: string; takenBy: string; method: string; match: number | null; billId: number; lineIndex: number }
 
 export interface BankCheckLine { time: string; amount: number; currency?: string; order?: string; table?: string; takenBy?: string; method?: string; bankAmount?: number; bankCurrency?: string }
 /**
@@ -186,6 +186,8 @@ export interface BankCheckRow {
   bankAmount?: number; bankCurrency?: string;
   /** How the bank says it came in: 'khqr' (KHQR from any bank) or 'acleda' (ACLEDA to ACLEDA). */
   bankKind?: string;
+  /** Which payment line this is (bill id + position in its payments), and which bank message. */
+  billId?: number; lineIndex?: number; depositId?: number;
 }
 export interface BankCheckDay {
   date: string; bankUsd: number; bankCount: number; posUsd: number; posCount: number; differenceUsd: number;
@@ -229,14 +231,14 @@ function posLines(db: Db, startUtc: string, endUtc: string): { acleda: PosLine[]
   const ids = acledaMethodIds(db);
   const names = methodNames(db);
   const rows = db.prepare(`
-    SELECT je.value AS line, o.order_number, t.number AS table_number, o.tab_name,
+    SELECT je.value AS line, je.key AS line_index, b.id AS bill_id, o.order_number, t.number AS table_number, o.tab_name,
       COALESCE(datetime(NULLIF(json_extract(je.value, '$.timestamp'), '')), datetime(NULLIF(b.paid_at, '')), datetime(b.created_at)) AS at
     FROM bills b
     JOIN orders o ON o.id = b.order_id
     LEFT JOIN tables t ON t.id = o.table_id
     JOIN json_each(CASE WHEN json_valid(b.payment_details) AND json_type(b.payment_details) = 'array' THEN b.payment_details ELSE '[]' END) je
     WHERE json_type(je.value) = 'object' AND b.payment_status IN ${PAID}
-  `).all() as { line: string; order_number: string | null; table_number: string | null; tab_name: string | null; at: string | null }[];
+  `).all() as { line: string; line_index: number; bill_id: number; order_number: string | null; table_number: string | null; tab_name: string | null; at: string | null }[];
   const startMs = ms(startUtc);
   const endMs = ms(endUtc);
   const acleda: PosLine[] = [];
@@ -258,7 +260,7 @@ function posLines(db: Db, startUtc: string, endUtc: string): { acleda: PosLine[]
       order: r.order_number ? `#${String(r.order_number).slice(-4)}` : '',
       table: r.table_number || r.tab_name || '',
       takenBy: typeof line.taken_by_name === 'string' ? line.taken_by_name : '',
-      method, match: null,
+      method, match: null, billId: Number(r.bill_id), lineIndex: Number(r.line_index),
     };
     (isAcleda ? acleda : other).push(entry);
   }
@@ -360,8 +362,8 @@ export function bankCheck(from: string, to: string, db: Db = getDatabase()): Ban
 
   // Every line with its status, on the day it happened (the ticket's time when there is one).
   const tipped = new Set(tips.map(([p]) => p));
-  const posPart = (p: PosLine) => ({ posAmount: p.amount, method: p.method, order: p.order, table: p.table, takenBy: p.takenBy });
-  const bankPart = (d: Deposit) => ({ bankAmount: d.amount, bankCurrency: d.currency, bankKind: d.kind });
+  const posPart = (p: PosLine) => ({ posAmount: p.amount, method: p.method, order: p.order, table: p.table, takenBy: p.takenBy, billId: p.billId, lineIndex: p.lineIndex });
+  const bankPart = (d: Deposit) => ({ bankAmount: d.amount, bankCurrency: d.currency, bankKind: d.kind, depositId: d.id });
   const addLine = (t: number, row: BankCheckRow) => day(dayOf(t)).lines.push(row);
   for (const p of acleda) {
     if (p.match === null) { addLine(p.t, { time: p.time, status: 'no_money', ...posPart(p) }); continue; }
