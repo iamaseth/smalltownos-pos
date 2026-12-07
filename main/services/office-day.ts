@@ -377,6 +377,56 @@ export function explainLine(
   return officeDay(input.date, db);
 }
 
+export type WeekDayState = 'done' | 'to_check' | 'waiting' | 'empty' | 'future';
+
+export interface OfficeWeekDay {
+  date: string;
+  sales: number;
+  cash: number; card: number; qr: number;
+  tickets: number;
+  problems: number;
+  explained: number;
+  /** Lines still waiting on something outside Office: card payouts, bank messages not uploaded, an open shift. */
+  waiting: number;
+  state: WeekDayState;
+}
+
+export interface OfficeWeek { start: string; end: string; today: string; days: OfficeWeekDay[] }
+
+function addDays(date: string, n: number): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Monday to Sunday around a date, one line per day. */
+export function officeWeek(date: string, db: Db = getDatabase()): OfficeWeek {
+  if (!isIsoDate(date)) throw new OfficeError(400, 'bad_date', 'Choose a date.');
+  const today = officeToday(db);
+  const weekday = (new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7; // Monday = 0
+  const start = addDays(date, -weekday);
+  const days: OfficeWeekDay[] = [];
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(start, i);
+    if (d > today) {
+      days.push({ date: d, sales: 0, cash: 0, card: 0, qr: 0, tickets: 0, problems: 0, explained: 0, waiting: 0, state: 'future' });
+      continue;
+    }
+    const day = officeDay(d, db);
+    const s = day.summary;
+    const cash = round2(day.shifts.reduce((a, sh) => a + sh.totals.cash, 0));
+    const other = round2(day.shifts.reduce((a, sh) => a + sh.totals.other, 0));
+    const sales = round2(cash + s.card.total + s.qr.total + other);
+    const waiting = s.qr.notUploaded + s.cash.open + day.shifts.filter((sh) => sh.cash.status === 'not_counted' && sh.sessionId !== null).length;
+    const state: WeekDayState = s.tickets.all === 0 && day.shifts.length === 0 && day.bankOnly.length === 0 ? 'empty'
+      : s.problems > 0 ? 'to_check'
+      : waiting > 0 ? 'waiting'
+      : 'done';
+    days.push({ date: d, sales, cash, card: s.card.total, qr: s.qr.total, tickets: s.tickets.all, problems: s.problems, explained: s.explained, waiting, state });
+  }
+  return { start, end: addDays(start, 6), today, days };
+}
+
 /** The business date "today" for the restaurant (the day starts at the business-day start time). */
 export function officeToday(db: Db = getDatabase()): string {
   return localDateInTimezone(new Date(), tenantTimezone(), tenantBusinessDayStartTime(db));

@@ -28,7 +28,7 @@ const { initDatabase, getDatabase, upsertSettings } = require('../main/db');
 const { getJWTSecret } = require('../main/routes/auth');
 const { officeRoutes } = require('../main/routes/office');
 const { addDeposits } = require('../main/services/bank-check');
-const { officeDay } = require('../main/services/office-day');
+const { officeDay, officeWeek } = require('../main/services/office-day');
 
 let passed = 0; let failed = 0;
 function assert(ok: boolean, msg: string) { if (ok) { passed++; console.log(`  ✓ ${msg}`); } else { failed++; console.error(`  ✗ ${msg}`); } }
@@ -165,6 +165,19 @@ async function main() {
   assert(undoAgain.status === 404, 'undo twice is refused');
   const kept = db.prepare('SELECT COUNT(*) AS n FROM office_explanations').get() as { n: number };
   assert(kept.n === 3, 'undone explanations are kept, not deleted');
+
+  console.log('\nWeek');
+  const wk = officeWeek('2026-12-05');
+  assert(wk.start === '2026-11-30' && wk.end === '2026-12-06' && wk.days.length === 7, 'the week runs Monday 30 Nov to Sunday 6 Dec');
+  const sat = wk.days.find((x: any) => x.date === '2026-12-05');
+  assert(sat?.state === 'to_check' && sat.problems === 4 && sat.explained === 1, `Saturday shows 4 to check, 1 explained (got ${sat?.state} ${sat?.problems})`);
+  assert(Math.abs(sat.sales - 87.75) < 0.001 && sat.cash === 45.25 && sat.card === 15 && sat.qr === 27.5, `Saturday sales add up by method (got ${sat?.sales})`);
+  const mon = wk.days.find((x: any) => x.date === '2026-11-30');
+  assert(mon?.state === 'empty' && mon.sales === 0, 'a day with no sales says so');
+  const wkHttp = await request(app).get('/api/office/week?date=2026-12-05').set('Authorization', ownerAuth);
+  assert(wkHttp.status === 200 && wkHttp.body.days.length === 7, 'the owner can open the week');
+  const wkMgr = await request(app).get('/api/office/week?date=2026-12-05').set('Authorization', `Bearer ${token('manager')}`);
+  assert(wkMgr.status === 403, 'a manager cannot open the week');
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
