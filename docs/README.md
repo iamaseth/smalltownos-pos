@@ -84,6 +84,7 @@ Current notes for the named restaurant deployments and SmallTownOS POS work.
 | [BAY-DESIGN-WORKFLOW.md](BAY-DESIGN-WORKFLOW.md) | Launch workflow for The Bay Bar design branch. |
 | [BAY-STAFF-PIN-ACCESS.md](BAY-STAFF-PIN-ACCESS.md) | Staff PIN access design for The Bay Bar. |
 | [SMALLTOWNOS_POS_CHECKPOINT.md](SMALLTOWNOS_POS_CHECKPOINT.md) | SmallTownOS POS project status and architecture notes. |
+| [checkpoints/2026-11-20-reports-priority.md](checkpoints/2026-11-20-reports-priority.md) | BackStreet checkpoint, 20 Nov 2026: reports and printing before more scheduling work. |
 
 ## Architecture decisions
 

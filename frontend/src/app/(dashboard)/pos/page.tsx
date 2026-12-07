@@ -1536,7 +1536,7 @@ export default function POSPage() {
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {!shiftGate.blocked && <OvernightShiftOverlay gate={shiftGate.gate} canClose={tenantCan(currentTenant, 'cash.shifts.close')} />}
         {shiftGate.blocked && (
-          <ShiftRequiredOverlay canOpenShift={tenantCan(currentTenant, 'cash.shifts.open')} onCheckAgain={() => { void shiftGate.refresh(); }} />
+          <ShiftRequiredOverlay canOpenShift={tenantCan(currentTenant, 'cash.shifts.open')} recentlyClosed={shiftGate.gate?.recently_closed ?? null} onCheckAgain={() => { void shiftGate.refresh(); }} />
         )}
         {/* Product Grid — full width on mobile, flex-1 on desktop */}
         <div className="flex-1 min-w-0 h-full flex flex-col">
