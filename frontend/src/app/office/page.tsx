@@ -170,9 +170,9 @@ function linesOf(day: Day): { lines: Line[]; people: { who: string; color: strin
   for (const sh of day.shifts) {
     const who = sh.cashier;
     const color = colorOf(who);
-    if (sh.opened) lines.push({ kind: 'open', at: dayMinutes(sh.opened) - 0.5, time: clock(sh.opened), who, color });
+    if (sh.opened) lines.push({ kind: 'open', at: dayMinutes(sh.opened) + 0.6, time: clock(sh.opened), who, color });
     for (const t of sh.tickets) lines.push({ kind: 'ticket', at: dayMinutes(t.time), time: t.time, who: t.takenBy || who, color, t });
-    if (sh.closed) lines.push({ kind: 'close', at: dayMinutes(sh.closed) + 0.5, time: clock(sh.closed), who, color, shift: sh });
+    if (sh.closed) lines.push({ kind: 'close', at: dayMinutes(sh.closed) + 0.3, time: clock(sh.closed), who, color, shift: sh });
   }
   for (const b of day.bankOnly) lines.push({ kind: 'bank', at: dayMinutes(b.time), time: b.time, b });
   lines.sort((x, y) => x.at - y.at);
