@@ -128,6 +128,44 @@ async function main() {
   const json = JSON.stringify(d);
   assert(!/PERSON/.test(json), 'no payer names anywhere in the day');
 
+  console.log('\nExplain');
+  const ownerAuth = `Bearer ${token('owner')}`;
+  const ticketKey = (amount: number, method: string) => officeDay('2026-12-05').shifts.flatMap((s: any) => s.tickets).find((t: any) => t.amount === amount && t.method === method)?.key;
+  const noMoneyKey = ticketKey(12, 'qr');
+  const mgr = await request(app).post('/api/office/explain').set('Authorization', `Bearer ${token('manager')}`).send({ date: '2026-12-05', key: noMoneyKey, reason: 'paid_other_way' });
+  assert(mgr.status === 403, 'a manager cannot explain');
+  const badReason = await request(app).post('/api/office/explain').set('Authorization', ownerAuth).send({ date: '2026-12-05', key: noMoneyKey, reason: 'tip' });
+  assert(badReason.status === 400, 'a reason from another list is refused');
+  const noNote = await request(app).post('/api/office/explain').set('Authorization', ownerAuth).send({ date: '2026-12-05', key: noMoneyKey, reason: 'other', note: '  ' });
+  assert(noNote.status === 400, '"Other" needs a note');
+  const okKey = ticketKey(9.5, 'qr');
+  const notProblem = await request(app).post('/api/office/explain').set('Authorization', ownerAuth).send({ date: '2026-12-05', key: okKey, reason: 'other', note: 'x' });
+  assert(notProblem.status === 404, 'a proven line cannot be explained');
+  const done = await request(app).post('/api/office/explain').set('Authorization', ownerAuth).send({ date: '2026-12-05', key: noMoneyKey, reason: 'money_other_day', note: 'came on the 6th' });
+  assert(done.status === 200 && done.body.summary.problems === 4 && done.body.summary.explained === 1, `explaining one line leaves 4 to check (got ${done.body.summary?.problems})`);
+  const explainedTicket = done.body.shifts.flatMap((s: any) => s.tickets).find((t: any) => t.key === noMoneyKey);
+  assert(explainedTicket?.explanation?.reasonLabel === 'Money came on another day' && explainedTicket.explanation.note === 'came on the 6th' && explainedTicket.explanation.by === 'owner', 'the line shows the reason, the note and who explained it');
+  assert(explainedTicket?.status === 'no_money', 'the ticket itself is unchanged');
+  const again = await request(app).post('/api/office/explain').set('Authorization', ownerAuth).send({ date: '2026-12-05', key: noMoneyKey, reason: 'paid_other_way' });
+  assert(again.status === 409, 'a line cannot be explained twice');
+
+  // Make the day shift short by exactly the $17.25 rung as cash: one explanation closes both.
+  db.prepare('UPDATE cash_reconciliations SET variance_usd_cents = -1725, actual_usd_cents = expected_usd_cents - 1725 WHERE session_id = ?').run(day);
+  const linked = officeDay('2026-12-05');
+  const rung = linked.shifts[0].tickets.find((t: any) => t.amount === 17.25);
+  assert(rung?.links?.[0] === linked.shifts[0].key && linked.shifts[0].links?.includes(rung.key), 'the $17.25 rung as cash is linked to its shift short $17.25');
+  const both = await request(app).post('/api/office/explain').set('Authorization', ownerAuth).send({ date: '2026-12-05', key: rung.key, reason: 'rung_wrong', withLinks: true });
+  assert(both.status === 200 && both.body.summary.problems === 2 && both.body.summary.explained === 3, `one explanation closes the ticket and the shift (left ${both.body.summary?.problems})`);
+  const shiftAfter = both.body.shifts[0];
+  assert(shiftAfter.explanation?.reason === 'rung_wrong' && shiftAfter.explanation.alsoKeys.includes(rung.key), 'the shift says it was closed with the ticket');
+
+  const undo = await request(app).post(`/api/office/explain/${shiftAfter.explanation.id}/undo`).set('Authorization', ownerAuth).send({ date: '2026-12-05' });
+  assert(undo.status === 200 && undo.body.summary.problems === 4 && undo.body.summary.explained === 1, 'undo opens both linked lines again');
+  const undoAgain = await request(app).post(`/api/office/explain/${shiftAfter.explanation.id}/undo`).set('Authorization', ownerAuth).send({ date: '2026-12-05' });
+  assert(undoAgain.status === 404, 'undo twice is refused');
+  const kept = db.prepare('SELECT COUNT(*) AS n FROM office_explanations').get() as { n: number };
+  assert(kept.n === 3, 'undone explanations are kept, not deleted');
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
 }
