@@ -6,7 +6,7 @@ import { OfficeError, explainLine, officeDay, officeToday, officeWeek } from '..
 import { undoExplanation } from '../services/office-explain';
 import { CardError, cardPage, confirmPayout, setCardFeePercent, undoPayout } from '../services/office-card';
 import { BankCheckError, setCardPayoutSenders } from '../services/bank-check';
-import { BooksError, booksDay, booksMonth, booksSettings, menuGroups, profitAndLoss, saveBooksSettings } from '../services/office-books';
+import { BooksError, booksDay, booksMonth, booksSettings, menuGroups, profitAndLoss, saveBooksSettings, taxMonth } from '../services/office-books';
 import { receivables } from '../services/office-receivables';
 import { OFFICE_ACCOUNTS } from '../../shared/office-accounts';
 import { MoneyError, moneyOutDay, owedBills, spending } from '../services/office-money';
@@ -262,6 +262,15 @@ router.get('/reports/pl', (req: Request, res: Response) => {
   try {
     const today = officeToday();
     res.json(profitAndLoss(typeof req.query.date === 'string' ? req.query.date : today, today));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.get('/tax', (req: Request, res: Response) => {
+  try {
+    const today = officeToday();
+    res.json(taxMonth(typeof req.query.date === 'string' ? req.query.date : today, today));
   } catch (error) {
     fail(res, error);
   }

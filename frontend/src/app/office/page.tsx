@@ -112,7 +112,7 @@ const COPY = {
   viewMoney: 'Money out',
   viewBank: 'Bank',
   viewBooks: 'Books',
-  pages: { bankrec: 'Bank reconciliation', sales: 'Sales check', payables: 'Payables', receivables: 'Receivables', reports: 'Reports', accounting: 'Accounting' } as Record<string, string>,
+  pages: { bankrec: 'Bank reconciliation', sales: 'Sales check', payables: 'Payables', receivables: 'Receivables', reports: 'Reports', tax: 'Tax', accounting: 'Accounting' } as Record<string, string>,
   subs: { bank: 'Bank messages', deposits: 'Deposits', card: 'Card payouts', day: 'Day', week: 'Week', month: 'Month' } as Record<string, string>,
   pl: {
     title: 'Profit and loss',
@@ -122,6 +122,20 @@ const COPY = {
     noCost: 'No purchases are recorded yet, so food and drink costs are missing and profit looks too high. Record purchases in the POS (Order & Receive) to fill it in.',
     uncategorized: 'Some money is still uncategorized. Choose accounts under Accounting → Which account.',
     loading: 'Adding up the month…',
+  },
+  tx: {
+    title: 'Monthly tax return',
+    period: (from: string, to: string) => `${from} – ${to}`,
+    due: (d: string) => `File and pay on the GDT e-filing by ${d}.`,
+    partial: 'This month is not over yet, so these figures will still grow.',
+    item: 'Tax', base: 'Based on', amount: 'Amount', riel: 'In riel',
+    ptoi: 'Prepayment of tax on income', ptoiBase: (v: string) => `1% of sales (${v}), taxes included except VAT`,
+    vat: 'VAT', vatNone: 'Not VAT-registered, so there is no VAT to declare. Change this under Accounting → Which account → VAT.',
+    vatOut: 'VAT on sales', vatIn: 'VAT on purchases (tax invoices)', vatPay: 'VAT to pay',
+    wht: 'Withholding tax', whtNone: 'Rent and services with withholding (10% rent, 15% services without a VAT invoice) are not recorded in Office yet.',
+    salary: 'Tax on salary', salaryNone: 'Wages are not in Office yet.',
+    rielNote: (rate: string) => `Riel at ${rate} per dollar (the rate set in the POS). The GDT uses its own official rate; use that when you file.`,
+    check: 'These are the figures to enter on the GDT return. Check them with your accountant before you file.',
   },
   rc: {
     card: 'Card agent owes', cardNote: (fee: number) => `Card sales not paid out yet. The agent pays sales minus ${fee}%.`,
@@ -1310,11 +1324,71 @@ function ReceivablesView({ data }: { data: ReceivablesData }) {
   );
 }
 
-type OfficePageKey = 'bankrec' | 'sales' | 'payables' | 'receivables' | 'reports' | 'accounting';
-type View = 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl';
-const PAGES: OfficePageKey[] = ['bankrec', 'sales', 'payables', 'receivables', 'reports', 'accounting'];
-const PAGE_OF: Record<View, OfficePageKey> = { day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports' };
-const FIRST_VIEW: Record<OfficePageKey, View> = { bankrec: 'bank', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'pl', accounting: 'books' };
+interface TaxData {
+  from: string; to: string; complete: boolean; dueOn: string; vat: 'none' | 'included'; rate: number; turnoverUsd: number;
+  prepayment: { rate: number; baseUsd: number; usd: number };
+  vatReturn: { outputUsd: number; inputUsd: number; payableUsd: number } | null;
+  withholding: { usd: number; recorded: boolean };
+  salary: { recorded: boolean };
+}
+
+function TaxView({ data }: { data: TaxData }) {
+  const riel = (v: number) => `${Math.round(v * data.rate).toLocaleString('en-US')}៛`;
+  const row = 'grid grid-cols-[1fr_8rem_9rem] items-baseline gap-x-3 px-3 py-2';
+  const note = 'px-3 pb-2 text-sm text-neutral-600';
+  return (
+    <div className="space-y-3">
+      <p className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-900">{COPY.tx.due(dayLabel(data.dueOn))}</p>
+      {!data.complete && <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">{COPY.tx.partial}</p>}
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <div className="flex flex-wrap items-baseline gap-3 border-b border-neutral-200 px-3 py-2">
+          <h2 className="font-bold">{COPY.tx.title}</h2>
+          <span className="text-xs text-neutral-600">{COPY.tx.period(dayLabel(data.from), dayLabel(data.to))}</span>
+        </div>
+        <div className={`${row} border-b border-neutral-100 text-xs font-semibold text-neutral-600`}><span>{COPY.tx.item}</span><span className="text-right">{COPY.tx.amount}</span><span className="text-right">{COPY.tx.riel}</span></div>
+
+        <div className="border-b border-neutral-100">
+          <div className={row}><span className="font-bold">{COPY.tx.ptoi}</span><span className="text-right font-bold tabular-nums">{money2(data.prepayment.usd)}</span><span className="text-right tabular-nums text-neutral-700">{riel(data.prepayment.usd)}</span></div>
+          <p className={note}>{COPY.tx.ptoiBase(money2(data.prepayment.baseUsd))}</p>
+        </div>
+
+        <div className="border-b border-neutral-100">
+          {data.vatReturn ? (
+            <>
+              <div className={row}><span className="font-bold">{COPY.tx.vat}</span><span /><span /></div>
+              <div className={`${row} py-0.5 text-sm`}><span className="pl-4">{COPY.tx.vatOut}</span><span className="text-right tabular-nums">{money2(data.vatReturn.outputUsd)}</span><span className="text-right tabular-nums text-neutral-700">{riel(data.vatReturn.outputUsd)}</span></div>
+              <div className={`${row} py-0.5 text-sm`}><span className="pl-4">{COPY.tx.vatIn}</span><span className="text-right tabular-nums">{money2(-data.vatReturn.inputUsd)}</span><span className="text-right tabular-nums text-neutral-700">{riel(data.vatReturn.inputUsd)}</span></div>
+              <div className={row}><span className="pl-4 font-bold">{COPY.tx.vatPay}</span><span className="text-right font-bold tabular-nums">{money2(data.vatReturn.payableUsd)}</span><span className="text-right tabular-nums text-neutral-700">{riel(data.vatReturn.payableUsd)}</span></div>
+            </>
+          ) : (
+            <>
+              <div className={row}><span className="font-bold">{COPY.tx.vat}</span><span className="text-right tabular-nums">{money2(0)}</span><span /></div>
+              <p className={note}>{COPY.tx.vatNone}</p>
+            </>
+          )}
+        </div>
+
+        <div className="border-b border-neutral-100">
+          <div className={row}><span className="font-bold">{COPY.tx.wht}</span><span className="text-right tabular-nums">{money2(data.withholding.usd)}</span><span className="text-right tabular-nums text-neutral-700">{data.withholding.recorded ? riel(data.withholding.usd) : ''}</span></div>
+          {!data.withholding.recorded && <p className={note}>{COPY.tx.whtNone}</p>}
+        </div>
+
+        <div>
+          <div className={row}><span className="font-bold">{COPY.tx.salary}</span><span /><span /></div>
+          {!data.salary.recorded && <p className={note}>{COPY.tx.salaryNone}</p>}
+        </div>
+      </section>
+      <p className="px-1 text-sm text-neutral-600">{COPY.tx.rielNote(data.rate.toLocaleString('en-US'))}</p>
+      <p className="px-1 text-sm font-semibold text-neutral-700">{COPY.tx.check}</p>
+    </div>
+  );
+}
+
+type OfficePageKey = 'bankrec' | 'sales' | 'payables' | 'receivables' | 'reports' | 'tax' | 'accounting';
+type View = 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax';
+const PAGES: OfficePageKey[] = ['bankrec', 'sales', 'payables', 'receivables', 'reports', 'tax', 'accounting'];
+const PAGE_OF: Record<View, OfficePageKey> = { day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
+const FIRST_VIEW: Record<OfficePageKey, View> = { bankrec: 'bank', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'pl', tax: 'tax', accounting: 'books' };
 const monthLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 export default function OfficePage() {
@@ -1335,7 +1409,8 @@ export default function OfficePage() {
       : page === 'sales' ? (['day', 'week'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
         : page === 'accounting' ? (['day', 'month'] as const).map((v) => ({ id: v, active: booksPeriod === v, go: () => setBooksPeriod(v) }))
           : [];
-  const bookMonth = (view === 'books' && booksPeriod === 'month') || view === 'pl';
+  const bookMonth = (view === 'books' && booksPeriod === 'month') || view === 'pl' || view === 'tax';
+  const [tax, setTax] = useState<TaxData | null>(null);
   const openPage = (pg: OfficePageKey) => setView(FIRST_VIEW[pg]);
   const step = (n: number) => {
     if (!date) return date;
@@ -1385,6 +1460,14 @@ export default function OfficePage() {
     let live = true;
     api.get('/office/reports/pl', { params: { date } })
       .then(({ data }) => { if (live) setPl(data); })
+      .catch((e) => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [date, tick, view]);
+  useEffect(() => {
+    if (!date || view !== 'tax') return;
+    let live = true;
+    api.get('/office/tax', { params: { date } })
+      .then(({ data }) => { if (live) setTax(data); })
       .catch((e) => { if (live) setError(errorText(e)); });
     return () => { live = false; };
   }, [date, tick, view]);
@@ -1464,7 +1547,7 @@ export default function OfficePage() {
             ))}
           </div>
         )}
-        {(view === 'day' || view === 'week' || view === 'money' || view === 'books' || view === 'pl') && (
+        {(view === 'day' || view === 'week' || view === 'money' || view === 'books' || view === 'pl' || view === 'tax') && (
           <>
         <button type="button" className={dayBtn(date === today)} onClick={() => setDate(today)}>{COPY.today}</button>
         {view === 'day' && <button type="button" className={dayBtn(date === shiftDate(today, -1))} onClick={() => setDate(shiftDate(today, -1))}>{COPY.yesterday}</button>}
@@ -1494,6 +1577,7 @@ export default function OfficePage() {
       {view === 'bank' && <BankCheck />}
       {view === 'pl' && (pl && pl.from.slice(0, 7) === date.slice(0, 7) ? <PlView data={pl} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'receivables' && recv && <ReceivablesView data={recv} />}
+      {view === 'tax' && (tax && tax.from.slice(0, 7) === date.slice(0, 7) ? <TaxView data={tax} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'books' && books && <BooksView page={books} date={date} period={booksPeriod} onPage={setBooks} />}
 
       {view === 'week' && week && <WeekTable week={week} onPick={(d) => { setDate(d); setView('day'); }} />}
