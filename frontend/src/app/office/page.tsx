@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { BankCheck } from '@/components/reports/BankCheck';
+import { shrinkPhoto } from '@/lib/receipt-photo';
 import Link from 'next/link';
 import { CalendarDays, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import api from '@/lib/api';
@@ -565,28 +566,6 @@ function WeekTable({ week, onPick }: { week: Week; onPick: (d: string) => void }
 
 const riel = (n: number) => `${Math.round(n).toLocaleString('en-US')}៛`;
 const both = (usdCents: number, khr: number) => [usdCents || !khr ? usd(usdCents / 100) : '', khr ? riel(khr) : ''].filter(Boolean).join(' + ');
-
-function shrinkPhoto(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    // Read as a data URL: the page only allows data: images, not blob: ones.
-    const reader = new FileReader();
-    const img = new Image();
-    reader.onload = () => { img.src = String(reader.result); };
-    reader.onerror = () => reject(new Error('bad file'));
-    img.onload = () => {
-      const scale = Math.min(1, 1400 / Math.max(img.width, img.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
-      const ctx = canvas.getContext('2d');
-      if (!ctx) { reject(new Error('no canvas')); return; }
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      resolve(canvas.toDataURL('image/jpeg', 0.72));
-    };
-    img.onerror = () => reject(new Error('bad image'));
-    reader.readAsDataURL(file);
-  });
-}
 
 function cents(text: string): number | null {
   const t = text.trim().split(',').join('');
