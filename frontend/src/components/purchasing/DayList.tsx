@@ -75,12 +75,12 @@ function LineRow({ line, onChange, showArea, onOpen }: { line: ListLine; onChang
 }
 
 /** First time only: kitchen or bar. Kept on the server for this person. */
-function AreaPick({ onPicked }: { onPicked: () => void }) {
+function AreaPick({ onPicked, right }: { onPicked: () => void; right?: React.ReactNode }) {
   const pick = (area: Area) => {
     api.post('/purchasing/list/area', { area }).then(onPicked).catch((error) => toast.error(errorText(error, 'Could not save')));
   };
   return (
-    <Phone title="ត្រូវទិញ" sub="To buy · ជ្រើសរើស · choose once">
+    <Phone title="ត្រូវទិញ" sub="To buy · ជ្រើសរើស · choose once" right={right}>
       {(['kitchen', 'bar'] as Area[]).map((a) => (
         <button key={a} type="button" onClick={() => pick(a)} className="flex min-h-28 w-full flex-col items-center justify-center rounded-2xl bg-white text-center active:scale-[0.99]">
           <span className="text-3xl font-bold">{AREA[a].km}</span>
@@ -92,7 +92,7 @@ function AreaPick({ onPicked }: { onPicked: () => void }) {
 }
 
 /** Kitchen / bar: what we need. − / +, the mic, Done. */
-export function KitchenList({ me, area, onBack }: { me: Me; area?: Area; onBack?: () => void }) {
+export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; area?: Area; onBack?: () => void; right?: React.ReactNode; afterDone?: () => void }) {
   const [data, setData] = useState<AreaListData | null>(null);
   const [needsArea, setNeedsArea] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -105,7 +105,7 @@ export function KitchenList({ me, area, onBack }: { me: Me; area?: Area; onBack?
   }, [area]);
   useEffect(() => { load(); }, [load]);
 
-  if (needsArea) return <AreaPick onPicked={load} />;
+  if (needsArea) return <AreaPick onPicked={load} right={right} />;
   if (!data) return <Phone title="ត្រូវទិញ" onBack={onBack}><p className="text-neutral-500">…</p></Phone>;
 
   const change = (line: ListLine, quantity: number) => {
@@ -135,14 +135,14 @@ export function KitchenList({ me, area, onBack }: { me: Me; area?: Area; onBack?
   };
   const done = () => {
     api.post('/purchasing/list/done', { area: data.area })
-      .then(() => { toast.success('រួចរាល់ · Done'); load(); })
+      .then(() => { toast.success('រួចរាល់ · Done'); load(); if (afterDone) window.setTimeout(afterDone, 1500); })
       .catch((error) => toast.error(errorText(error, 'Could not save')));
   };
 
   const open = data.lines.filter((l) => !l.sent);
   const sent = data.lines.filter((l) => l.sent);
   return (
-    <Phone title="ត្រូវទិញ" sub={`${AREA[data.area].km} · ${AREA[data.area].en} · to buy · by ${cutoffText(data.cutoff)}`} onBack={onBack}
+    <Phone title="ត្រូវទិញ" sub={`${AREA[data.area].km} · ${AREA[data.area].en} · to buy · by ${cutoffText(data.cutoff)}`} onBack={onBack} right={right}
       footer={data.done_at
         ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-50 text-base font-semibold text-emerald-800"><Check className="size-5" /> រួចរាល់ · Done {timeText(data.done_at)}</div>
         : <Btn tone="black" className="w-full text-lg" onClick={done}>រួចរាល់ · Done</Btn>}>

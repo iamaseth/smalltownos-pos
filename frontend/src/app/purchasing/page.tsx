@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
-import { ClipboardList, ShoppingBag, ShoppingCart, Truck } from 'lucide-react';
+import { ClipboardList, Lock, ShoppingBag, ShoppingCart, Smartphone, Truck } from 'lucide-react';
 import api from '@/lib/api';
 import { Card, Label, Phone, errorText, timeText, whoText, type Me, type Order } from '@/components/purchasing/common';
 import { MarketOther } from '@/components/purchasing/MarketOther';
 import { KitchenList, ManagerList } from '@/components/purchasing/DayList';
+import { PhoneGate, type PhoneMode } from '@/components/purchasing/PhoneGate';
+import { PhonesScreen } from '@/components/purchasing/Phones';
 import { OrderForm, OrdersScreen, ReceiveForm, type OrderSummary } from '@/components/purchasing/Orders';
 
 type View =
@@ -17,6 +19,7 @@ type View =
   | { name: 'orders' }
   | { name: 'receive'; id: number }
   | { name: 'list' }
+  | { name: 'phones' }
   | { name: 'area'; area: 'kitchen' | 'bar' };
 
 function Tile({ tone, icon, title, sub, onClick }: { tone: string; icon: React.ReactNode; title: string; sub: string; onClick: () => void }) {
@@ -31,7 +34,12 @@ function Tile({ tone, icon, title, sub, onClick }: { tone: string; icon: React.R
   );
 }
 
-export default function PurchasingApp() {
+/** Owner/manager signed in on the POS, or a phone the owner approved (then just a PIN). */
+export default function PurchasingPage() {
+  return <PhoneGate>{(phone) => <PurchasingApp phone={phone} />}</PhoneGate>;
+}
+
+function PurchasingApp({ phone }: { phone: PhoneMode | null }) {
   const [me, setMe] = useState<Me | null>(null);
   const [denied, setDenied] = useState(false);
   const [view, setView] = useState<View>({ name: 'home' });
@@ -56,14 +64,22 @@ export default function PurchasingApp() {
     return (
       <Phone title="Purchasing">
         <Card><p>You don’t have access to Purchasing. Ask a manager to turn it on for you.</p></Card>
-        <Link href="/dashboard" className="block text-center text-sm underline">Back to the POS</Link>
+        {phone
+          ? <button type="button" onClick={phone.onLock} className="block w-full text-center text-sm underline">Lock</button>
+          : <Link href="/dashboard" className="block text-center text-sm underline">Back to the POS</Link>}
       </Phone>
     );
   }
   if (!me) return <Phone title="Purchasing"><p className="text-neutral-500">Loading…</p></Phone>;
 
   // Kitchen and bar staff: only their list. Nothing else to learn.
-  if (me.can_order && !me.can_receive && !me.can_manage_vendors) return <KitchenList me={me} />;
+  const lockButton = phone
+    ? <button type="button" onClick={phone.onLock} className="flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold"><Lock className="size-3.5" /> Lock</button>
+    : null;
+  if (me.can_order && !me.can_receive && !me.can_manage_vendors) {
+    return <KitchenList me={me} right={lockButton} afterDone={phone?.shared ? phone.onLock : undefined} />;
+  }
+  if (view.name === 'phones') return <PhonesScreen onBack={home} />;
   if (view.name === 'list') return <ManagerList me={me} onBack={home} onOrders={() => setView({ name: 'orders' })} onArea={(area) => setView({ name: 'area', area })} />;
   if (view.name === 'area') return <KitchenList me={me} area={view.area} onBack={() => setView({ name: 'list' })} />;
   if (view.name === 'market') return <MarketOther me={me} onDone={home} onBack={home} />;
@@ -73,7 +89,12 @@ export default function PurchasingApp() {
 
   return (
     <Phone title="Purchasing" sub={whoText(me.name, me.role)}
-      right={<Link href="/dashboard" className="rounded-full border px-3 py-1.5 text-xs font-semibold">POS</Link>}>
+      right={lockButton ?? <Link href="/dashboard" className="rounded-full border px-3 py-1.5 text-xs font-semibold">POS</Link>}>
+      {me.can_manage_phones && (
+        <button type="button" onClick={() => setView({ name: 'phones' })} className="flex w-full items-center gap-3 rounded-2xl bg-white px-4 py-3 text-left">
+          <Smartphone className="size-6" /><span><span className="block font-bold">Phones</span><span className="block text-xs text-neutral-500">Approve a phone once; then just a PIN</span></span>
+        </button>
+      )}
       {me.can_manage_vendors && (
         <Tile tone="bg-[#0362A0]" icon={<ClipboardList className="size-9" />} title="Today's list" sub="Kitchen and bar: check, tidy, send" onClick={() => setView({ name: 'list' })} />
       )}

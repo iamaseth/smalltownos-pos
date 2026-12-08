@@ -28,7 +28,7 @@ export interface Order {
   created_by_name: string | null; created_by_role: string | null; lines: OrderLine[];
 }
 export interface TillState { allowed: boolean; reason: string | null }
-export interface Me { name: string | null; role: string | null; can_order: boolean; can_receive: boolean; can_manage_vendors: boolean; ai?: boolean; till: TillState }
+export interface Me { name: string | null; role: string | null; can_order: boolean; can_receive: boolean; can_manage_vendors: boolean; ai?: boolean; till: TillState; phone?: boolean; can_manage_phones?: boolean }
 
 export function errorText(error: unknown, fallback: string): string {
   if (axios.isAxiosError(error) && typeof error.response?.data?.error === 'string') return error.response.data.error;
