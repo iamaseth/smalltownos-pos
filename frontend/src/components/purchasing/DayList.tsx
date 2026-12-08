@@ -142,7 +142,7 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   const open = data.lines.filter((l) => !l.sent);
   const sent = data.lines.filter((l) => l.sent);
   return (
-    <Phone title="ត្រូវទិញ" sub={`${AREA[data.area].km} · ${AREA[data.area].en} · to buy · by ${cutoffText(data.cutoff)}`} onBack={onBack} right={right}
+    <Phone title="ត្រូវទិញ" sub={`${me.name ? `${me.name} · ` : ''}${AREA[data.area].km} · ${AREA[data.area].en} · by ${cutoffText(data.cutoff)}`} onBack={onBack} right={right}
       footer={data.done_at
         ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-50 text-base font-semibold text-emerald-800"><Check className="size-5" /> រួចរាល់ · Done {timeText(data.done_at)}</div>
         : <Btn tone="black" className="w-full text-lg" onClick={done}>រួចរាល់ · Done</Btn>}>
