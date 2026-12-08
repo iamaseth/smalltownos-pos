@@ -148,7 +148,7 @@ function findDevice(token: unknown): StoredDevice | null {
 
 const unknownPhone = () => new PurchasingPhoneError(401, 'buy_phone_unknown', 'This phone is not approved. Ask the owner for a new code.');
 
-/** Who may open this phone: its one person, or everyone with Purchasing on a shared phone. */
+/** Whose phone this is: its one person, or a shared phone (anyone with Purchasing, by their PIN). */
 export function phonePeople(token: unknown): { shared: boolean; people: { id: string; name: string }[] } {
   const d = findDevice(token);
   if (!d) throw unknownPhone();
@@ -157,16 +157,15 @@ export function phonePeople(token: unknown): { shared: boolean; people: { id: st
     if (!allowed(p)) throw new PurchasingPhoneError(403, 'buy_not_allowed', 'Purchasing is not turned on for you. Ask the owner.');
     return { shared: false, people: [{ id: p.id, name: p.name }] };
   }
-  return { shared: true, people: allowedPeople() };
+  return { shared: true, people: [] };
 }
 
 /** Right PIN → a PIN session for that person, limited to Purchasing. A wrong PIN counts before the check. */
 export async function unlock(token: unknown, pin: unknown, chosenUser: unknown, secret: string): Promise<{ access_token: string; name: string }> {
   const d = findDevice(token);
   if (!d) throw unknownPhone();
-  const userId = d.user_id ?? (typeof chosenUser === 'string' ? chosenUser : '');
-  const p = userId ? person(userId) : undefined;
-  if (!allowed(p)) throw new PurchasingPhoneError(403, 'buy_not_allowed', d.user_id ? 'Purchasing is not turned on for you. Ask the owner.' : 'Tap your name.');
+  void chosenUser;
+  if (d.user_id && !allowed(person(d.user_id))) throw new PurchasingPhoneError(403, 'buy_not_allowed', 'Purchasing is not turned on for you. Ask the owner.');
   if (typeof pin !== 'string' || !/^\d{4,6}$/.test(pin)) throw new PurchasingPhoneError(400, 'bad_pin', 'Enter your PIN.');
   const tries = withTxn(() => {
     const devices = readDevices();
@@ -180,8 +179,24 @@ export async function unlock(token: unknown, pin: unknown, chosenUser: unknown, 
     writeDevices(devices);
     return row.wrong_pins;
   });
-  const ok = !!p.pin_hash && await bcrypt.compare(pin, p.pin_hash);
-  if (!ok) {
+  // Own phone: only that person's PIN. Shared phone: the PIN says who it is (like the till), among the
+  // people with Purchasing; a PIN two people share is refused rather than guessed.
+  const candidates = d.user_id ? [person(d.user_id) as Person] : allowedPeople().map((x) => person(x.id) as Person);
+  const matches: Person[] = [];
+  for (const c of candidates) {
+    if (c?.pin_hash && await bcrypt.compare(pin, c.pin_hash)) matches.push(c);
+  }
+  if (matches.length > 1) {
+    // A real PIN, just not unique: not a guess, so it does not count towards removing the phone.
+    withTxn(() => {
+      const devices = readDevices();
+      const row = devices.find((x) => x.id === d.id);
+      if (row) { row.wrong_pins = 0; writeDevices(devices); }
+    });
+    throw new PurchasingPhoneError(409, 'pin_not_unique', 'Two people have this PIN. Ask the owner to change one.');
+  }
+  const p = matches[0];
+  if (!p) {
     if (tries >= MAX_WRONG_PINS) {
       removePhone(d.id);
       throw new PurchasingPhoneError(401, 'buy_phone_removed', 'Too many wrong PINs. This phone was removed; ask the owner for a new code.');

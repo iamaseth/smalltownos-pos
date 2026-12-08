@@ -1,6 +1,6 @@
 /**
  * BackStreet Purchasing on phones: approve once (QR code from the owner), then just a PIN.
- * Own phone: that person's PIN only. Shared phone: tap your name + your PIN.
+ * Own phone: that person's PIN only. Shared phone: the PIN says who it is (like the till).
  * The PIN session reaches /api/purchasing only, stops when the phone is removed or Purchasing is
  * turned off, and 5 wrong PINs remove the phone. Goes through the real login gate (requireAuth).
  * Run: node tests/run-electron-node-test.cjs tests/purchasing-phone.test.ts
@@ -88,15 +88,20 @@ async function main(): Promise<void> {
     console.log('\n─── shared kitchen phone ───');
     const e2 = (await api(baseUrl, '/api/purchasing-app/enroll', { method: 'POST', body: { code: shared.code, label: 'Kitchen phone' } })).data;
     const p2 = (await api(baseUrl, '/api/purchasing-app/people', { method: 'POST', headers: dev(e2.token) })).data;
-    assertOrThrow(p2.shared && ['cook', 'cook2', 'mgr'].every((id) => p2.people.some((p: any) => p.id === id)) && !p2.people.some((p: any) => p.id === 'waiter' || p.id === 'nopin'), 'shared phone lists the people with Purchasing and a PIN');
-    assertEqualOrThrow((await api(baseUrl, '/api/purchasing-app/unlock', { method: 'POST', headers: dev(e2.token), body: { pin: '9999', userId: 'waiter' } })).data.code, 'buy_not_allowed', 'the waiter cannot use it');
-    assertEqualOrThrow((await api(baseUrl, '/api/purchasing-app/unlock', { method: 'POST', headers: dev(e2.token), body: { pin: '2468', userId: 'cook2' } })).data.code, 'wrong_pin', 'cook’s PIN does not open it as cook2');
-    const u2 = await api(baseUrl, '/api/purchasing-app/unlock', { method: 'POST', headers: dev(e2.token), body: { pin: '1357', userId: 'cook2' } });
-    assertOrThrow(u2.status === 200 && u2.data.name === 'cook2', 'cook2: name + own PIN');
+    assertOrThrow(p2.shared === true && p2.people.length === 0, 'shared phone: no name list, just a PIN pad');
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing-app/unlock', { method: 'POST', headers: dev(e2.token), body: { pin: '9999' } })).data.code, 'wrong_pin', 'the waiter’s PIN (no Purchasing) does not open it');
+    const asCook = await api(baseUrl, '/api/purchasing-app/unlock', { method: 'POST', headers: dev(e2.token), body: { pin: '2468', userId: 'cook2' } });
+    assertOrThrow(asCook.status === 200 && asCook.data.name === 'cook', 'cook’s PIN opens it as cook (the PIN decides, not a name sent)');
+    const u2 = await api(baseUrl, '/api/purchasing-app/unlock', { method: 'POST', headers: dev(e2.token), body: { pin: '1357' } });
+    assertOrThrow(u2.status === 200 && u2.data.name === 'cook2', 'cook2’s PIN opens it as cook2');
     const t2 = u2.data.access_token;
     assertEqualOrThrow((await api(baseUrl, '/api/purchasing/me', { headers: bearer(t2) })).data.name, 'cook2', 'works as cook2');
     await api(baseUrl, '/api/purchasing-app/lock', { method: 'POST', headers: bearer(t2) });
     assertEqualOrThrow((await api(baseUrl, '/api/purchasing/me', { headers: bearer(t2) })).status, 401, 'Lock ends the session (the next person needs their own PIN)');
+
+    db.prepare('UPDATE users SET pin_hash = ? WHERE id = ?').run(bcrypt.hashSync('2468', 4), 'cook2');
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing-app/unlock', { method: 'POST', headers: dev(e2.token), body: { pin: '2468' } })).data.code, 'pin_not_unique', 'two people with the same PIN: refused, not guessed');
+    db.prepare('UPDATE users SET pin_hash = ? WHERE id = ?').run(bcrypt.hashSync('1357', 4), 'cook2');
 
     console.log('\n─── turning things off ───');
     db.prepare(`UPDATE user_permission_overrides SET effect = 'deny' WHERE user_id = 'cook' AND permission_id = 'purchasing.order'`).run();
@@ -110,13 +115,15 @@ async function main(): Promise<void> {
     assertEqualOrThrow((await api(baseUrl, '/api/purchasing-app/unlock', { method: 'POST', headers: dev(e1.token), body: { pin: '2468' } })).data.code, 'buy_phone_unknown', 'and the PIN no longer opens it');
 
     console.log('\n─── wrong PINs ───');
+    // The PIN step allows 20 tries a minute from one place; wait for a fresh minute.
+    await new Promise((resolve) => setTimeout(resolve, 61_000));
     for (let i = 1; i <= 4; i += 1) {
-      const r = await api(baseUrl, '/api/purchasing-app/unlock', { method: 'POST', headers: dev(e2.token), body: { pin: '0000', userId: 'cook' } });
+      const r = await api(baseUrl, '/api/purchasing-app/unlock', { method: 'POST', headers: dev(e2.token), body: { pin: '0000' } });
       assertEqualOrThrow(r.data.code, 'wrong_pin', `wrong PIN ${i}: ${r.data.error}`);
     }
-    const ok = await api(baseUrl, '/api/purchasing-app/unlock', { method: 'POST', headers: dev(e2.token), body: { pin: '2468', userId: 'cook' } });
+    const ok = await api(baseUrl, '/api/purchasing-app/unlock', { method: 'POST', headers: dev(e2.token), body: { pin: '2468' } });
     assertEqualOrThrow(ok.status, 200, 'a right PIN resets the count');
-    for (let i = 1; i <= 4; i += 1) await api(baseUrl, '/api/purchasing-app/unlock', { method: 'POST', headers: dev(e2.token), body: { pin: '0000', userId: 'cook2' } });
+    for (let i = 1; i <= 4; i += 1) await api(baseUrl, '/api/purchasing-app/unlock', { method: 'POST', headers: dev(e2.token), body: { pin: '0000' } });
     assertEqualOrThrow((await api(baseUrl, '/api/purchasing-app/unlock', { method: 'POST', headers: dev(e2.token), body: { pin: '0000', userId: 'cook2' } })).data.code, 'buy_phone_removed', '5 wrong PINs in a row remove the phone');
     assertEqualOrThrow((await api(baseUrl, '/api/purchasing-app/people', { method: 'POST', headers: dev(e2.token) })).data.code, 'buy_phone_unknown', 'the phone then needs a new approval');
     console.log('\n✅ Purchasing phone tests passed');

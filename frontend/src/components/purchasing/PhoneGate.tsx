@@ -2,7 +2,7 @@
 
 /**
  * BackStreet Purchasing on a phone. Approved once by the owner (QR, link or typed code), then:
- * own phone → their PIN; shared phone → tap your name, then your PIN. The PIN gives a staff PIN session
+ * own phone → their PIN; shared phone → just your PIN (it says who you are, like the till). The PIN gives a staff PIN session
  * that the server limits to Purchasing. Lock (or idle) asks for a PIN again.
  * Signed in the normal way (owner/manager on the POS)? The app opens straight away, as before.
  */
@@ -14,7 +14,7 @@ import { Btn, Card, Phone, inputClass } from './common';
 const TOKEN_KEY = 'backstreet.buyPhone';
 const SESSION_FLAG = 'backstreet.buySession';
 
-type Stage = 'loading' | 'login' | 'setup' | 'who' | 'pin' | 'open';
+type Stage = 'loading' | 'login' | 'setup' | 'pin' | 'open';
 type Person = { id: string; name: string };
 export interface PhoneMode { shared: boolean; onLock: () => void }
 
@@ -36,7 +36,6 @@ const device = () => { try { return localStorage.getItem(TOKEN_KEY); } catch { r
 export function PhoneGate({ children }: { children: (phone: PhoneMode | null) => React.ReactNode }) {
   const [stage, setStage] = useState<Stage>('loading');
   const [shared, setShared] = useState(false);
-  const [people, setPeople] = useState<Person[]>([]);
   const [who, setWho] = useState<Person | null>(null);
   const [pin, setPin] = useState('');
   const [code, setCode] = useState('');
@@ -63,8 +62,7 @@ export function PhoneGate({ children }: { children: (phone: PhoneMode | null) =>
     setPin(''); setWho(null);
     call<{ shared: boolean; people: Person[] }>('/people', {}, `Device ${token}`)
       .then((d) => {
-        setShared(d.shared); setPeople(d.people);
-        if (!d.shared) { setWho(d.people[0] ?? null); setStage('pin'); } else setStage('who');
+        setShared(d.shared); setWho(d.shared ? null : d.people[0] ?? null); setStage('pin');
       })
       .catch(fail);
   }, [fail]);
@@ -110,9 +108,9 @@ export function PhoneGate({ children }: { children: (phone: PhoneMode | null) =>
 
   const unlockWith = (value: string) => {
     const token = device();
-    if (!token || !who) return;
+    if (!token) return;
     setBusy(true); setMsg(null);
-    call<{ access_token: string; name: string }>('/unlock', { pin: value, userId: who.id }, `Device ${token}`)
+    call<{ access_token: string; name: string }>('/unlock', { pin: value }, `Device ${token}`)
       .then((d) => {
         setRegisterSessionToken(d.access_token, null);
         sessionStorage.setItem(SESSION_FLAG, '1');
@@ -201,21 +199,6 @@ export function PhoneGate({ children }: { children: (phone: PhoneMode | null) =>
     );
   }
 
-  if (stage === 'who') {
-    return (
-      <Phone title="ទិញ · Purchasing" sub="ចុចឈ្មោះរបស់អ្នក · tap your name">
-        {msg && <Card tone="red"><p className="font-semibold">{msg}</p></Card>}
-        {people.length === 0 && <Card><p>Nobody has Purchasing turned on yet. Ask the owner.</p></Card>}
-        <div className="grid grid-cols-2 gap-2">
-          {people.map((p) => (
-            <button key={p.id} type="button" onClick={() => { setWho(p); setPin(''); setMsg(null); setStage('pin'); }}
-              className="min-h-20 rounded-2xl bg-white px-3 text-xl font-bold active:scale-[0.99]">{p.name}</button>
-          ))}
-        </div>
-      </Phone>
-    );
-  }
-
   const press = (d: string) => {
     if (busy) return;
     const next = (pin + d).slice(0, 4);
@@ -223,7 +206,7 @@ export function PhoneGate({ children }: { children: (phone: PhoneMode | null) =>
     if (next.length === 4) unlockWith(next);
   };
   return (
-    <Phone title="ទិញ · Purchasing" sub={who ? `${who.name} · លេខសម្ងាត់ · PIN` : 'PIN'} onBack={shared ? () => { setMsg(null); setStage('who'); } : undefined}>
+    <Phone title="ទិញ · Purchasing" sub={who ? `${who.name} · លេខសម្ងាត់ · your PIN` : 'លេខសម្ងាត់ · type your PIN'}>
       {msg && <Card tone="red"><p className="font-semibold">{msg}</p></Card>}
       <p className="py-2 text-center text-3xl font-bold tracking-[0.5em]">{'•'.repeat(pin.length).padEnd(4, '·')}</p>
       <div className="grid grid-cols-3 gap-2">
