@@ -112,6 +112,22 @@ const COPY = {
   viewMoney: 'Money out',
   viewBank: 'Bank',
   viewBooks: 'Books',
+  pages: { bankrec: 'Bank reconciliation', sales: 'Sales check', payables: 'Payables', receivables: 'Receivables', reports: 'Reports', accounting: 'Accounting' } as Record<string, string>,
+  subs: { bank: 'Bank messages', deposits: 'Deposits', card: 'Card payouts', day: 'Day', week: 'Week', month: 'Month' } as Record<string, string>,
+  pl: {
+    title: 'Profit and loss',
+    sales: 'Sales', cost: 'Cost of food and drinks', expenses: 'Running costs', other: 'Other income and costs',
+    total: 'Total', gross: 'Gross profit', margin: (p: number) => `${p}% of sales`, net: 'Net profit',
+    about: (v: string, rate: string) => `about ${v} with riel at ${rate}`,
+    noCost: 'No purchases are recorded yet, so food and drink costs are missing and profit looks too high. Record purchases in the POS (Order & Receive) to fill it in.',
+    uncategorized: 'Some money is still uncategorized. Choose accounts under Accounting → Which account.',
+    loading: 'Adding up the month…',
+  },
+  rc: {
+    card: 'Card agent owes', cardNote: (fee: number) => `Card sales not paid out yet. The agent pays sales minus ${fee}%.`,
+    unpaid: 'Unpaid bills', noUnpaid: 'No unpaid bills.', noCard: 'Nothing waiting from the card agent.',
+    total: 'Owed to BackStreet', days: (n: number) => `${n} days`, age: (n: number) => (n === 0 ? 'today' : `${n} days ago`),
+  },
   bk: {
     balanced: 'Balanced',
     notBalanced: 'Does not balance',
@@ -134,7 +150,7 @@ const COPY = {
     vatIncluded: 'VAT-registered, menu prices include VAT',
     save: 'Save',
     saved: 'Saved.',
-    month: 'This month by account',
+    month: 'By account',
     showMonth: 'Show this month',
     monthTitle: (from: string, to: string, n: number) => `${from} – ${to} · ${n} days`,
     revenue: 'Sales',
@@ -1008,7 +1024,7 @@ interface BooksPage {
 }
 interface BooksMonthData { from: string; to: string; days: number; balanced: boolean; accounts: { code: string; name: string; type: string; toi: string | null; usd: number; khr: number }[]; totals: { revenueUsd: number; expenseUsd: number; expenseKhr: number } }
 
-function BooksView({ page, date, onPage }: { page: BooksPage; date: string; onPage: (p: BooksPage) => void }) {
+function BooksView({ page, date, period, onPage }: { page: BooksPage; date: string; period: 'day' | 'month'; onPage: (p: BooksPage) => void }) {
   const [groups, setGroups] = useState(page.settings.groups);
   const [kinds, setKinds] = useState(page.settings.kinds);
   const [vat, setVat] = useState(page.settings.vat);
@@ -1028,23 +1044,25 @@ function BooksView({ page, date, onPage }: { page: BooksPage; date: string; onPa
   const save = () => {
     setBusy(true); setNote(null);
     api.post('/office/books/settings', { groups, kinds, vat }, { params: { date } })
-      .then(({ data }) => { onPage(data); setNote(COPY.bk.saved); setMonth(null); })
+      .then(({ data }) => { onPage(data); setNote(COPY.bk.saved); })
       .catch((x) => setNote(errorText(x)))
       .finally(() => setBusy(false));
   };
-  const loadMonth = () => {
-    setBusy(true);
+  useEffect(() => {
+    if (period !== 'month') return;
+    let live = true;
     api.get('/office/books/month', { params: { date } })
-      .then(({ data }) => setMonth(data))
-      .catch((x) => setNote(errorText(x)))
-      .finally(() => setBusy(false));
-  };
+      .then(({ data }) => { if (live) setMonth(data); })
+      .catch((x) => { if (live) setNote(errorText(x)); });
+    return () => { live = false; };
+  }, [period, date, page]);
   const pill = (good: boolean, yes: string, no: string) => (
     <span className={`rounded-full px-3 py-1 text-sm font-semibold ${good ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800'}`}>{good ? '✓ ' : '! '}{good ? yes : no}</span>
   );
   const select = 'h-9 rounded-md border border-neutral-300 bg-white px-2 text-sm';
   return (
     <div className="space-y-3">
+      {period === 'day' && (<>
       <div className="flex flex-wrap items-center gap-2">
         {pill(ok, COPY.bk.balanced, COPY.bk.notBalanced)}
         {pill(d.checks.matchesDay, COPY.bk.matches, COPY.bk.notMatches)}
@@ -1126,11 +1144,14 @@ function BooksView({ page, date, onPage }: { page: BooksPage; date: string; onPa
         </div>
       </section>
 
+      </>)}
+
+      {period === 'month' && (
       <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
         <div className="flex flex-wrap items-baseline gap-3 border-b border-neutral-100 px-3 py-2">
           <h2 className="font-bold">{COPY.bk.month}</h2>
           {month && <span className="text-xs text-neutral-600">{COPY.bk.monthTitle(dayLabel(month.from), dayLabel(month.to), month.days)}</span>}
-          {!month && <button type="button" disabled={busy} onClick={loadMonth} className="ml-auto rounded-md border border-neutral-300 px-3 py-1 text-sm font-semibold disabled:opacity-40">{COPY.bk.showMonth}</button>}
+          {!month && <span className="ml-auto text-sm text-neutral-500">{COPY.loading}</span>}
           {month && <span className="ml-auto">{pill(month.balanced, COPY.bk.balanced, COPY.bk.notBalanced)}</span>}
         </div>
         {month && (['Revenue', 'Expense', 'other'] as const).map((grp) => {
@@ -1158,6 +1179,7 @@ function BooksView({ page, date, onPage }: { page: BooksPage; date: string; onPa
           );
         })}
       </section>
+      )}
 
       <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
         <div className="flex items-center border-b border-neutral-100 px-3 py-2">
@@ -1181,6 +1203,120 @@ function BooksView({ page, date, onPage }: { page: BooksPage; date: string; onPa
   );
 }
 
+interface PlData {
+  from: string; to: string; days: number; rate: number; balanced: boolean;
+  sections: { key: 'sales' | 'cost' | 'expenses' | 'other'; lines: { code: string; name: string; toi: string | null; usd: number; khr: number }[]; usd: number; khr: number }[];
+  grossProfitUsd: number; grossMarginPct: number | null; netUsd: number; netKhr: number; netAsUsd: number;
+}
+
+function money2(usdV: number, khr = 0): string {
+  if (!usdV && !khr) return usd(0);
+  const neg = usdV < 0 || (!usdV && khr < 0);
+  return `${neg ? '−' : ''}${both(Math.round(Math.abs(usdV) * 100), Math.abs(khr))}`;
+}
+
+function PlView({ data }: { data: PlData }) {
+  const sec = (k: PlData['sections'][number]['key']) => data.sections.find((x) => x.key === k);
+  const sales = sec('sales');
+  const cost = sec('cost');
+  const uncategorized = data.sections.some((x) => x.lines.some((l) => l.code === '49999' || l.code === '69999'));
+  const row = 'grid grid-cols-[4rem_1fr_3.5rem_13rem] gap-x-3 px-3 py-0.5';
+  const block = (k: PlData['sections'][number]['key'], title: string) => {
+    const x = sec(k);
+    if (!x || (x.lines.length === 0 && k !== 'cost')) return null;
+    return (
+      <div className="border-b border-neutral-100 py-1.5">
+        <p className="px-3 text-sm font-bold">{title}</p>
+        <ul className="text-sm">
+          {x.lines.map((l) => (
+            <li key={l.code} className={row}>
+              <span className="tabular-nums text-neutral-500">{l.code}</span>
+              <span className={l.code === '49999' || l.code === '69999' ? 'font-semibold text-amber-800' : ''}>{l.name}</span>
+              <span className="text-xs text-neutral-500">{l.toi ?? ''}</span>
+              <span className="text-right tabular-nums">{money2(l.usd, l.khr)}</span>
+            </li>
+          ))}
+          <li className={`${row} font-bold`}><span /><span>{COPY.pl.total}</span><span /><span className="text-right tabular-nums">{money2(x.usd, x.khr)}</span></li>
+        </ul>
+      </div>
+    );
+  };
+  return (
+    <div className="space-y-3">
+      {cost && cost.lines.length === 0 && <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">{COPY.pl.noCost}</p>}
+      {uncategorized && <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">{COPY.pl.uncategorized}</p>}
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <div className="flex flex-wrap items-baseline gap-3 border-b border-neutral-200 px-3 py-2">
+          <h2 className="font-bold">{COPY.pl.title}</h2>
+          <span className="text-xs text-neutral-600">{COPY.bk.monthTitle(dayLabel(data.from), dayLabel(data.to), data.days)}</span>
+        </div>
+        {block('sales', COPY.pl.sales)}
+        {block('cost', COPY.pl.cost)}
+        <div className={`${row} border-b border-neutral-200 py-1.5 font-bold`}>
+          <span /><span>{COPY.pl.gross}{data.grossMarginPct !== null && sales && sales.usd > 0 ? <span className="ml-2 text-xs font-normal text-neutral-600">{COPY.pl.margin(data.grossMarginPct)}</span> : null}</span><span />
+          <span className="text-right tabular-nums">{money2(data.grossProfitUsd)}</span>
+        </div>
+        {block('expenses', COPY.pl.expenses)}
+        {block('other', COPY.pl.other)}
+        <div className={`${row} py-2 text-base font-black`}>
+          <span /><span>{COPY.pl.net}</span><span />
+          <span className="text-right tabular-nums">{money2(data.netUsd, data.netKhr)}{data.netKhr !== 0 && <span className="block text-xs font-normal text-neutral-600">{COPY.pl.about(money2(data.netAsUsd), data.rate.toLocaleString('en-US'))}</span>}</span>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+interface ReceivablesData {
+  today: string;
+  card: { days: { date: string; usd: number }[]; usd: number; feePercent: number };
+  unpaid: { bills: { id: number; label: string; order: string | null; created: string; ageDays: number; usd: number }[]; usd: number };
+  totalUsd: number;
+}
+
+function ReceivablesView({ data }: { data: ReceivablesData }) {
+  const box = 'rounded-xl border px-3 py-2';
+  return (
+    <div className="space-y-3">
+      <section className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className={`${box} border-neutral-300 bg-white`}><p className="text-xs font-semibold text-neutral-600">{COPY.rc.total}</p><p className="text-lg font-bold tabular-nums">{money2(data.totalUsd)}</p></div>
+        <div className={`${box} border-blue-200 bg-blue-50/50`}><p className="text-xs font-semibold text-neutral-600">{COPY.rc.card}</p><p className="text-lg font-bold tabular-nums">{money2(data.card.usd)}</p></div>
+        <div className={`${box} border-amber-200 bg-amber-50/50`}><p className="text-xs font-semibold text-neutral-600">{COPY.rc.unpaid}</p><p className="text-lg font-bold tabular-nums">{money2(data.unpaid.usd)}</p></div>
+      </section>
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="flex flex-wrap items-baseline gap-x-3 border-b border-neutral-100 px-3 py-2 font-bold">{COPY.rc.card}<span className="text-xs font-normal text-neutral-600">{COPY.rc.cardNote(data.card.feePercent)}</span></h2>
+        {data.card.days.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.rc.noCard}</p>}
+        <ul className="grid grid-cols-2 gap-x-6 px-3 py-1.5 text-sm sm:grid-cols-4">
+          {data.card.days.map((d) => (
+            <li key={d.date} className="flex justify-between py-0.5"><span>{dayLabel(d.date)}</span><span className="tabular-nums">{money2(d.usd)}</span></li>
+          ))}
+        </ul>
+      </section>
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.rc.unpaid}</h2>
+        {data.unpaid.bills.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.rc.noUnpaid}</p>}
+        <ul className="divide-y divide-neutral-100 text-sm">
+          {data.unpaid.bills.map((b) => (
+            <li key={b.id} className="flex flex-wrap items-center gap-x-4 px-3 py-1.5">
+              <span className="min-w-32 flex-1 font-semibold">{b.label || b.order || b.id}{b.order && b.label ? <span className="ml-2 font-normal text-neutral-500">{b.order}</span> : null}</span>
+              <span className="text-neutral-600">{dayLabel(b.created)}</span>
+              <span className={b.ageDays > 7 ? 'font-semibold text-red-700' : 'text-neutral-600'}>{COPY.rc.age(b.ageDays)}</span>
+              <span className="w-24 text-right font-bold tabular-nums">{money2(b.usd)}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
+type OfficePageKey = 'bankrec' | 'sales' | 'payables' | 'receivables' | 'reports' | 'accounting';
+type View = 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl';
+const PAGES: OfficePageKey[] = ['bankrec', 'sales', 'payables', 'receivables', 'reports', 'accounting'];
+const PAGE_OF: Record<View, OfficePageKey> = { day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports' };
+const FIRST_VIEW: Record<OfficePageKey, View> = { bankrec: 'bank', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'pl', accounting: 'books' };
+const monthLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+
 export default function OfficePage() {
   const [today, setToday] = useState<string | null>(null);
   const [date, setDate] = useState<string | null>(null);
@@ -1188,8 +1324,30 @@ export default function OfficePage() {
   const [day, setDay] = useState<Day | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
-  const [view, setView] = useState<'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books'>('day');
+  const [view, setView] = useState<View>('bank');
   const [books, setBooks] = useState<BooksPage | null>(null);
+  const [booksPeriod, setBooksPeriod] = useState<'day' | 'month'>('day');
+  const [pl, setPl] = useState<PlData | null>(null);
+  const [recv, setRecv] = useState<ReceivablesData | null>(null);
+  const page = PAGE_OF[view];
+  const subs: { id: string; active: boolean; go: () => void }[] =
+    page === 'bankrec' ? (['bank', 'deposits', 'card'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
+      : page === 'sales' ? (['day', 'week'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
+        : page === 'accounting' ? (['day', 'month'] as const).map((v) => ({ id: v, active: booksPeriod === v, go: () => setBooksPeriod(v) }))
+          : [];
+  const bookMonth = (view === 'books' && booksPeriod === 'month') || view === 'pl';
+  const openPage = (pg: OfficePageKey) => setView(FIRST_VIEW[pg]);
+  const step = (n: number) => {
+    if (!date) return date;
+    if (view === 'week') return shiftDate(date, 7 * n);
+    if (bookMonth) {
+      const d = new Date(`${date.slice(0, 7)}-01T12:00:00Z`);
+      d.setUTCMonth(d.getUTCMonth() + n);
+      const first = d.toISOString().slice(0, 10);
+      return first > (today ?? first) ? (today ?? first) : first;
+    }
+    return shiftDate(date, n);
+  };
   const [money, setMoney] = useState<MoneyPage | null>(null);
   const [card, setCard] = useState<CardPage | null>(null);
   const [dep, setDep] = useState<DepositsPage | null>(null);
@@ -1222,6 +1380,22 @@ export default function OfficePage() {
       .catch((e) => { if (live) setError(errorText(e)); });
     return () => { live = false; };
   }, [date, tick, view]);
+  useEffect(() => {
+    if (!date || view !== 'pl') return;
+    let live = true;
+    api.get('/office/reports/pl', { params: { date } })
+      .then(({ data }) => { if (live) setPl(data); })
+      .catch((e) => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [date, tick, view]);
+  useEffect(() => {
+    if (view !== 'receivables') return;
+    let live = true;
+    api.get('/office/receivables')
+      .then(({ data }) => { if (live) setRecv(data); })
+      .catch((e) => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [tick, view]);
   useEffect(() => {
     if (!date || view !== 'books') return;
     let live = true;
@@ -1262,23 +1436,42 @@ export default function OfficePage() {
 
   const dayBtn = (active: boolean) => `h-9 rounded-lg px-3 text-sm font-semibold ${active ? 'bg-[#27995f] text-white' : 'border border-neutral-200 bg-white hover:bg-neutral-50'}`;
   return (
-    <main className="mx-auto max-w-6xl space-y-3 p-3 pb-10 sm:px-6 sm:py-4">
-      <nav className="flex flex-wrap items-center gap-2" aria-label={COPY.pickDate}>
-        <h1 className="mr-1 text-2xl font-bold tracking-tight">{COPY.title}</h1>
-        <div className="flex h-9 max-w-full overflow-x-auto rounded-lg border border-neutral-200 bg-white p-0.5" role="tablist">
-          {(['day', 'week', 'money', 'deposits', 'card', 'bank', 'books'] as const).map((v) => (
-            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
-              className={`shrink-0 whitespace-nowrap rounded-md px-2.5 text-sm font-semibold ${view === v ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{v === 'day' ? COPY.viewDay : v === 'week' ? COPY.viewWeek : v === 'money' ? COPY.viewMoney : v === 'deposits' ? COPY.viewDeposits : v === 'card' ? COPY.viewCard : v === 'bank' ? COPY.viewBank : COPY.viewBooks}</button>
+    <div className="mx-auto flex max-w-7xl gap-5 p-3 pb-10 sm:px-6 sm:py-4">
+      <aside className="hidden w-40 shrink-0 md:block">
+        <h1 className="px-2 pb-3 text-2xl font-bold tracking-tight">{COPY.title}</h1>
+        <nav className="space-y-0.5" aria-label={COPY.title}>
+          {PAGES.map((pg) => (
+            <button key={pg} type="button" aria-current={page === pg ? 'page' : undefined} onClick={() => openPage(pg)}
+              className={`block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold ${page === pg ? 'bg-neutral-900 text-white' : 'text-neutral-700 hover:bg-neutral-100'}`}>{COPY.pages[pg]}</button>
           ))}
-        </div>
-        {(view === 'day' || view === 'week' || view === 'money' || view === 'books') && (
+        </nav>
+        <Link href="/dashboard" className="mt-4 block rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm font-semibold">{COPY.pos}</Link>
+      </aside>
+    <main className="min-w-0 flex-1 space-y-3">
+      <div className="flex gap-1 overflow-x-auto md:hidden" role="tablist">
+        {PAGES.map((pg) => (
+          <button key={pg} type="button" role="tab" aria-selected={page === pg} onClick={() => openPage(pg)}
+            className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm font-semibold ${page === pg ? 'bg-neutral-900 text-white' : 'bg-white text-neutral-700'}`}>{COPY.pages[pg]}</button>
+        ))}
+      </div>
+      <nav className="flex flex-wrap items-center gap-2" aria-label={COPY.pickDate}>
+        <h2 className="mr-1 text-xl font-bold tracking-tight">{COPY.pages[page]}</h2>
+        {subs.length > 1 && (
+          <div className="flex h-9 rounded-lg border border-neutral-200 bg-white p-0.5" role="tablist">
+            {subs.map((sb) => (
+              <button key={sb.id} type="button" role="tab" aria-selected={sb.active} onClick={sb.go}
+                className={`whitespace-nowrap rounded-md px-3 text-sm font-semibold ${sb.active ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{COPY.subs[sb.id]}</button>
+            ))}
+          </div>
+        )}
+        {(view === 'day' || view === 'week' || view === 'money' || view === 'books' || view === 'pl') && (
           <>
         <button type="button" className={dayBtn(date === today)} onClick={() => setDate(today)}>{COPY.today}</button>
         {view === 'day' && <button type="button" className={dayBtn(date === shiftDate(today, -1))} onClick={() => setDate(shiftDate(today, -1))}>{COPY.yesterday}</button>}
         <div className="flex h-9 items-center rounded-lg border border-neutral-200 bg-white">
-          <button type="button" aria-label={view === 'week' ? COPY.prevWeek : 'Previous day'} className="flex size-9 items-center justify-center" onClick={() => setDate(shiftDate(date, view === 'week' ? -7 : -1))}><ChevronLeft className="size-5" /></button>
-          <span className="min-w-24 text-center text-sm font-bold">{view === 'week' && week ? COPY.weekLabel(dayLabel(week.start), dayLabel(week.end)) : dayLabel(date)}</span>
-          <button type="button" aria-label={view === 'week' ? COPY.nextWeek : 'Next day'} className="flex size-9 items-center justify-center disabled:opacity-30" disabled={view === 'week' ? (week ? week.end >= today : true) : date >= today} onClick={() => setDate(shiftDate(date, view === 'week' ? 7 : 1))}><ChevronRight className="size-5" /></button>
+          <button type="button" aria-label={view === 'week' ? COPY.prevWeek : 'Previous'} className="flex size-9 items-center justify-center" onClick={() => setDate(step(-1))}><ChevronLeft className="size-5" /></button>
+          <span className="min-w-24 text-center text-sm font-bold">{view === 'week' && week ? COPY.weekLabel(dayLabel(week.start), dayLabel(week.end)) : bookMonth ? monthLabel(date) : dayLabel(date)}</span>
+          <button type="button" aria-label={view === 'week' ? COPY.nextWeek : 'Next'} className="flex size-9 items-center justify-center disabled:opacity-30" disabled={view === 'week' ? (week ? week.end >= today : true) : bookMonth ? date.slice(0, 7) >= today.slice(0, 7) : date >= today} onClick={() => setDate(step(1))}><ChevronRight className="size-5" /></button>
         </div>
         <label className="flex h-9 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-2 text-sm">
           <CalendarDays className="size-5" aria-hidden />
@@ -1289,7 +1482,7 @@ export default function OfficePage() {
         <button type="button" aria-label={COPY.refresh} onClick={() => setTick((n) => n + 1)} className="ml-auto flex size-9 items-center justify-center rounded-lg border border-neutral-200 bg-white">
           <RefreshCw className={`size-5 ${loading ? 'animate-spin' : ''}`} />
         </button>
-        <Link href="/dashboard" className="flex h-9 items-center rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold">{COPY.pos}</Link>
+        <Link href="/dashboard" className="flex h-9 items-center rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold md:hidden">{COPY.pos}</Link>
       </nav>
 
       {error && <p className="rounded-xl bg-red-100 p-3 font-semibold text-red-800">{error}</p>}
@@ -1299,7 +1492,9 @@ export default function OfficePage() {
       {view === 'card' && card && <CardView page={card} onPage={setCard} />}
       {view === 'money' && money && <MoneyView page={money} date={date} onPage={setMoney} />}
       {view === 'bank' && <BankCheck />}
-      {view === 'books' && books && <BooksView page={books} date={date} onPage={setBooks} />}
+      {view === 'pl' && (pl && pl.from.slice(0, 7) === date.slice(0, 7) ? <PlView data={pl} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
+      {view === 'receivables' && recv && <ReceivablesView data={recv} />}
+      {view === 'books' && books && <BooksView page={books} date={date} period={booksPeriod} onPage={setBooks} />}
 
       {view === 'week' && week && <WeekTable week={week} onPick={(d) => { setDate(d); setView('day'); }} />}
 
@@ -1355,5 +1550,6 @@ export default function OfficePage() {
         );
       })()}
     </main>
+    </div>
   );
 }

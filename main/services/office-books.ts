@@ -291,3 +291,44 @@ export function booksMonth(date: string, today: string, db: Db = getDatabase()):
 }
 
 export function isSalesAccount(code: string): boolean { return SALES_ACCOUNTS.has(code); }
+
+export interface PlLine { code: string; name: string; toi: string | null; usd: number; khr: number }
+export interface PlSection { key: 'sales' | 'cost' | 'expenses' | 'other'; lines: PlLine[]; usd: number; khr: number }
+export interface ProfitAndLoss {
+  from: string; to: string; days: number; rate: number; balanced: boolean;
+  sections: PlSection[];
+  grossProfitUsd: number; grossMarginPct: number | null;
+  /** Net profit in dollars, riel spending shown apart and converted at the rate for `netAsUsd`. */
+  netUsd: number; netKhr: number; netAsUsd: number;
+}
+
+const COST_CODES = /^5/;
+const OTHER_CODES = new Set(['80000', '80500', '90000', '90500', '95000']);
+
+/** Profit and Loss for the month of `date`, from the books (revenue and expense accounts only). */
+export function profitAndLoss(date: string, today: string, db: Db = getDatabase()): ProfitAndLoss {
+  const m = booksMonth(date, today, db);
+  const rateRow = db.prepare("SELECT value FROM settings WHERE key = 'usd_khr_exchange_rate'").get() as { value?: string } | undefined;
+  const rate = Number(rateRow?.value) > 0 ? Number(rateRow?.value) : 4000;
+  const pick = (f: (a: BooksMonth['accounts'][number]) => boolean, key: PlSection['key']): PlSection => {
+    const lines = m.accounts.filter(f).map((a) => ({ code: a.code, name: a.name, toi: a.toi, usd: a.usd, khr: a.khr }));
+    return { key, lines, usd: r2(lines.reduce((s, l) => s + l.usd, 0)), khr: lines.reduce((s, l) => s + l.khr, 0) };
+  };
+  const sales = pick((a) => a.type === 'Revenue' && !OTHER_CODES.has(a.code), 'sales');
+  const cost = pick((a) => a.type === 'Expense' && COST_CODES.test(a.code) && a.code !== '50012', 'cost');
+  const expenses = pick((a) => a.type === 'Expense' && (!COST_CODES.test(a.code) || a.code === '50012') && !OTHER_CODES.has(a.code), 'expenses');
+  const other = pick((a) => OTHER_CODES.has(a.code), 'other');
+  // Other: income is positive, costs negative.
+  const otherUsd = r2(other.lines.reduce((s, l) => s + (ACCOUNT_BY_CODE.get(l.code)?.type === 'Revenue' ? l.usd : -l.usd), 0));
+  const otherKhr = other.lines.reduce((s, l) => s + (ACCOUNT_BY_CODE.get(l.code)?.type === 'Revenue' ? l.khr : -l.khr), 0);
+  const grossProfitUsd = r2(sales.usd - cost.usd);
+  const netUsd = r2(grossProfitUsd - expenses.usd + otherUsd);
+  const netKhr = sales.khr - cost.khr - expenses.khr + otherKhr;
+  return {
+    from: m.from, to: m.to, days: m.days, rate, balanced: m.balanced,
+    sections: [sales, cost, expenses, other],
+    grossProfitUsd,
+    grossMarginPct: sales.usd > 0 ? Math.round((grossProfitUsd / sales.usd) * 1000) / 10 : null,
+    netUsd, netKhr, netAsUsd: r2(netUsd + netKhr / rate),
+  };
+}
