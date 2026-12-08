@@ -58,7 +58,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /** Top-level menu groups (categories with no parent). */
 export function menuGroups(db: Db = getDatabase()): { id: string; name: string }[] {
-  return (db.prepare('SELECT id, name FROM categories WHERE parent_id IS NULL AND deleted_at IS NULL ORDER BY sort_order, name').all() as { id: string | number; name: string }[])
+  return (db.prepare('SELECT id, name FROM categories WHERE parent_id IS NULL AND deleted_at IS NULL AND COALESCE(is_active, 1) = 1 ORDER BY sort_order, name').all() as { id: string | number; name: string }[])
     .map((g) => ({ id: String(g.id), name: g.name }));
 }
 

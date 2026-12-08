@@ -1019,7 +1019,11 @@ function BooksView({ page, date, onPage }: { page: BooksPage; date: string; onPa
   const d = page.day;
   const ok = d.checks.balancedUsd && d.checks.balancedKhr;
   const name = (code: string) => page.accounts.find((x) => x.code === code)?.name ?? code;
-  const money = (usdV: number, khr: number) => (usdV || khr ? both(Math.round(usdV * 100), khr) : '');
+  const money = (usdV: number, khr: number) => {
+    if (!usdV && !khr) return '';
+    const neg = usdV < 0 || (!usdV && khr < 0);
+    return `${neg ? '−' : ''}${both(Math.round(Math.abs(usdV) * 100), Math.abs(khr))}`;
+  };
   const options = (types: string[]) => page.accounts.filter((x) => !x.heading && types.includes(x.type));
   const save = () => {
     setBusy(true); setNote(null);
@@ -1087,9 +1091,9 @@ function BooksView({ page, date, onPage }: { page: BooksPage; date: string; onPa
           <div className="space-y-1.5">
             <h3 className="text-sm font-bold">{COPY.bk.groups}</h3>
             {page.groups.map((g) => (
-              <label key={g.id} className="flex items-center justify-between gap-2 text-sm">
-                <span className="truncate">{g.name}</span>
-                <select className={select} value={groups[g.id] ?? '49999'} onChange={(x) => setGroups({ ...groups, [g.id]: x.target.value })}>
+              <label key={g.id} className="flex items-center gap-2 text-sm">
+                <span className="w-24 shrink-0 truncate">{g.name}</span>
+                <select className={`${select} min-w-0 flex-1`} value={groups[g.id] ?? '49999'} onChange={(x) => setGroups({ ...groups, [g.id]: x.target.value })}>
                   {options(['Revenue']).map((o) => <option key={o.code} value={o.code}>{o.code} {o.name}</option>)}
                 </select>
               </label>
@@ -1098,9 +1102,9 @@ function BooksView({ page, date, onPage }: { page: BooksPage; date: string; onPa
           <div className="space-y-1.5">
             <h3 className="text-sm font-bold">{COPY.bk.kinds}</h3>
             {Object.keys(kinds).map((k) => (
-              <label key={k} className="flex items-center justify-between gap-2 text-sm">
-                <span className="truncate">{COPY.bk.kindNames[k] ?? k}</span>
-                <select className={select} value={kinds[k]} onChange={(x) => setKinds({ ...kinds, [k]: x.target.value })}>
+              <label key={k} className="flex flex-wrap items-center gap-x-2 text-sm">
+                <span className="w-full">{COPY.bk.kindNames[k] ?? k}</span>
+                <select className={`${select} min-w-0 flex-1`} value={kinds[k]} onChange={(x) => setKinds({ ...kinds, [k]: x.target.value })}>
                   {options(['Expense', 'Asset']).map((o) => <option key={o.code} value={o.code}>{o.code} {o.name}</option>)}
                 </select>
               </label>
@@ -1143,6 +1147,12 @@ function BooksView({ page, date, onPage }: { page: BooksPage; date: string; onPa
                     <span className="text-right tabular-nums">{money(x.usd, x.khr)}</span>
                   </li>
                 ))}
+                {grp !== 'other' && (
+                  <li className="grid grid-cols-[4rem_1fr_3.5rem_9rem] gap-x-3 px-3 pt-1 font-bold">
+                    <span /><span>{COPY.bk.total}</span><span />
+                    <span className="text-right tabular-nums">{grp === 'Revenue' ? money(month.totals.revenueUsd, 0) : money(month.totals.expenseUsd, month.totals.expenseKhr)}</span>
+                  </li>
+                )}
               </ul>
             </div>
           );
@@ -1264,7 +1274,7 @@ export default function OfficePage() {
         {(view === 'day' || view === 'week' || view === 'money' || view === 'books') && (
           <>
         <button type="button" className={dayBtn(date === today)} onClick={() => setDate(today)}>{COPY.today}</button>
-        <button type="button" className={dayBtn(date === shiftDate(today, -1))} onClick={() => setDate(shiftDate(today, -1))}>{COPY.yesterday}</button>
+        {view === 'day' && <button type="button" className={dayBtn(date === shiftDate(today, -1))} onClick={() => setDate(shiftDate(today, -1))}>{COPY.yesterday}</button>}
         <div className="flex h-9 items-center rounded-lg border border-neutral-200 bg-white">
           <button type="button" aria-label={view === 'week' ? COPY.prevWeek : 'Previous day'} className="flex size-9 items-center justify-center" onClick={() => setDate(shiftDate(date, view === 'week' ? -7 : -1))}><ChevronLeft className="size-5" /></button>
           <span className="min-w-24 text-center text-sm font-bold">{view === 'week' && week ? COPY.weekLabel(dayLabel(week.start), dayLabel(week.end)) : dayLabel(date)}</span>
