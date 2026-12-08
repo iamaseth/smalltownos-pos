@@ -4,6 +4,7 @@ import { hasPermission, requireAnyPermission, requirePermission } from '../servi
 import { storeCashPhoto } from './cash-handover';
 import { PurchasingAiError, purchasingAiReady, understandSpoken } from '../services/purchasing-ai';
 import { createVendorLink, vendorLinkStatus } from '../services/vendor-order-link';
+import { addLines, areaList, areaOf, isArea, managerList, markDone, moveLine, resolveLine, sendList, setAreaOf, setLineQuantity, type Area } from '../services/purchase-list';
 import {
   PurchasingError,
   addVendorItems,
@@ -85,6 +86,7 @@ router.get('/me', anyPurchasing, handle((req, res) => {
     can_order: hasPermission(me, 'purchasing.order'),
     can_receive: hasPermission(me, 'purchasing.receive'),
     can_manage_vendors: hasPermission(me, 'purchasing.vendors.manage'),
+    list_area: areaOf(me),
     ai: purchasingAiReady(),
     till: till(req),
   });
@@ -206,6 +208,67 @@ router.get('/vendors/:id/items', anyPurchasing, handle((req, res) => {
 
 router.post('/vendors/:id/items', requirePermission('purchasing.vendors.manage'), handle((req, res) => {
   res.json({ added: addVendorItems(getDatabase(), String(req.params.id), req.body || {}) });
+}));
+
+/* ── the day's list: kitchen / bar add and change, the manager tidies and sends ── */
+
+const listStaff = requirePermission('purchasing.order');
+const listManager = requirePermission('purchasing.vendors.manage');
+
+/** Staff work on their own area; a manager may pick either. */
+function listArea(req: Request, asked: unknown): Area {
+  const me = userId(req);
+  if (isArea(asked) && hasPermission(me, 'purchasing.vendors.manage')) return asked;
+  const own = areaOf(me);
+  if (!own) throw new PurchasingError(409, 'Choose kitchen or bar first', 'choose_area');
+  return own;
+}
+
+router.get('/list', listStaff, handle((req, res) => {
+  const me = userId(req);
+  if (!isArea(req.query.area) && !areaOf(me)) { res.json({ needs_area: true }); return; }
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(areaList(getDatabase(), listArea(req, req.query.area), me));
+}));
+
+router.post('/list/area', listStaff, handle((req, res) => {
+  res.json({ area: setAreaOf(userId(req), req.body?.area) });
+}));
+
+router.post('/list/lines', listStaff, handle((req, res) => {
+  const area = listArea(req, req.body?.area);
+  addLines(getDatabase(), area, req.body?.lines, userId(req));
+  res.json(areaList(getDatabase(), area, userId(req)));
+}));
+
+router.put('/list/lines/:id', listStaff, handle((req, res) => {
+  const me = userId(req);
+  const manager = hasPermission(me, 'purchasing.vendors.manage');
+  setLineQuantity(getDatabase(), req.params.id, req.body?.quantity, me, manager ? null : listArea(req, undefined));
+  res.json({ ok: true });
+}));
+
+router.post('/list/done', listStaff, handle((req, res) => {
+  markDone(getDatabase(), listArea(req, req.body?.area), userId(req));
+  res.json({ ok: true });
+}));
+
+router.get('/list/all', listManager, handle((_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(managerList(getDatabase()));
+}));
+
+router.post('/list/lines/:id/resolve', listManager, handle((req, res) => {
+  res.json(resolveLine(getDatabase(), req.params.id, req.body || {}, userId(req)));
+}));
+
+router.post('/list/lines/:id/move', listManager, handle((req, res) => {
+  moveLine(getDatabase(), req.params.id, req.body?.vendor, req.body?.always === true, userId(req));
+  res.json({ ok: true });
+}));
+
+router.post('/list/send', listManager, handle((req, res) => {
+  res.json(sendList(getDatabase(), userId(req)));
 }));
 
 export const purchasingRoutes = router;

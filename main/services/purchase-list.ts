@@ -1,0 +1,417 @@
+/**
+ * BackStreet purchase list: one shared list per business day, with a simple view for each job.
+ *
+ * - The register fills the kitchen's and the bar's part from what sold (first time each area opens the day).
+ * - Kitchen / bar staff change amounts (0 takes a line off), add by voice or by name, and tap Done.
+ * - A word nobody knows yet stays as words (supply_id NULL). Only a manager turns it into an ingredient:
+ *   "This is…" links it to one we have, "Make it a new item" creates one after a look-alike check.
+ *   Nothing is linked or created on its own, so no duplicate ingredients.
+ * - The manager can move a line to another vendor, for this list only or from now on.
+ * - Send makes one draft order per vendor (plus one Market list for the rest), using the orders that
+ *   already exist, so the vendor link, receiving and bills work as before. Sent lines are locked.
+ */
+import { getDatabase, getSettingValue, localDateInTimezone, now, tenantBusinessDayStartTime, upsertSettings, withTxn } from '../db';
+import { resolveRegionalSnapshot } from '../countries';
+import { createSupply, getSupply, type SupplyRecord } from './supplies';
+import { convertQuantity, isSupplyUnit, roundQuantity } from './units';
+import { photoUrl, photoVersions } from './item-photos';
+import { createPurchaseOrder, MARKET_VENDOR_NAME, PurchasingError, rememberWord, suggestFromSales } from './purchasing';
+import { namesLookAlike, normalizeName } from '../../shared/purchasing';
+
+type Db = ReturnType<typeof getDatabase>;
+export type Area = 'kitchen' | 'bar';
+
+const PEOPLE_KEY = 'purchase_list_people';
+const CUTOFF_KEY = 'purchase_list_cutoff';
+const DEFAULT_CUTOFF = '15:00';
+const MAX_ADD = 50;
+const MARKET = 'market';
+const LINE_UNITS = ['each', 'g', 'kg', 'ml', 'l', 'pack'];
+
+export function isArea(value: unknown): value is Area {
+  return value === 'kitchen' || value === 'bar';
+}
+
+/* ── who is kitchen and who is bar (kept on the server: phones forget) ── */
+
+function people(): Record<string, Area> {
+  try {
+    const parsed = JSON.parse(getSettingValue(PEOPLE_KEY) || '{}');
+    if (!parsed || typeof parsed !== 'object') return {};
+    return Object.fromEntries(Object.entries(parsed).filter(([, v]) => isArea(v))) as Record<string, Area>;
+  } catch {
+    return {};
+  }
+}
+
+export function areaOf(userId: string): Area | null {
+  return people()[userId] ?? null;
+}
+
+export function setAreaOf(userId: string, area: unknown): Area {
+  if (!isArea(area)) throw new PurchasingError(400, 'Choose kitchen or bar');
+  const next = { ...people(), [userId]: area };
+  upsertSettings({ [PEOPLE_KEY]: JSON.stringify(next) });
+  return area;
+}
+
+export function cutoffTime(): string {
+  const value = (getSettingValue(CUTOFF_KEY) || '').trim();
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : DEFAULT_CUTOFF;
+}
+
+/* ── the day's list ───────────────────────────────────────────────────── */
+
+export function businessToday(db: Db): string {
+  let tz = 'Asia/Phnom_Penh';
+  try {
+    tz = resolveRegionalSnapshot({
+      country: getSettingValue('country') ?? undefined,
+      currency: getSettingValue('currency') ?? undefined,
+      timezone: getSettingValue('timezone') ?? undefined,
+    }).timezone || tz;
+  } catch { /* Cambodia */ }
+  const date = localDateInTimezone(new Date(), tz, tenantBusinessDayStartTime(db));
+  return date;
+}
+
+const stepOf = (unit: string) => (unit === 'g' || unit === 'ml' ? 100 : unit === 'kg' || unit === 'l' ? 0.5 : 1);
+const orderUnitOf = (baseUnit: string) => (baseUnit === 'g' ? 'kg' : baseUnit === 'ml' ? 'l' : baseUnit);
+
+function listId(db: Db, date: string): number {
+  const found = db.prepare('SELECT id FROM purchase_lists WHERE list_date = ?').get(date) as { id: number } | undefined;
+  if (found) return found.id;
+  return Number(db.prepare('INSERT INTO purchase_lists (list_date, created_at) VALUES (?, ?)').run(date, now()).lastInsertRowid);
+}
+
+function areaRow(db: Db, id: number, area: Area) {
+  db.prepare('INSERT OR IGNORE INTO purchase_list_areas (list_id, area) VALUES (?, ?)').run(id, area);
+  return db.prepare('SELECT seeded_at, done_at, done_by FROM purchase_list_areas WHERE list_id = ? AND area = ?').get(id, area) as
+    { seeded_at: string | null; done_at: string | null; done_by: string | null };
+}
+
+/**
+ * First open of the day: what the menu used, from the register's sales (one day's worth). Only things used
+ * at least half a step a day (¼ kg, ¼ l, half a piece): a pinch of pepper a day is not bought every morning,
+ * and a long list is hard to read. Anything else is added by voice when it runs out.
+ */
+function seed(db: Db, id: number, area: Area, actorUserId: string): void {
+  const suggested = suggestFromSales(db, { days: 7, cover: 1, area }).items
+    .filter((s) => (s.area === area || s.area === 'both') && s.per_day >= stepOf(s.order_unit) / 2);
+  const at = now();
+  const insert = db.prepare(`
+    INSERT INTO purchase_list_lines (list_id, area, supply_id, quantity, unit, source, added_by, updated_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, 'pos', NULL, NULL, ?, ?)
+  `);
+  for (const s of suggested) insert.run(id, area, s.supply_id, s.suggested, s.order_unit, at, at);
+  db.prepare('UPDATE purchase_list_areas SET seeded_at = ? WHERE list_id = ? AND area = ?').run(at, id, area);
+  void actorUserId;
+}
+
+export interface ListLine {
+  id: number; area: Area; supply_id: string | null; name: string; name_km: string | null; said: string | null; is_new: boolean;
+  quantity: number; unit: string; step: number; source: 'pos' | 'staff'; photo: string | null; sent: boolean;
+  added_by_name: string | null; vendor_key: string; vendor_name: string; vendor_choice: string | null; usual_vendor_name: string | null;
+}
+
+
+function readLines(db: Db, id: number, area: Area | null): ListLine[] {
+  const rows = db.prepare(`
+    SELECT l.*, s.name, s.name_km, s.vendor_id AS usual_vendor_id, v.name AS usual_vendor_name,
+      cv.name AS chosen_vendor_name, u.name AS added_by_name
+    FROM purchase_list_lines l
+    LEFT JOIN supplies s ON s.id = l.supply_id
+    LEFT JOIN vendors v ON v.id = s.vendor_id AND v.deleted_at IS NULL
+    LEFT JOIN vendors cv ON cv.id = l.vendor_choice AND cv.deleted_at IS NULL
+    LEFT JOIN users u ON u.id = l.added_by
+    WHERE l.list_id = ? AND l.removed_at IS NULL ${area ? 'AND l.area = ?' : ''}
+    ORDER BY l.supply_id IS NOT NULL, l.source = 'pos', COALESCE(s.name, l.said) COLLATE NOCASE
+  `).all(...(area ? [id, area] : [id])) as Array<Record<string, unknown>>;
+  const photos = photoVersions(db, 'supply');
+  return rows.map((r) => {
+    const supplyId = (r.supply_id as string | null) ?? null;
+    const choice = (r.vendor_choice as string | null) ?? null;
+    const usualId = (r.usual_vendor_id as string | null) ?? null;
+    const usualName = (r.usual_vendor_name as string | null) ?? null;
+    const usualIsMarket = !usualId || !usualName || usualName.trim().toLowerCase() === MARKET_VENDOR_NAME.toLowerCase();
+    let vendorKey: string; let vendorName: string;
+    if (choice === MARKET) { vendorKey = MARKET; vendorName = MARKET_VENDOR_NAME; }
+    else if (choice && r.chosen_vendor_name) { vendorKey = choice; vendorName = String(r.chosen_vendor_name); }
+    else if (!usualIsMarket) { vendorKey = usualId as string; vendorName = usualName as string; }
+    else { vendorKey = MARKET; vendorName = MARKET_VENDOR_NAME; }
+    const unit = String(r.unit);
+    return {
+      id: Number(r.id), area: r.area as Area, supply_id: supplyId,
+      name: (r.name as string | null) ?? String(r.said ?? ''), name_km: (r.name_km as string | null) ?? null,
+      said: (r.said as string | null) ?? null, is_new: supplyId === null,
+      quantity: Number(r.quantity), unit, step: stepOf(unit), source: r.source as 'pos' | 'staff',
+      photo: supplyId ? photoUrl('supply', supplyId, photos.get(supplyId)) : null,
+      sent: r.order_id !== null && r.order_id !== undefined,
+      added_by_name: (r.added_by_name as string | null) ?? null,
+      vendor_key: vendorKey, vendor_name: vendorName, vendor_choice: choice, usual_vendor_name: usualIsMarket ? null : usualName,
+    };
+  });
+}
+
+/** The kitchen's (or bar's) screen: their lines only. Fills from the register the first time each day. */
+export function areaList(db: Db, area: unknown, actorUserId: string) {
+  if (!isArea(area)) throw new PurchasingError(400, 'Choose kitchen or bar');
+  const date = businessToday(db);
+  const id = withTxn(() => {
+    const listIdValue = listId(db, date);
+    const row = areaRow(db, listIdValue, area);
+    if (!row.seeded_at) seed(db, listIdValue, area, actorUserId);
+    return listIdValue;
+  });
+  const row = areaRow(db, id, area);
+  const doneBy = row.done_by ? (db.prepare('SELECT name FROM users WHERE id = ?').get(row.done_by) as { name: string } | undefined)?.name ?? null : null;
+  return { date, area, cutoff: cutoffTime(), done_at: row.done_at, done_by_name: doneBy, lines: readLines(db, id, area) };
+}
+
+function loadLine(db: Db, lineId: unknown) {
+  const id = Number(lineId);
+  if (!Number.isInteger(id) || id <= 0) throw new PurchasingError(400, 'Line not found');
+  const line = db.prepare('SELECT * FROM purchase_list_lines WHERE id = ? AND removed_at IS NULL').get(id) as
+    { id: number; list_id: number; area: Area; supply_id: string | null; said: string | null; quantity: number; unit: string; order_id: number | null; added_by: string | null } | undefined;
+  if (!line) throw new PurchasingError(404, 'This line is no longer on the list');
+  return line;
+}
+
+function quantityOf(value: unknown): number {
+  const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  if (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > 100_000) throw new PurchasingError(400, 'Amount must be 0 or more');
+  return roundQuantity(n);
+}
+
+/** − / + on a line. 0 takes it off the list. A line already sent to a vendor cannot change here. */
+export function setLineQuantity(db: Db, lineId: unknown, quantity: unknown, actorUserId: string, area: Area | null) {
+  const amount = quantityOf(quantity);
+  withTxn(() => {
+    const line = loadLine(db, lineId);
+    if (area && line.area !== area) throw new PurchasingError(403, 'This line belongs to another list');
+    if (line.order_id) throw new PurchasingError(409, 'Already sent to the vendor');
+    const at = now();
+    if (amount === 0) db.prepare('UPDATE purchase_list_lines SET removed_at = ?, updated_by = ?, updated_at = ? WHERE id = ?').run(at, actorUserId, at, line.id);
+    else db.prepare('UPDATE purchase_list_lines SET quantity = ?, updated_by = ?, updated_at = ? WHERE id = ?').run(amount, actorUserId, at, line.id);
+  });
+}
+
+function fitUnit(unit: unknown, supply: SupplyRecord | null): string {
+  const raw = typeof unit === 'string' ? unit.trim().toLowerCase() : '';
+  if (!supply) return LINE_UNITS.includes(raw) ? raw : 'each';
+  if (raw === 'pack' && supply.pack_size) return 'pack';
+  if (raw && isSupplyUnit(raw)) {
+    try { convertQuantity(1, raw, supply.base_unit); return raw; } catch { /* other family */ }
+  }
+  return orderUnitOf(supply.base_unit);
+}
+
+/** Merges into an unsent line for the same ingredient in the same area, so the list never shows it twice. */
+function addOne(db: Db, id: number, area: Area, supply: SupplyRecord | null, said: string | null, quantity: number, unit: string, actorUserId: string): void {
+  const at = now();
+  if (supply) {
+    const same = db.prepare(`
+      SELECT id, quantity, unit FROM purchase_list_lines
+      WHERE list_id = ? AND area = ? AND supply_id = ? AND removed_at IS NULL AND order_id IS NULL ORDER BY id LIMIT 1
+    `).get(id, area, supply.id) as { id: number; quantity: number; unit: string } | undefined;
+    if (same) {
+      let extra = quantity;
+      try { extra = same.unit === unit ? quantity : convertQuantity(quantity, unit, same.unit); } catch { extra = NaN; }
+      if (Number.isFinite(extra)) {
+        db.prepare('UPDATE purchase_list_lines SET quantity = ?, updated_by = ?, updated_at = ? WHERE id = ?')
+          .run(roundQuantity(same.quantity + extra), actorUserId, at, same.id);
+        return;
+      }
+    }
+  }
+  db.prepare(`
+    INSERT INTO purchase_list_lines (list_id, area, supply_id, said, quantity, unit, source, added_by, updated_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'staff', ?, ?, ?, ?)
+  `).run(id, area, supply?.id ?? null, supply ? null : said, quantity, unit, actorUserId, actorUserId, at, at);
+}
+
+function saidText(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const t = value.normalize('NFC').trim().replace(/\s+/g, ' ');
+  if (!t) return null;
+  if (t.length > 120) throw new PurchasingError(400, 'That is too long for one item');
+  return t;
+}
+
+/**
+ * Adds lines (voice or picked by name). An ingredient we have: by supply_id. Words we do not know yet:
+ * kept as `said` for a manager; no ingredient is created here.
+ */
+export function addLines(db: Db, area: unknown, input: unknown, actorUserId: string) {
+  if (!isArea(area)) throw new PurchasingError(400, 'Choose kitchen or bar');
+  if (!Array.isArray(input) || input.length === 0) throw new PurchasingError(400, 'Nothing to add');
+  if (input.length > MAX_ADD) throw new PurchasingError(400, `At most ${MAX_ADD} at a time`);
+  const date = businessToday(db);
+  withTxn(() => {
+    const id = listId(db, date);
+    areaRow(db, id, area);
+    for (const raw of input as Array<Record<string, unknown>>) {
+      const quantity = quantityOf(raw?.quantity ?? 1) || 1;
+      if (raw?.supply_id) {
+        let supply: SupplyRecord;
+        try { supply = getSupply(db, String(raw.supply_id)); } catch { throw new PurchasingError(400, 'Item not found'); }
+        addOne(db, id, area, supply, null, quantity, fitUnit(raw.unit, supply), actorUserId);
+      } else {
+        const said = saidText(raw?.said);
+        if (!said) throw new PurchasingError(400, 'Say or type the item');
+        addOne(db, id, area, null, said, quantity, fitUnit(raw.unit, null), actorUserId);
+      }
+    }
+    db.prepare('UPDATE purchase_list_areas SET done_at = NULL, done_by = NULL WHERE list_id = ? AND area = ?').run(id, area);
+  });
+}
+
+export function markDone(db: Db, area: unknown, actorUserId: string) {
+  if (!isArea(area)) throw new PurchasingError(400, 'Choose kitchen or bar');
+  const id = listId(db, businessToday(db));
+  areaRow(db, id, area);
+  db.prepare('UPDATE purchase_list_areas SET done_at = ?, done_by = ? WHERE list_id = ? AND area = ?').run(now(), actorUserId, id, area);
+}
+
+/* ── the manager's view ───────────────────────────────────────────────── */
+
+export function managerList(db: Db) {
+  const date = businessToday(db);
+  const id = withTxn(() => listId(db, date));
+  const areas = (['kitchen', 'bar'] as Area[]).map((area) => {
+    const row = db.prepare(`
+      SELECT a.seeded_at, a.done_at, u.name AS done_by_name FROM purchase_list_areas a LEFT JOIN users u ON u.id = a.done_by
+      WHERE a.list_id = ? AND a.area = ?
+    `).get(id, area) as { seeded_at: string | null; done_at: string | null; done_by_name: string | null } | undefined;
+    return { area, opened: Boolean(row?.seeded_at), done_at: row?.done_at ?? null, done_by_name: row?.done_by_name ?? null };
+  });
+  const lines = readLines(db, id, null);
+  const toSend = lines.filter((l) => !l.sent);
+  const groups = new Map<string, { key: string; name: string; lines: ListLine[] }>();
+  for (const line of toSend) {
+    const key = line.is_new ? 'new' : line.vendor_key;
+    const name = line.is_new ? 'New words to tidy' : line.vendor_name;
+    if (!groups.has(key)) groups.set(key, { key, name, lines: [] });
+    groups.get(key)!.lines.push(line);
+  }
+  const ordered = [...groups.values()].sort((a, b) => (a.key === 'new' ? -1 : b.key === 'new' ? 1 : a.key === MARKET ? 1 : b.key === MARKET ? -1 : a.name.localeCompare(b.name)));
+  const sentOrders = db.prepare(`
+    SELECT DISTINCT o.id, o.number, COALESCE(o.vendor_name, ?) AS vendor_name, o.status
+    FROM purchase_list_lines l JOIN purchase_orders o ON o.id = l.order_id WHERE l.list_id = ? ORDER BY o.id
+  `).all(MARKET_VENDOR_NAME, id);
+  return {
+    date, cutoff: cutoffTime(), areas, groups: ordered,
+    to_send: toSend.length, new_count: toSend.filter((l) => l.is_new).length, sent_orders: sentOrders,
+  };
+}
+
+/** "This is…" (an ingredient we have) or "Make it a new item". Remembers the word for next time. */
+export function resolveLine(db: Db, lineId: unknown, input: { supply_id?: unknown; new_item?: { name?: unknown; name_km?: unknown; unit?: unknown; confirm?: unknown } | null }, actorUserId: string) {
+  return withTxn(() => {
+    const line = loadLine(db, lineId);
+    if (line.supply_id) throw new PurchasingError(409, 'This line already has an item');
+    if (line.order_id) throw new PurchasingError(409, 'Already sent to the vendor');
+    let supply: SupplyRecord;
+    if (input.supply_id) {
+      try { supply = getSupply(db, String(input.supply_id)); } catch { throw new PurchasingError(400, 'Item not found'); }
+    } else if (input.new_item) {
+      const name = saidText(input.new_item.name);
+      if (!name) throw new PurchasingError(400, 'Name the new item in English');
+      const nameKm = saidText(input.new_item.name_km);
+      const unit = input.new_item.unit;
+      if (!isSupplyUnit(unit)) throw new PurchasingError(400, 'Choose kg, g, l, ml or each');
+      const all = db.prepare('SELECT id, name, name_km FROM supplies WHERE deleted_at IS NULL').all() as Array<{ id: string; name: string; name_km: string | null }>;
+      const exact = all.find((s) => normalizeName(s.name) === normalizeName(name) || (nameKm && s.name_km && normalizeName(s.name_km) === normalizeName(nameKm)));
+      if (exact) throw new PurchasingError(409, `We already have “${exact.name}”. Use “This is…” instead.`, 'exists', { matches: [{ id: exact.id, name: exact.name, name_km: exact.name_km }] });
+      const alike = all.filter((s) => namesLookAlike(s.name, name) || (nameKm && s.name_km && namesLookAlike(s.name_km, nameKm))).slice(0, 5);
+      if (alike.length && input.new_item.confirm !== true) {
+        throw new PurchasingError(409, 'These look the same. Is it one of them?', 'looks_like', { matches: alike });
+      }
+      supply = createSupply(db, { name, nameKm, baseUnit: unit, actorUserId } as Parameters<typeof createSupply>[1]);
+    } else {
+      throw new PurchasingError(400, 'Pick the item, or make a new one');
+    }
+    const unit = fitUnit(line.unit, supply);
+    let quantity = line.quantity;
+    if (unit !== line.unit) {
+      try { quantity = roundQuantity(convertQuantity(line.quantity, line.unit, unit)); } catch { quantity = line.quantity; }
+    }
+    const at = now();
+    const same = db.prepare(`
+      SELECT id, quantity FROM purchase_list_lines
+      WHERE list_id = ? AND area = ? AND supply_id = ? AND unit = ? AND removed_at IS NULL AND order_id IS NULL AND id <> ? LIMIT 1
+    `).get(line.list_id, line.area, supply.id, unit, line.id) as { id: number; quantity: number } | undefined;
+    if (same) {
+      db.prepare('UPDATE purchase_list_lines SET quantity = ?, updated_by = ?, updated_at = ? WHERE id = ?').run(roundQuantity(same.quantity + quantity), actorUserId, at, same.id);
+      db.prepare('UPDATE purchase_list_lines SET removed_at = ?, updated_by = ?, updated_at = ? WHERE id = ?').run(at, actorUserId, at, line.id);
+    } else {
+      db.prepare('UPDATE purchase_list_lines SET supply_id = ?, unit = ?, quantity = ?, updated_by = ?, updated_at = ? WHERE id = ?')
+        .run(supply.id, unit, quantity, actorUserId, at, line.id);
+    }
+    if (line.said && normalizeName(line.said).length <= 80) rememberWord(db, line.said, supply.id, line.added_by || actorUserId);
+    return { supply_id: supply.id, name: supply.name };
+  });
+}
+
+/** Another vendor for this line: only this list, or from now on (the item's usual vendor). */
+export function moveLine(db: Db, lineId: unknown, vendor: unknown, always: unknown, actorUserId: string) {
+  withTxn(() => {
+    const line = loadLine(db, lineId);
+    if (line.order_id) throw new PurchasingError(409, 'Already sent to the vendor');
+    let target: string;
+    if (vendor === MARKET) target = MARKET;
+    else {
+      const row = db.prepare('SELECT id FROM vendors WHERE id = ? AND deleted_at IS NULL').get(String(vendor ?? '')) as { id: string } | undefined;
+      if (!row) throw new PurchasingError(400, 'Vendor not found');
+      target = row.id;
+    }
+    const at = now();
+    if (always === true) {
+      if (!line.supply_id) throw new PurchasingError(409, 'Tidy the new word first');
+      db.prepare('UPDATE supplies SET vendor_id = ?, updated_at = ? WHERE id = ?').run(target === MARKET ? null : target, at, line.supply_id);
+      db.prepare(`UPDATE purchase_list_lines SET vendor_choice = NULL, updated_by = ?, updated_at = ?
+        WHERE list_id = ? AND supply_id = ? AND order_id IS NULL AND removed_at IS NULL`).run(actorUserId, at, line.list_id, line.supply_id);
+    } else {
+      db.prepare('UPDATE purchase_list_lines SET vendor_choice = ?, updated_by = ?, updated_at = ? WHERE id = ?').run(target, actorUserId, at, line.id);
+    }
+  });
+}
+
+/** One draft order per vendor, and one Market list. New words must be tidied first. */
+export function sendList(db: Db, actorUserId: string) {
+  return withTxn(() => {
+    const date = businessToday(db);
+    const id = listId(db, date);
+    const lines = readLines(db, id, null).filter((l) => !l.sent);
+    if (lines.length === 0) throw new PurchasingError(400, 'Nothing new to send');
+    const unknown = lines.filter((l) => l.is_new);
+    if (unknown.length) throw new PurchasingError(409, `Tidy the new words first: ${unknown.map((l) => l.name).slice(0, 5).join(', ')}`);
+    const byVendor = new Map<string, ListLine[]>();
+    for (const line of lines) {
+      if (!byVendor.has(line.vendor_key)) byVendor.set(line.vendor_key, []);
+      byVendor.get(line.vendor_key)!.push(line);
+    }
+    const made: Array<{ id: number; number: string; vendor_name: string; items: number }> = [];
+    const mark = db.prepare('UPDATE purchase_list_lines SET order_id = ?, updated_by = ?, updated_at = ? WHERE id = ?');
+    for (const [key, group] of byVendor) {
+      // Kitchen and bar asking for the same thing in the same unit become one line for the vendor.
+      const merged = new Map<string, { supply_id: string; quantity: number; unit: string }>();
+      for (const line of group) {
+        const k = `${line.supply_id}|${line.unit}`;
+        const m = merged.get(k);
+        if (m) m.quantity = roundQuantity(m.quantity + line.quantity);
+        else merged.set(k, { supply_id: line.supply_id as string, quantity: line.quantity, unit: line.unit });
+      }
+      const order = createPurchaseOrder(db, {
+        vendor_id: key === MARKET ? null : key,
+        note: `List ${date}`,
+        lines: [...merged.values()],
+      }, actorUserId);
+      if (key === MARKET) db.prepare('UPDATE purchase_orders SET vendor_name = ? WHERE id = ?').run(MARKET_VENDOR_NAME, order.id);
+      const at = now();
+      for (const line of group) mark.run(order.id, actorUserId, at, line.id);
+      made.push({ id: order.id, number: order.number, vendor_name: key === MARKET ? MARKET_VENDOR_NAME : group[0].vendor_name, items: merged.size });
+    }
+    return { orders: made };
+  });
+}

@@ -6448,6 +6448,49 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    // BackStreet purchase list: one shared list per business day. The register fills it from sales, the kitchen
+    // and bar change amounts or add by voice, the manager tidies new words and sends it (one order per vendor).
+    // Added only: a spoken word with no ingredient yet is kept as words (supply_id NULL) until a manager decides.
+    version: 123,
+    name: 'add_purchase_lists',
+    up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS purchase_lists (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          list_date TEXT NOT NULL UNIQUE,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS purchase_list_areas (
+          list_id INTEGER NOT NULL REFERENCES purchase_lists(id),
+          area TEXT NOT NULL CHECK (area IN ('kitchen', 'bar')),
+          seeded_at TEXT,
+          done_at TEXT,
+          done_by TEXT,
+          PRIMARY KEY (list_id, area)
+        );
+        CREATE TABLE IF NOT EXISTS purchase_list_lines (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          list_id INTEGER NOT NULL REFERENCES purchase_lists(id),
+          area TEXT NOT NULL CHECK (area IN ('kitchen', 'bar')),
+          supply_id TEXT REFERENCES supplies(id),
+          said TEXT,
+          quantity REAL NOT NULL CHECK (quantity >= 0),
+          unit TEXT NOT NULL,
+          source TEXT NOT NULL CHECK (source IN ('pos', 'staff')),
+          vendor_choice TEXT,
+          order_id INTEGER REFERENCES purchase_orders(id),
+          added_by TEXT,
+          updated_by TEXT,
+          removed_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          CHECK (supply_id IS NOT NULL OR said IS NOT NULL)
+        );
+        CREATE INDEX IF NOT EXISTS idx_purchase_list_lines_list ON purchase_list_lines(list_id, area);
+      `);
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {
