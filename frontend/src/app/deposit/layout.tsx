@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 
 export const metadata: Metadata = {
   title: 'Bank deposit · BackStreet',
+  manifest: '/deposit.webmanifest',
   appleWebApp: { capable: true, statusBarStyle: 'default', title: 'Deposit' },
 };
 

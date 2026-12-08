@@ -6,11 +6,9 @@
  * on the receipt and a photo of it. The owner checks it in Office. Mistakes are undone in Office.
  */
 import { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
 import { Camera, Check } from 'lucide-react';
-import api from '@/lib/api';
 import { shrinkPhoto } from '@/lib/receipt-photo';
-import { Btn, Card, Label, Phone, Segment, errorText, inputClass } from '@/components/purchasing/common';
+import { Btn, Card, Label, Phone, Segment, inputClass } from '@/components/purchasing/common';
 
 interface Envelope { sessionId: number; cashier: string; date: string; part: 'morning' | 'night'; closedAt: string | null; usdCents: number; khrRiel: number }
 interface Recent { id: number; bank: 'ABA' | 'ACLEDA'; on: string; usdCents: number; khrRiel: number; note: string | null; by: string; shifts: { sessionId: number }[] }
@@ -19,8 +17,21 @@ interface Page { inSafe: Envelope[]; today: string; start: string | null; recent
 const COPY = {
   title: 'Bank deposit',
   sub: 'Record it when the bank receipt comes back',
-  noAccess: 'Bank deposits are not turned on for you. Ask the owner.',
-  backToPos: 'Back to the POS',
+  failed: 'Something went wrong. Try again.',
+  setupSub: 'Set up this phone once with the code from the owner',
+  installTitle: 'Save it on your phone like an app',
+  installIphone: 'iPhone: tap Share (the square with an arrow), then "Add to Home Screen".',
+  installAndroid: 'Android: tap ⋮ (top right), then "Install app" or "Add to Home screen".',
+  installThenCode: 'Then open "Deposit" from your home screen and type the code below there.',
+  codeLabel: 'Code from the owner',
+  phoneLabel: 'Name for this phone (optional)',
+  phoneHint: "e.g. Ly's phone",
+  connect: 'Set up this phone',
+  enterPin: 'Enter your PIN',
+  hello: (n: string) => `Hi ${n}. Enter your PIN.`,
+  clear: 'Clear',
+  back: '⌫',
+  logOut: (n: string) => (n ? `${n} · Log out` : 'Log out'),
   pos: 'POS',
   morning: 'Morning',
   night: 'Night',
@@ -69,9 +80,33 @@ function toRiel(text: string): number | null {
   return Number.isInteger(n) && n >= 0 ? n : null;
 }
 
+const TOKEN_KEY = 'backstreet.depositPhone';
+const NAME_KEY = 'backstreet.depositName';
+const SESSION_KEY = 'backstreet.depositSession';
+
+class AppError extends Error {
+  constructor(public status: number, public code: string, message: string) { super(message); }
+}
+
+/** The deposit app talks only to /api/deposit-app, with this phone's token and the PIN session. */
+async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = localStorage.getItem(TOKEN_KEY);
+  const session = sessionStorage.getItem(SESSION_KEY);
+  if (token) headers.Authorization = `Device ${token}`;
+  if (session) headers['X-Deposit-Session'] = session;
+  const res = await fetch(`/api/deposit-app${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new AppError(res.status, String(data.code || ''), String(data.error || COPY.failed));
+  return data as T;
+}
+
+type Stage = 'loading' | 'setup' | 'pin' | 'app';
+
 export default function DepositApp() {
+  const [stage, setStage] = useState<Stage>('loading');
+  const [name, setName] = useState('');
   const [page, setPage] = useState<Page | null>(null);
-  const [denied, setDenied] = useState(false);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [bank, setBank] = useState<'ABA' | 'ACLEDA'>('ABA');
   const [on, setOn] = useState('');
@@ -82,26 +117,122 @@ export default function DepositApp() {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [code, setCode] = useState('');
+  const [label, setLabel] = useState('');
+  const [pin, setPin] = useState('');
+  const [installed, setInstalled] = useState(false);
+
+  const handle = (x: unknown) => {
+    const e = x instanceof AppError ? x : new AppError(0, '', COPY.failed);
+    if (e.code === 'phone_unknown' || e.code === 'phone_removed' || e.code === 'not_allowed') {
+      localStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(SESSION_KEY);
+      setStage('setup');
+    } else if (e.code === 'pin_first') {
+      sessionStorage.removeItem(SESSION_KEY);
+      setStage('pin');
+    }
+    setMsg({ ok: false, text: e.message });
+  };
+
+  const load = () => {
+    call<Page & { name: string }>('GET', '/deposits')
+      .then((data) => { setPage(data); setOn((v) => v || data.today); setName(data.name); setStage('app'); })
+      .catch(handle);
+  };
 
   useEffect(() => {
-    api.get('/deposits')
-      .then(({ data }) => { setPage(data); setOn(data.today); })
-      .catch(() => setDenied(true));
+    queueMicrotask(() => {
+      const fromLink = /(?:^#|&)e=([A-Za-z0-9-]+)/.exec(window.location.hash)?.[1] ?? '';
+      if (fromLink) setCode(fromLink.toUpperCase());
+      setInstalled(window.matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true);
+      setName(localStorage.getItem(NAME_KEY) || '');
+      if (!localStorage.getItem(TOKEN_KEY)) { setStage('setup'); return; }
+      if (!sessionStorage.getItem(SESSION_KEY)) { setStage('pin'); return; }
+      load();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on open
   }, []);
+
+  const connect = () => {
+    setBusy(true); setMsg(null);
+    call<{ token: string; name: string }>('POST', '/enroll', { code, label })
+      .then((data) => {
+        localStorage.setItem(TOKEN_KEY, data.token); localStorage.setItem(NAME_KEY, data.name);
+        setName(data.name); setCode('');
+        if (window.location.hash) history.replaceState(null, '', window.location.pathname);
+        setStage('pin');
+      })
+      .catch(handle)
+      .finally(() => setBusy(false));
+  };
+
+  const unlockWith = (value: string) => {
+    setBusy(true); setMsg(null);
+    call<{ session: string; name: string }>('POST', '/unlock', { pin: value })
+      .then((data) => { sessionStorage.setItem(SESSION_KEY, data.session); setName(data.name); setPin(''); load(); })
+      .catch((x) => { setPin(''); handle(x); })
+      .finally(() => setBusy(false));
+  };
+
+  const lockNow = () => {
+    call('POST', '/lock').catch(() => undefined);
+    sessionStorage.removeItem(SESSION_KEY);
+    setPage(null); setStage('pin');
+  };
 
   const expected = useMemo(() => {
     const list = page?.inSafe.filter((e) => picked.has(e.sessionId)) ?? [];
     return { usd: list.reduce((a, e) => a + e.usdCents, 0), khr: list.reduce((a, e) => a + e.khrRiel, 0) };
   }, [page, picked]);
 
-  if (denied) {
+  if (stage === 'loading') return <Phone title={COPY.title}><p className="text-neutral-500">{COPY.loading}</p></Phone>;
+
+  if (stage === 'setup') {
     return (
-      <Phone title={COPY.title}>
-        <Card><p>{COPY.noAccess}</p></Card>
-        <Link href="/dashboard" className="block text-center text-sm underline">{COPY.backToPos}</Link>
+      <Phone title={COPY.title} sub={COPY.setupSub}>
+        {msg && <Card tone="red"><p className="font-semibold">{msg.text}</p></Card>}
+        {!installed && (
+          <Card>
+            <p className="font-bold">{COPY.installTitle}</p>
+            <p className="mt-1 text-sm">{COPY.installIphone}</p>
+            <p className="mt-1 text-sm">{COPY.installAndroid}</p>
+            {code && <p className="mt-2 text-sm">{COPY.installThenCode}</p>}
+          </Card>
+        )}
+        <label className="block space-y-1"><span className="px-1 text-sm font-semibold text-neutral-700">{COPY.codeLabel}</span>
+          <input value={code} onChange={(x) => setCode(x.target.value.toUpperCase())} placeholder="ABCD-EFGH" autoCapitalize="characters" className={`${inputClass} text-center text-2xl font-bold tracking-widest`} />
+        </label>
+        <label className="block space-y-1"><span className="px-1 text-sm font-semibold text-neutral-700">{COPY.phoneLabel}</span>
+          <input value={label} maxLength={40} onChange={(x) => setLabel(x.target.value)} placeholder={COPY.phoneHint} className={inputClass} />
+        </label>
+        <Btn tone="green" className="w-full" disabled={busy || code.replace(/[^A-Za-z0-9]/g, '').length !== 8} onClick={connect}>{busy ? COPY.saving : COPY.connect}</Btn>
       </Phone>
     );
   }
+
+  if (stage === 'pin') {
+    const press = (d: string) => {
+      if (busy) return;
+      const next = (pin + d).slice(0, 4);
+      setPin(next);
+      if (next.length === 4) unlockWith(next);
+    };
+    return (
+      <Phone title={COPY.title} sub={name ? COPY.hello(name) : COPY.enterPin}>
+        {msg && <Card tone="red"><p className="font-semibold">{msg.text}</p></Card>}
+        <p className="py-2 text-center text-3xl font-bold tracking-[0.5em]">{'•'.repeat(pin.length).padEnd(4, '·')}</p>
+        <div className="grid grid-cols-3 gap-2">
+          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+            <button key={d} type="button" onClick={() => press(d)} className="h-16 rounded-2xl bg-white text-2xl font-bold">{d}</button>
+          ))}
+          <button type="button" onClick={() => setPin('')} className="h-16 rounded-2xl bg-white text-base font-semibold">{COPY.clear}</button>
+          <button type="button" onClick={() => press('0')} className="h-16 rounded-2xl bg-white text-2xl font-bold">0</button>
+          <button type="button" onClick={() => setPin(pin.slice(0, -1))} className="h-16 rounded-2xl bg-white text-base font-semibold">{COPY.back}</button>
+        </div>
+      </Phone>
+    );
+  }
+
   if (!page) return <Phone title={COPY.title}><p className="text-neutral-500">{COPY.loading}</p></Phone>;
 
   const usdCents = toCents(usdText);
@@ -117,19 +248,19 @@ export default function DepositApp() {
     if (!typed) { setMsg({ ok: false, text: COPY.needAmount }); return; }
     if (!photo) { setMsg({ ok: false, text: COPY.needPhoto }); return; }
     setBusy(true); setMsg(null);
-    api.post('/deposits', { bank, on, usdCents, khrRiel: khr, sessionIds: [...picked], photo, wentBy, note })
-      .then(({ data }) => {
+    call<Page & { name: string }>('POST', '/deposits', { bank, on, usdCents, khrRiel: khr, sessionIds: [...picked], photo, wentBy, note })
+      .then((data) => {
         setPage(data); setPicked(new Set()); setUsdText(''); setRielText(''); setPhoto(null); setWentBy(''); setNote('');
         setMsg({ ok: true, text: COPY.saved });
         window.scrollTo(0, 0);
       })
-      .catch((x) => setMsg({ ok: false, text: errorText(x, 'Could not save') }))
+      .catch(handle)
       .finally(() => setBusy(false));
   };
 
   return (
     <Phone title={COPY.title} sub={COPY.sub}
-      right={<Link href="/dashboard" className="rounded-full border px-3 py-1.5 text-xs font-semibold">{COPY.pos}</Link>}
+      right={<button type="button" onClick={lockNow} className="rounded-full border px-3 py-1.5 text-xs font-semibold">{COPY.logOut(name)}</button>}
       footer={<Btn tone="green" className="w-full" disabled={busy} onClick={save}>{busy ? COPY.saving : COPY.save}</Btn>}>
       {msg && <Card tone={msg.ok ? 'green' : 'red'}><p className="font-semibold">{msg.text}</p></Card>}
 
