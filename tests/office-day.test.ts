@@ -385,6 +385,22 @@ async function main() {
   const month = await request(app).get('/api/office/books/month?date=2026-12-05').set('Authorization', ownerAuth);
   assert(month.status === 200 && month.body.balanced && month.body.from === '2026-12-01', 'the month adds up the days and balances');
 
+  console.log('\nProfit and loss, receivables');
+  assert((await request(app).get('/api/office/reports/pl?date=2026-12-05').set('Authorization', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot open profit and loss');
+  const plRes = await request(app).get('/api/office/reports/pl?date=2026-12-05').set('Authorization', ownerAuth);
+  const plSec = (k: string) => plRes.body.sections.find((x: any) => x.key === k);
+  assert(plRes.status === 200 && plRes.body.from === '2026-12-01' && plRes.body.balanced, 'profit and loss for December, from books that balance');
+  assert(Math.abs(plSec('sales').usd - 87.75) < 0.001, 'sales in profit and loss = sales booked ($87.75)');
+  assert(Math.abs(plRes.body.grossProfitUsd - (plSec('sales').usd - plSec('cost').usd)) < 0.001, 'gross profit = sales − cost of food and drinks');
+  assert(Math.abs(plRes.body.netUsd - (plRes.body.grossProfitUsd - plSec('expenses').usd)) < 0.001, 'net profit = gross profit − running costs');
+  assert(plSec('cost').lines.some((l: any) => l.code === '50000'), 'the market run is cost of food and drinks');
+  const tabOrder = Number(db.prepare(`INSERT INTO orders (order_number, type, status, total, tab_name, created_at, updated_at) VALUES ('ORD-TAB-1', 'dine_in', 'completed', 12, 'Mr Tom', '2026-12-05 08:00:00', '2026-12-05 08:00:00')`).run().lastInsertRowid);
+  db.prepare(`INSERT INTO bills (bill_number, order_id, total, balance, payment_status, created_at) VALUES ('B-TAB-1', ?, 12, 12, 'unpaid', '2026-12-05 08:00:00')`).run(tabOrder);
+  assert((await request(app).get('/api/office/receivables').set('Authorization', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot open receivables');
+  const rc = await request(app).get('/api/office/receivables').set('Authorization', ownerAuth);
+  assert(rc.status === 200 && rc.body.unpaid.bills.some((b: any) => b.label === 'Mr Tom' && b.usd === 12), 'an unpaid tab is owed to BackStreet');
+  assert(Math.abs(rc.body.totalUsd - (rc.body.card.usd + rc.body.unpaid.usd)) < 0.001, 'total owed = card agent + unpaid bills');
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
 }
