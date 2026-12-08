@@ -113,7 +113,7 @@ const COPY = {
   viewBank: 'Bank',
   viewBooks: 'Books',
   pages: { bankrec: 'Bank reconciliation', sales: 'Sales check', payables: 'Payables', receivables: 'Receivables', reports: 'Reports', tax: 'Tax', accounting: 'Accounting' } as Record<string, string>,
-  subs: { bank: 'Bank messages', deposits: 'Deposits', card: 'Card payouts', day: 'Day', week: 'Week', month: 'Month' } as Record<string, string>,
+  subs: { bankrec: 'This month', bank: 'Add bank messages', deposits: 'Deposits', card: 'Card payouts', day: 'Day', week: 'Week', month: 'Month' } as Record<string, string>,
   pl: {
     title: 'Profit and loss',
     sales: 'Sales', cost: 'Cost of food and drinks', expenses: 'Running costs', other: 'Other income and costs',
@@ -122,6 +122,20 @@ const COPY = {
     noCost: 'No purchases are recorded yet, so food and drink costs are missing and profit looks too high. Record purchases in the POS (Order & Receive) to fill it in.',
     uncategorized: 'Some money is still uncategorized. Choose accounts under Accounting → Which account.',
     loading: 'Adding up the month…',
+  },
+  br: {
+    atBank: 'Money that arrived at the bank',
+    qr: 'QR sales', qrOther: 'QR sales rung as cash or card', card: 'Card payouts', cardNo: 'Card payouts not confirmed yet',
+    cash: 'Cash deposits', explained: 'Explained', open: 'Not explained yet', total: 'Total',
+    missing: 'Missing — should be at the bank',
+    qrNoMoney: (n: number) => `QR rung, but no money arrived (${n} tickets)`,
+    inSafe: (n: number) => `Envelopes still in the safe (${n})`,
+    cardWaiting: (n: number) => `Card sales not paid out yet (${n} days)`,
+    openTitle: 'Not explained yet — what was this money?',
+    none: 'Every bank payment is explained.',
+    covers: (a: string, b: string) => `Bank messages cover ${a} to ${b}. Add new ones under "Add bank messages".`,
+    noMessages: 'No bank messages for this month yet. Add them under "Add bank messages".',
+    note: 'Note (optional)', save: 'Save', aba: (v: string, n: number) => `ABA: ${n} cash deposits recorded (${v}), checked by their receipt photos.`,
   },
   tx: {
     title: 'Monthly tax return',
@@ -1384,11 +1398,100 @@ function TaxView({ data }: { data: TaxData }) {
   );
 }
 
+interface BankRecData {
+  from: string; to: string; rate: number;
+  coverage: { first: string | null; last: string | null; messages: number };
+  arrived: { usd: number; count: number };
+  open: { usd: number; count: number };
+  byKind: Record<'qr' | 'qr_rung_other' | 'card' | 'card_unconfirmed' | 'cash_deposit' | 'explained' | 'unexplained', { usd: number; count: number }>;
+  lines: { key: string; date: string; time: string; amount: number; currency: string; usd: number; kind: string; detail: string; reason?: string }[];
+  onTheWay: { qrNoMoney: { usd: number; count: number }; inSafe: { usd: number; khr: number; count: number }; card: { usd: number; days: number } };
+  aba: { usd: number; khr: number; count: number };
+  reasons: { code: string; label: string }[];
+}
+
+function BankRecView({ data, onChanged }: { data: BankRecData; onChanged: () => void }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [reason, setReason] = useState('');
+  const [note, setNote] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const k = data.byKind;
+  const row = 'flex items-baseline justify-between gap-3 px-3 py-1.5';
+  const item = (label: string, v: { usd: number; count: number }, tone = '') => (v.count === 0 ? null : (
+    <li className={`${row} ${tone}`}><span>{label}<span className="ml-2 text-xs text-neutral-500">{v.count}</span></span><span className="tabular-nums">{money2(v.usd)}</span></li>
+  ));
+  const unexplained = data.lines.filter((l) => l.kind === 'unexplained');
+  const save = (l: BankRecData['lines'][number]) => {
+    setErr(null);
+    api.post('/office/explain', { date: l.date, key: l.key, reason, note, withLinks: false })
+      .then(() => { setOpen(null); setReason(''); setNote(''); onChanged(); })
+      .catch((x) => setErr(errorText(x)));
+  };
+  const amount = (l: BankRecData['lines'][number]) => (l.currency === 'KHR' ? `${Math.round(l.amount).toLocaleString('en-US')}៛` : money2(l.amount));
+  return (
+    <div className="space-y-3">
+      <p className="px-1 text-sm text-neutral-600">{data.coverage.first && data.coverage.last ? COPY.br.covers(dayLabel(data.coverage.first.slice(0, 10)), dayLabel(data.coverage.last.slice(0, 10))) : COPY.br.noMessages}</p>
+      <div className="grid gap-3 md:grid-cols-2">
+        <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+          <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.br.atBank}</h2>
+          <ul className="text-sm">
+            {item(COPY.br.qr, k.qr)}
+            {item(COPY.br.qrOther, k.qr_rung_other)}
+            {item(COPY.br.card, k.card)}
+            {item(COPY.br.cardNo, k.card_unconfirmed, 'text-amber-800')}
+            {item(COPY.br.cash, k.cash_deposit)}
+            {item(COPY.br.explained, k.explained)}
+            {item(COPY.br.open, k.unexplained, 'font-semibold text-red-700')}
+            <li className={`${row} border-t border-neutral-200 font-bold`}><span>{COPY.br.total}</span><span className="tabular-nums">{money2(data.arrived.usd)}</span></li>
+          </ul>
+          {data.aba.count > 0 && <p className="border-t border-neutral-100 px-3 py-1.5 text-xs text-neutral-600">{COPY.br.aba(money2(data.aba.usd, data.aba.khr), data.aba.count)}</p>}
+        </section>
+        <section className="overflow-hidden rounded-2xl border border-amber-200 bg-white">
+          <h2 className="border-b border-amber-100 px-3 py-2 font-bold">{COPY.br.missing}</h2>
+          <ul className="text-sm">
+            <li className={row}><span>{COPY.br.qrNoMoney(data.onTheWay.qrNoMoney.count)}</span><span className="tabular-nums">{money2(data.onTheWay.qrNoMoney.usd)}</span></li>
+            <li className={row}><span>{COPY.br.inSafe(data.onTheWay.inSafe.count)}</span><span className="tabular-nums">{money2(data.onTheWay.inSafe.usd, data.onTheWay.inSafe.khr)}</span></li>
+            <li className={row}><span>{COPY.br.cardWaiting(data.onTheWay.card.days)}</span><span className="tabular-nums">{money2(data.onTheWay.card.usd)}</span></li>
+          </ul>
+        </section>
+      </div>
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.br.openTitle}</h2>
+        {err && <p className="px-3 py-1 text-sm font-semibold text-red-700">{err}</p>}
+        {unexplained.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.br.none}</p>}
+        <ul className="divide-y divide-neutral-100 text-sm">
+          {unexplained.map((l) => (
+            <li key={l.key} className="px-3 py-1.5">
+              <div className="flex flex-wrap items-center gap-x-4">
+                <span className="w-28">{dayLabel(l.date)}</span>
+                <span className="w-12 tabular-nums text-neutral-600">{l.time}</span>
+                <span className="w-28 text-right font-bold tabular-nums">{amount(l)}</span>
+                <button type="button" onClick={() => { setOpen(open === l.key ? null : l.key); setReason(''); setNote(''); }}
+                  className="ml-auto rounded-md border border-red-300 px-3 py-0.5 text-sm font-semibold text-red-700">{COPY.explain}</button>
+              </div>
+              {open === l.key && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {data.reasons.map((r) => (
+                    <button key={r.code} type="button" onClick={() => setReason(r.code)}
+                      className={`rounded-full border px-3 py-1 text-sm ${reason === r.code ? 'border-neutral-900 bg-neutral-900 text-white' : 'border-neutral-300'}`}>{r.label}</button>
+                  ))}
+                  <input value={note} onChange={(x) => setNote(x.target.value)} placeholder={COPY.br.note} className="h-8 min-w-40 flex-1 rounded-md border border-neutral-300 px-2" />
+                  <button type="button" disabled={!reason} onClick={() => save(l)} className="h-8 rounded-md bg-neutral-900 px-4 font-semibold text-white disabled:opacity-40">{COPY.br.save}</button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
 type OfficePageKey = 'bankrec' | 'sales' | 'payables' | 'receivables' | 'reports' | 'tax' | 'accounting';
-type View = 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax';
-const PAGES: OfficePageKey[] = ['bankrec', 'sales', 'payables', 'receivables', 'reports', 'tax', 'accounting'];
-const PAGE_OF: Record<View, OfficePageKey> = { day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
-const FIRST_VIEW: Record<OfficePageKey, View> = { bankrec: 'bank', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'pl', tax: 'tax', accounting: 'books' };
+type View = 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec';
+const PAGES: OfficePageKey[] = ['sales', 'bankrec', 'payables', 'receivables', 'reports', 'tax', 'accounting'];
+const PAGE_OF: Record<View, OfficePageKey> = { bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
+const FIRST_VIEW: Record<OfficePageKey, View> = { bankrec: 'bankrec', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'pl', tax: 'tax', accounting: 'books' };
 const monthLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 export default function OfficePage() {
@@ -1398,18 +1501,19 @@ export default function OfficePage() {
   const [day, setDay] = useState<Day | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
-  const [view, setView] = useState<View>('bank');
+  const [view, setView] = useState<View>('day');
   const [books, setBooks] = useState<BooksPage | null>(null);
   const [booksPeriod, setBooksPeriod] = useState<'day' | 'month'>('day');
   const [pl, setPl] = useState<PlData | null>(null);
   const [recv, setRecv] = useState<ReceivablesData | null>(null);
   const page = PAGE_OF[view];
   const subs: { id: string; active: boolean; go: () => void }[] =
-    page === 'bankrec' ? (['bank', 'deposits', 'card'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
+    page === 'bankrec' ? (['bankrec', 'bank', 'deposits', 'card'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
       : page === 'sales' ? (['day', 'week'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
         : page === 'accounting' ? (['day', 'month'] as const).map((v) => ({ id: v, active: booksPeriod === v, go: () => setBooksPeriod(v) }))
           : [];
-  const bookMonth = (view === 'books' && booksPeriod === 'month') || view === 'pl' || view === 'tax';
+  const bookMonth = (view === 'books' && booksPeriod === 'month') || view === 'pl' || view === 'tax' || view === 'bankrec';
+  const [brec, setBrec] = useState<BankRecData | null>(null);
   const [tax, setTax] = useState<TaxData | null>(null);
   const openPage = (pg: OfficePageKey) => setView(FIRST_VIEW[pg]);
   const step = (n: number) => {
@@ -1460,6 +1564,14 @@ export default function OfficePage() {
     let live = true;
     api.get('/office/reports/pl', { params: { date } })
       .then(({ data }) => { if (live) setPl(data); })
+      .catch((e) => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [date, tick, view]);
+  useEffect(() => {
+    if (!date || view !== 'bankrec') return;
+    let live = true;
+    api.get('/office/bankrec', { params: { date } })
+      .then(({ data }) => { if (live) setBrec(data); })
       .catch((e) => { if (live) setError(errorText(e)); });
     return () => { live = false; };
   }, [date, tick, view]);
@@ -1547,7 +1659,7 @@ export default function OfficePage() {
             ))}
           </div>
         )}
-        {(view === 'day' || view === 'week' || view === 'money' || view === 'books' || view === 'pl' || view === 'tax') && (
+        {(view === 'day' || view === 'week' || view === 'money' || view === 'books' || view === 'pl' || view === 'tax' || view === 'bankrec') && (
           <>
         <button type="button" className={dayBtn(date === today)} onClick={() => setDate(today)}>{COPY.today}</button>
         {view === 'day' && <button type="button" className={dayBtn(date === shiftDate(today, -1))} onClick={() => setDate(shiftDate(today, -1))}>{COPY.yesterday}</button>}
@@ -1577,6 +1689,7 @@ export default function OfficePage() {
       {view === 'bank' && <BankCheck />}
       {view === 'pl' && (pl && pl.from.slice(0, 7) === date.slice(0, 7) ? <PlView data={pl} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'receivables' && recv && <ReceivablesView data={recv} />}
+      {view === 'bankrec' && (brec && brec.from.slice(0, 7) === date.slice(0, 7) ? <BankRecView data={brec} onChanged={() => setTick((n) => n + 1)} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'tax' && (tax && tax.from.slice(0, 7) === date.slice(0, 7) ? <TaxView data={tax} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'books' && books && <BooksView page={books} date={date} period={booksPeriod} onPage={setBooks} />}
 
