@@ -10,6 +10,7 @@ import {
   type Item, type Me, type MoneyValue, type Order, type Photo, type Vendor,
 } from './common';
 import { AskSheet, MicCard, heardName, nextQuestion, useHeard, type Heard } from './Voice';
+import { InvoiceList, type InvoiceRow } from './Door';
 
 const STATUS: Record<Order['status'], { label: string; cls: string }> = {
   draft: { label: 'Draft', cls: 'bg-neutral-100 text-neutral-700' },
@@ -390,11 +391,15 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
   const [paid, setPaid] = useState<'till' | 'other'>('other');
   const [review, setReview] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
+  const [door, setDoor] = useState<{ checked_at: string; by_name: string | null } | null>(null);
 
   useEffect(() => {
     api.get(`/purchasing/orders/${id}`).then(({ data }) => {
       const o: Order = data.order;
       setOrder(o);
+      setInvoices(data.invoices ?? []);
+      setDoor(data.door ?? null);
       if (o.vendor_id) {
         setVendor({ id: o.vendor_id, name: o.vendor_name ?? '', phone: null, telegram: null, contact_name: null, address: null, send_via: null });
         setHint(`Filled in from the order`);
@@ -405,10 +410,14 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
           setHint(`Filled in: ${usual.usual_vendor_name} sold you ${usual.description.toLowerCase()} last time`);
         }
       }
-      setLines(o.lines.filter((l) => l.supply_id).map((l) => ({
-        lineId: l.id, name: l.description, ordered: Number(l.quantity ?? 0), unit: l.unit ?? l.base_unit ?? 'each',
-        got: String(l.quantity ?? ''), delivered: true, changed: false, price: emptyMoney(),
-      })));
+      // Starts from the kitchen's count at the door when there is one (else what was ordered).
+      setLines(o.lines.filter((l) => l.supply_id).map((l) => {
+        const counted = data.door && l.door_quantity !== null && l.door_quantity !== undefined ? Number(l.door_quantity) : null;
+        return {
+          lineId: l.id, name: l.description, ordered: Number(l.quantity ?? 0), unit: l.unit ?? l.base_unit ?? 'each',
+          got: String(counted ?? l.quantity ?? ''), delivered: counted === null ? true : counted > 0, changed: counted !== null && counted !== Number(l.quantity ?? 0), price: emptyMoney(),
+        };
+      }));
     }).catch((error) => toast.error(errorText(error, 'Could not load the order')));
   }, [id]);
 
@@ -493,7 +502,9 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
         </Card>
       )}
 
+      <InvoiceList orderId={order.id} invoices={invoices} />
       <Label>What arrived?</Label>
+      {door && <p className="px-1 text-sm font-semibold text-emerald-800">Counted at the door by {door.by_name ?? 'the kitchen'} at {timeText(door.checked_at)}. Check and change if needed.</p>}
       {lines.map((l) => {
         const got = Number(l.got) || 0;
         const short = l.delivered && got < l.ordered ? Math.round((l.ordered - got) * 1000) / 1000 : 0;

@@ -6491,6 +6491,33 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    // BackStreet deliveries: the supplier (or the kitchen at the door) adds a photo of the invoice or a
+    // link to it; the kitchen checks what arrived (door_quantity) before the manager receives it.
+    // Added only: new table and new empty columns; nothing existing changes.
+    version: 124,
+    name: 'add_purchase_door_check_and_invoices',
+    up: () => {
+      const lineCols = (db.prepare('PRAGMA table_info(purchase_order_lines)').all() as Array<{ name: string }>).map((c) => c.name);
+      if (!lineCols.includes('door_quantity')) db.exec('ALTER TABLE purchase_order_lines ADD COLUMN door_quantity REAL');
+      const orderCols = (db.prepare('PRAGMA table_info(purchase_orders)').all() as Array<{ name: string }>).map((c) => c.name);
+      if (!orderCols.includes('door_checked_at')) db.exec('ALTER TABLE purchase_orders ADD COLUMN door_checked_at TEXT');
+      if (!orderCols.includes('door_checked_by')) db.exec('ALTER TABLE purchase_orders ADD COLUMN door_checked_by TEXT');
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS purchase_order_invoices (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
+          source TEXT NOT NULL CHECK (source IN ('vendor', 'door')),
+          photo TEXT,
+          url TEXT,
+          created_by TEXT,
+          created_at TEXT NOT NULL,
+          CHECK (photo IS NOT NULL OR url IS NOT NULL)
+        );
+        CREATE INDEX IF NOT EXISTS idx_purchase_order_invoices_order ON purchase_order_invoices(order_id);
+      `);
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {

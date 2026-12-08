@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { shrinkPhoto } from '@/lib/receipt-photo';
 
 /**
  * Vendor's live order page. Opened from the link we post in the vendor's Telegram group,
@@ -16,6 +17,7 @@ type Line = {
 type Order = {
   restaurant: string; vendor_name: string | null; number: string; date: string; language: 'km' | 'en'; terms_days: number | null;
   invoice_number: string | null; note: string | null; ready_at: string | null; expires_at: string; lines: Line[];
+  invoices?: Array<{ kind: 'photo' | 'link'; host: string | null }>;
 };
 type Draft = { ok: boolean; qty: number; price: number | null };
 
@@ -25,12 +27,16 @@ const WORDS = {
     total: 'សរុប', invoice: 'លេខវិក្កយបត្ររបស់អ្នក (មិនចាំបាច់)', note: 'កំណត់ចំណាំ (មិនចាំបាច់)', save: 'រក្សាទុក', ready: 'ត្រៀមដឹកជញ្ជូន',
     readyDone: 'បានផ្ញើរួច។ អ្នកនៅតែអាចកែបានរហូតដល់ពេលដឹក។', saved: 'បានរក្សាទុក', notAvailable: 'អស់ស្តុក', tapPrice: 'ចុចដើម្បីកែតម្លៃ',
     newPrice: 'តម្លៃថ្មី', ok: 'យល់ព្រម', cancel: 'បោះបង់', loading: 'កំពុងបើក…', expires: 'តំណនេះផុតកំណត់', noLink: 'តំណនេះមិនពេញលេញ។ សូមបើកតំណចុងក្រោយក្នុងក្រុម Telegram។',
+    invoiceTitle: 'វិក្កយបត្រ', photo: 'ថតរូបវិក្កយបត្រ', photoReady: 'រូបថតរួចរាល់ (ផ្ញើពេលរក្សាទុក)', remove: 'លុប', link: 'ឬដាក់តំណវិក្កយបត្រ (https://…)',
+    sentPhoto: 'បានផ្ញើរូបវិក្កយបត្រ', sentLink: 'បានផ្ញើតំណ', badPhoto: 'មិនអាចអានរូបថតបានទេ។ សូមថតម្តងទៀត។',
   },
   en: {
     orderFor: 'Order for', terms: (d: number) => (d === 0 ? 'Cash' : `Credit ${d} days`), item: 'Item', qty: 'Qty', price: 'Price',
     total: 'Total', invoice: 'Your invoice number (optional)', note: 'Note (optional)', save: 'Save', ready: 'Ready to deliver',
     readyDone: 'Sent. You can still change it until delivery.', saved: 'Saved', notAvailable: 'not available', tapPrice: 'Tap to change the price',
     newPrice: 'New price', ok: 'OK', cancel: 'Cancel', loading: 'Opening…', expires: 'This link expires', noLink: 'This link is not complete. Open the latest link in the Telegram group.',
+    invoiceTitle: 'Invoice', photo: 'Take a photo of the invoice', photoReady: 'Photo ready (sent when you save)', remove: 'Remove', link: 'Or paste a link to the invoice (https://…)',
+    sentPhoto: 'Invoice photo sent', sentLink: 'Link sent', badPhoto: 'The photo could not be read. Take it again.',
   },
 } as const;
 
@@ -67,6 +73,9 @@ export default function VendorOrderPage() {
   const [saving, setSaving] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
+  const [invoicePhoto, setInvoicePhoto] = useState<string | null>(null);
+  const [invoiceUrl, setInvoiceUrl] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get('t');
@@ -106,6 +115,7 @@ export default function VendorOrderPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           t: token, ready, invoice_number: invoice, note,
+          ...(invoicePhoto ? { invoice_photo: invoicePhoto } : {}), ...(invoiceUrl.trim() ? { invoice_url: invoiceUrl.trim() } : {}),
           lines: order.lines.map((l) => ({ id: l.id, ok: drafts[l.id].ok, quantity: drafts[l.id].qty, price_minor: drafts[l.id].price })),
         }),
       });
@@ -113,6 +123,8 @@ export default function VendorOrderPage() {
       const data = (await res.json()) as { order: Order };
       setOrder(data.order);
       setDrafts(draftsFrom(data.order));
+      setInvoicePhoto(null);
+      setInvoiceUrl('');
       setFlash(ready ? w.readyDone : w.saved);
     } catch (e) {
       setError((e as Error).message);
@@ -179,6 +191,26 @@ export default function VendorOrderPage() {
       <div className="flex justify-between px-1 py-3 text-lg font-bold">
         <span>{w.total}</span>
         <span>{[total.usd ? money(total.usd, 'USD') : null, total.khr ? money(total.khr, 'KHR') : null].filter(Boolean).join(' + ') || '—'}</span>
+      </div>
+
+      <div className="mb-3 space-y-2 rounded-xl border border-neutral-200 p-3">
+        <p className="font-semibold">{w.invoiceTitle}</p>
+        {(order.invoices ?? []).map((i, k) => (
+          <p key={k} className="text-sm font-semibold text-emerald-700">✓ {i.kind === 'photo' ? w.sentPhoto : `${w.sentLink}: ${i.host ?? ''}`}</p>
+        ))}
+        <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden"
+          onChange={(e) => { const f = e.target.files?.[0]; if (f) shrinkPhoto(f).then(setInvoicePhoto).catch(() => setError(w.badPhoto)); e.target.value = ''; }} />
+        {invoicePhoto ? (
+          <div className="flex items-center gap-3">
+            <img src={invoicePhoto} alt="" className="h-16 w-16 rounded-lg border object-cover" />
+            <span className="flex-1 text-sm font-semibold">{w.photoReady}</span>
+            <button type="button" onClick={() => setInvoicePhoto(null)} className="text-sm underline">{w.remove}</button>
+          </div>
+        ) : (
+          <button type="button" onClick={() => fileRef.current?.click()} className="h-12 w-full rounded-xl border border-neutral-300 text-base font-semibold">📷 {w.photo}</button>
+        )}
+        <input value={invoiceUrl} onChange={(e) => setInvoiceUrl(e.target.value)} maxLength={500} inputMode="url" placeholder={w.link}
+          className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-base" />
       </div>
 
       <label className="block text-sm text-neutral-600">{w.invoice}

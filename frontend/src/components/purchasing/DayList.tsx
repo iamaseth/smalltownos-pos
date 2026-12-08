@@ -12,6 +12,7 @@ import api from '@/lib/api';
 import { Btn, Card, ItemSearch, Label, Phone, VendorPicker, errorText, timeText, type Item, type Me, type Vendor } from './common';
 import { MicCard, heardName, useHeard } from './Voice';
 import { PhotoThumb } from './ItemPhoto';
+import { Arriving, DoorCheck, type ArrivingOrder } from './Door';
 
 type Area = 'kitchen' | 'bar';
 
@@ -96,6 +97,8 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   const [data, setData] = useState<AreaListData | null>(null);
   const [needsArea, setNeedsArea] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [door, setDoor] = useState<ArrivingOrder | null>(null);
+  const [doorKey, setDoorKey] = useState(0);
   const voice = useHeard(true, [], { ai: Boolean(me.ai) });
 
   const load = useCallback(() => {
@@ -106,6 +109,7 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   useEffect(() => { load(); }, [load]);
 
   if (needsArea) return <AreaPick onPicked={load} right={right} />;
+  if (door) return <DoorCheck order={door} right={right} onBack={() => setDoor(null)} onDone={() => { setDoor(null); setDoorKey((k) => k + 1); }} />;
   if (!data) return <Phone title="ត្រូវទិញ" onBack={onBack}><p className="text-neutral-500">…</p></Phone>;
 
   const change = (line: ListLine, quantity: number) => {
@@ -146,6 +150,7 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
       footer={data.done_at
         ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-50 text-base font-semibold text-emerald-800"><Check className="size-5" /> រួចរាល់ · Done {timeText(data.done_at)}</div>
         : <Btn tone="black" className="w-full text-lg" onClick={done}>រួចរាល់ · Done</Btn>}>
+      <Arriving key={doorKey} onOpen={setDoor} />
       <Card className="divide-y p-0">
         {open.length === 0 && <p className="p-4 text-neutral-500">មិនមានអ្វីទេ · nothing yet. ចុចមីក្រូហ្វូន · tap the mic.</p>}
         {open.map((line) => <LineRow key={line.id} line={line} onChange={(q) => change(line, q)} />)}

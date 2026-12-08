@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'crypto';
 import { now, withTxn, type getDatabase } from '../db';
 import { PurchasingError } from './purchasing';
 import { photoUrl, photoVersions } from './item-photos';
+import { addInvoice, invoicesOf } from './purchase-delivery';
 
 /**
  * Live order link for a vendor. We post the link in the vendor's Telegram group; the
@@ -136,6 +137,8 @@ export interface VendorOrderView {
   ready_at: string | null;
   expires_at: string;
   lines: VendorOrderLine[];
+  /** What they already sent: photos and links (the link host only). */
+  invoices: Array<{ kind: 'photo' | 'link'; host: string | null }>;
 }
 
 function readLines(db: Db, orderId: number): VendorOrderLine[] {
@@ -184,11 +187,12 @@ export function vendorOrderView(db: Db, token: unknown): VendorOrderView {
     ready_at: link.confirmed_at,
     expires_at: link.expires_at,
     lines: readLines(db, order.id),
+    invoices: invoicesOf(db, order.id).filter((i) => i.source === 'vendor').map((i) => ({ kind: i.has_photo ? 'photo' as const : 'link' as const, host: i.host })),
   };
 }
 
 export interface VendorAnswerLine { id?: unknown; ok?: unknown; quantity?: unknown; price_minor?: unknown }
-export interface VendorAnswerInput { lines?: unknown; invoice_number?: unknown; note?: unknown; ready?: unknown }
+export interface VendorAnswerInput { lines?: unknown; invoice_number?: unknown; note?: unknown; ready?: unknown; invoice_photo?: unknown; invoice_url?: unknown }
 
 function cleanText(value: unknown, max: number): string | null {
   if (value === undefined || value === null) return null;
@@ -239,6 +243,7 @@ export function saveVendorAnswer(db: Db, token: unknown, input: VendorAnswerInpu
     const note = cleanText(input.note, MAX_NOTE);
     db.prepare('UPDATE purchase_orders SET vendor_invoice_number = COALESCE(?, vendor_invoice_number), updated_at = ? WHERE id = ?').run(invoice, at, order.id);
     db.prepare('UPDATE purchase_vendor_links SET vendor_note = ? WHERE id = ?').run(note, link.id);
+    addInvoice(db, order.id, { photo: input.invoice_photo, url: input.invoice_url }, 'vendor', null);
     if (input.ready === true) {
       db.prepare('UPDATE purchase_vendor_links SET confirmed_at = ? WHERE id = ?').run(at, link.id);
       db.prepare(`UPDATE purchase_orders SET status = 'confirmed', updated_at = ? WHERE id = ? AND status IN ('draft', 'ordered', 'confirmed')`).run(at, order.id);

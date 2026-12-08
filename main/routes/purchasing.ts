@@ -6,6 +6,7 @@ import { storeCashPhoto } from './cash-handover';
 import { PurchasingAiError, purchasingAiReady, understandSpoken } from '../services/purchasing-ai';
 import { createVendorLink, vendorLinkStatus } from '../services/vendor-order-link';
 import { PurchasingPhoneError, CODE_MINUTES as PHONE_CODE_MINUTES, allowedPeople as phoneAllowedPeople, createCode as createPhoneCode, listPhones, removePhone } from '../services/purchasing-phone';
+import { arrivingOrders, doorCheck, invoicePhoto, invoicesOf } from '../services/purchase-delivery';
 import { addLines, areaList, areaOf, isArea, managerList, markDone, moveLine, resolveLine, sendList, setAreaOf, setLineQuantity, type Area } from '../services/purchase-list';
 import {
   PurchasingError,
@@ -115,7 +116,9 @@ router.get('/orders', anyPurchasing, handle((req, res) => {
 router.get('/orders/:id', anyPurchasing, handle((req, res) => {
   const id = orderId(req.params.id);
   const db = getDatabase();
-  res.json({ order: getPurchaseOrder(db, id), vendor_link: vendorLinkStatus(db, id) });
+  const order = getPurchaseOrder(db, id) as ReturnType<typeof getPurchaseOrder> & { door_checked_at?: string | null; door_checked_by?: string | null };
+  const doorBy = order.door_checked_by ? (db.prepare('SELECT name FROM users WHERE id = ?').get(order.door_checked_by) as { name?: string } | undefined)?.name ?? null : null;
+  res.json({ order, vendor_link: vendorLinkStatus(db, id), invoices: invoicesOf(db, id), door: order.door_checked_at ? { checked_at: order.door_checked_at, by_name: doorBy } : null });
 }));
 
 /** A new 7-day link the vendor opens without a login (older links for this order stop working). */
@@ -273,6 +276,23 @@ router.post('/list/lines/:id/move', listManager, handle((req, res) => {
 
 router.post('/list/send', listManager, handle((req, res) => {
   res.json(sendList(getDatabase(), userId(req)));
+}));
+
+/* ── deliveries: the kitchen counts at the door; invoice photos and links ── */
+
+router.get('/door', requirePermission('purchasing.order'), handle((_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ orders: arrivingOrders(getDatabase()) });
+}));
+
+router.post('/door/:id', requirePermission('purchasing.order'), handle((req, res) => {
+  const body = req.body ?? {};
+  res.json({ order: doorCheck(getDatabase(), orderId(req.params.id), { lines: body.lines, photo: body.photo, url: body.url }, userId(req)) });
+}));
+
+router.get('/orders/:id/invoices/:invoice', anyPurchasing, handle((req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.json({ photo: invoicePhoto(getDatabase(), orderId(req.params.id), req.params.invoice) });
 }));
 
 /* ── phones (owner): approve once with a QR, then just a PIN ───────────────── */

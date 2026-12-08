@@ -19,7 +19,7 @@ export interface OrderLine {
   id: number; supply_id: string | null; description: string; quantity: number | null; unit: string | null;
   price_minor: number | null; price_currency: PurchaseCurrency | null; received_quantity: number | null; expense_type: string | null;
   vendor_answer: string | null; vendor_quantity: number | null; base_unit: string | null; needs_review: number;
-  usual_vendor_id: string | null; usual_vendor_name: string | null;
+  usual_vendor_id: string | null; usual_vendor_name: string | null; door_quantity?: number | null;
 }
 export interface Order {
   id: number; number: string; kind: 'order' | 'market' | 'other'; status: 'draft' | 'ordered' | 'confirmed' | 'received' | 'cancelled';
