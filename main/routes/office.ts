@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { getDatabase } from '../db';
-import { requireRole } from '../middleware/security';
+import { requirePermission } from '../services/authorization';
 import { OfficeError, explainLine, officeDay, officeToday, officeWeek } from '../services/office-day';
 import { undoExplanation } from '../services/office-explain';
 import { CardError, cardPage, confirmPayout, setCardFeePercent, undoPayout } from '../services/office-card';
@@ -23,7 +23,7 @@ const officeLimiter = rateLimit({
 });
 
 router.use(officeLimiter);
-router.use(requireRole('owner'));
+router.use(requirePermission('office.manage'));
 router.use((req: Request, res: Response, next) => {
   // Staff phones (QR card links) never reach Office, even for an owner's own phone link.
   if ((req as unknown as { user?: { phoneLink?: unknown } }).user?.phoneLink) {

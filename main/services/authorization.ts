@@ -46,7 +46,7 @@ function effectAllows(effect: PermissionEffect): boolean {
 }
 
 function protectedDecision(permissionId: PermissionId, role: Role): PermissionDecision | null {
-  if (permissionId === 'authorization.manage' || permissionId === 'staff.privileged.manage') {
+  if (permissionId === 'authorization.manage' || permissionId === 'staff.privileged.manage' || permissionId === 'office.manage') {
     return { allowed: role === 'owner', source: 'protected_rule' };
   }
   return null;
