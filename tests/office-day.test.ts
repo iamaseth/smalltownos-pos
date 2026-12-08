@@ -36,7 +36,9 @@ function assert(ok: boolean, msg: string) { if (ok) { passed++; console.log(`  â
 // Test-only server, bearer tokens and no cookies; rate-limited like the real one.
 const app = express(); // nosemgrep
 app.use(require('express-rate-limit')({ windowMs: 60_000, limit: 10_000, standardHeaders: true, legacyHeaders: false }));
-app.use(express.json());
+app.use(express.json({ limit: '2mb' }));
+// The deposit app is not behind the staff login: it checks the phone and the PIN itself.
+app.use('/api/deposit-app', require('../main/routes/deposit-app').depositAppRoutes);
 app.use((req: any, res: any, next: any) => {
   try {
     const user = jwt.verify(String(req.headers.authorization || '').replace('Bearer ', ''), getJWTSecret()) as any;
@@ -423,6 +425,59 @@ async function main() {
   assert(br.body.onTheWay.qrNoMoney.count === 1 && br.body.onTheWay.qrNoMoney.usd === 12, 'missing: the QR rung with no money ($12)');
   const kinds = Object.values(br.body.byKind) as { usd: number; count: number }[];
   assert(kinds.reduce((a, k) => a + k.count, 0) === br.body.arrived.count, 'each payment is in exactly one group');
+
+  console.log('\nDeposit app on phones');
+  const bcrypt = require('bcryptjs');
+  const { isDepositAppPath } = require('../main/routes/deposit-app');
+  db.prepare('UPDATE users SET pin_hash = ? WHERE id = ?').run(bcrypt.hashSync('1234', 4), 'u-cashier');
+  db.prepare('UPDATE users SET pin_hash = ? WHERE id = ?').run(bcrypt.hashSync('5678', 4), 'u-manager');
+  assert((await request(app).get('/api/office/deposit-phones').set('Authorization', `Bearer ${token('manager')}`)).status === 403, 'only the owner manages deposit phones');
+  const phonesList = await request(app).get('/api/office/deposit-phones').set('Authorization', ownerAuth);
+  assert(phonesList.status === 200 && phonesList.body.people.some((p: any) => p.id === 'u-cashier') && !phonesList.body.people.some((p: any) => p.id === 'u-manager'), 'allowed people: those ticked for bank deposits who have a PIN');
+  assert((await request(app).post('/api/office/deposit-phones/code').set('Authorization', ownerAuth).send({ userId: 'u-manager' })).status === 400, 'no code for someone not allowed');
+  const mk = await request(app).post('/api/office/deposit-phones/code').set('Authorization', ownerAuth).send({ userId: 'u-cashier' });
+  assert(mk.status === 200 && /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(mk.body.code) && mk.body.qr.startsWith('data:image/png') && mk.body.link.includes('/deposit#e='), 'a one-time code with a QR and a link (code after #, never sent to the server in the address)');
+  assert((await request(app).post('/api/deposit-app/enroll').send({ code: 'AAAA-BBBB' })).status === 400, 'a wrong code is refused');
+  const enrolled = await request(app).post('/api/deposit-app/enroll').send({ code: mk.body.code.toLowerCase(), label: "cashier's phone" });
+  assert(enrolled.status === 200 && enrolled.body.token && enrolled.body.name === 'cashier', 'the phone is set up for that person (code typed in any case)');
+  assert((await request(app).post('/api/deposit-app/enroll').send({ code: mk.body.code })).status === 400, 'a code works only once');
+  const lateCode = await request(app).post('/api/office/deposit-phones/code').set('Authorization', ownerAuth).send({ userId: 'u-cashier' });
+  const codes = JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'deposit_app_codes'").get().value);
+  for (const c of codes) c.expires_ms = Date.now() - 1000;
+  upsertSettings({ deposit_app_codes: JSON.stringify(codes) });
+  assert((await request(app).post('/api/deposit-app/enroll').send({ code: lateCode.body.code })).status === 400, 'an expired code is refused');
+  const dev = `Device ${enrolled.body.token}`;
+  assert((await request(app).get('/api/deposit-app/deposits').set('Authorization', dev)).status === 401, 'no PIN yet: nothing to see');
+  const otherPin = await request(app).post('/api/deposit-app/unlock').set('Authorization', dev).send({ pin: '5678' });
+  assert(otherPin.status === 401 && otherPin.body.code === 'wrong_pin', "another person's PIN does not open this phone");
+  const un = await request(app).post('/api/deposit-app/unlock').set('Authorization', dev).send({ pin: '1234' });
+  assert(un.status === 200 && un.body.session && un.body.name === 'cashier', 'their own PIN opens it');
+  const view = await request(app).get('/api/deposit-app/deposits').set('Authorization', dev).set('X-Deposit-Session', un.body.session);
+  assert(view.status === 200 && view.body.inSafe.length >= 1 && view.body.deposits === undefined, 'they see the envelopes in the safe, not the full history');
+  const env = view.body.inSafe.map((e: any) => e.sessionId);
+  const rec = await request(app).post('/api/deposit-app/deposits').set('Authorization', dev).set('X-Deposit-Session', un.body.session)
+    .send({ bank: 'ACLEDA', on: '2026-12-06', usdCents: 100, khrRiel: 0, sessionIds: env, photo, wentBy: 'driver' });
+  const recRow = db.prepare('SELECT id, created_by_name, note FROM office_deposits WHERE undone_at IS NULL ORDER BY id DESC LIMIT 1').get() as any;
+  assert(rec.status === 200 && recRow.created_by_name === 'cashier' && String(recRow.note).includes('deposit app'), 'the deposit is recorded in their name, from the app');
+  await request(app).post(`/api/office/deposits/${recRow.id}/undo`).set('Authorization', ownerAuth).send({ note: 'test' });
+  assert(!isDepositAppPath('POST', '/api/deposit-app/deposits/1/undo') && !isDepositAppPath('GET', '/api/deposit-app/enroll') && !isDepositAppPath('POST', '/api/deposit-appx/enroll'), 'only the exact app paths skip the staff login');
+  assert((await request(app).post(`/api/deposit-app/deposits/${recRow.id}/undo`).set('Authorization', dev).set('X-Deposit-Session', un.body.session).send({})).status !== 200, 'there is no undo on the phone (refused)');
+  db.prepare("UPDATE user_permission_overrides SET effect = 'deny' WHERE user_id = 'u-cashier' AND permission_id = 'cash.bank-deposits'").run();
+  const cut = await request(app).get('/api/deposit-app/deposits').set('Authorization', dev).set('X-Deposit-Session', un.body.session);
+  assert(cut.status === 403 && cut.body.code === 'not_allowed', 'untick the person and the phone stops at once');
+  db.prepare("UPDATE user_permission_overrides SET effect = 'allow' WHERE user_id = 'u-cashier' AND permission_id = 'cash.bank-deposits'").run();
+  for (let i = 0; i < 4; i += 1) await request(app).post('/api/deposit-app/unlock').set('Authorization', dev).send({ pin: '0000' });
+  const fifth = await request(app).post('/api/deposit-app/unlock').set('Authorization', dev).send({ pin: '0000' });
+  assert(fifth.body.code === 'phone_removed', 'five wrong PINs remove the phone');
+  const gone = await request(app).post('/api/deposit-app/unlock').set('Authorization', dev).send({ pin: '1234' });
+  assert(gone.status === 401 && gone.body.code === 'phone_unknown', 'after that even the right PIN needs a new code');
+  const mk2 = await request(app).post('/api/office/deposit-phones/code').set('Authorization', ownerAuth).send({ userId: 'u-cashier' });
+  const en2 = await request(app).post('/api/deposit-app/enroll').send({ code: mk2.body.code });
+  const list2 = await request(app).get('/api/office/deposit-phones').set('Authorization', ownerAuth);
+  const id2 = list2.body.phones[0].id;
+  await request(app).post(`/api/office/deposit-phones/${id2}/remove`).set('Authorization', ownerAuth).send({});
+  const removed = await request(app).post('/api/deposit-app/unlock').set('Authorization', `Device ${en2.body.token}`).send({ pin: '1234' });
+  assert(removed.status === 401 && removed.body.code === 'phone_unknown', 'a phone removed in Office stops at once');
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
