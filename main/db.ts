@@ -6402,6 +6402,32 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    // Office: a card payout from the card agent (a bank message labelled 'card_payout') confirmed
+    // against a run of card sales days, with the agent's fee. Append-only: undo stamps it.
+    version: 121,
+    name: 'add_office_card_payouts',
+    up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS office_card_payouts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          deposit_id INTEGER NOT NULL,
+          from_date TEXT NOT NULL,
+          to_date TEXT NOT NULL,
+          card_sales_cents INTEGER NOT NULL,
+          payout_cents INTEGER NOT NULL,
+          fee_cents INTEGER NOT NULL,
+          note TEXT,
+          created_by TEXT,
+          created_by_name TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          undone_at TEXT,
+          undone_by_name TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_office_card_payouts_deposit ON office_card_payouts(deposit_id);
+      `);
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {

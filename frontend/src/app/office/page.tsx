@@ -14,6 +14,7 @@ interface Explanation { id: number; reason: string; reasonLabel: string; note: s
 /** What every line that can need checking carries. */
 interface Checkable { key: string; problem?: ProblemKind; explanation?: Explanation; links?: string[] }
 interface Ticket extends Checkable {
+  paidOut?: string;
   billId: number; lineIndex: number; time: string; order: string; table: string; takenBy: string;
   method: 'cash' | 'card' | 'qr' | 'other'; methodLabel: string; amount: number; status: TicketStatus;
   bank?: { time: string; amount: number; currency: string };
@@ -53,6 +54,13 @@ interface Deposit {
   id: number; bank: 'ABA' | 'ACLEDA'; on: string; usdCents: number; khrRiel: number; expectedUsdCents: number; expectedKhrRiel: number;
   note: string | null; by: string; at: string; shifts: { sessionId: number; cashier: string; date: string; usdCents: number; khrRiel: number }[];
 }
+interface Suggestion { from: string; to: string; salesCents: number; expectedCents: number; diffCents: number; matches: boolean }
+interface CardPayout {
+  depositId: number; date: string; time: string; amountCents: number;
+  confirmed?: { id: number; from: string; to: string; salesCents: number; feeCents: number; note: string | null; by: string };
+  suggestion?: Suggestion | null;
+}
+interface CardPage { feePercent: number; senders: string[]; payouts: CardPayout[]; waiting: { date: string; salesCents: number }[]; today: string }
 interface DepositsPage { inSafe: Envelope[]; deposits: Deposit[]; today: string; start: string | null }
 
 /* ── Words (kept together so they are easy to translate later) ─────────── */
@@ -98,6 +106,31 @@ const COPY = {
   viewDay: 'Day',
   viewWeek: 'Week',
   viewDeposits: 'Deposits',
+  viewCard: 'Card',
+  paidOutOn: (on: string) => `Paid out ${on}`,
+  cd: {
+    settings: 'Card agent',
+    names: 'Name on the bank messages (comma between names)',
+    fee: 'Fee %',
+    save: 'Save',
+    noNames: 'Add the card agent\'s name as it appears on the bank messages, then upload the bank file again in Bank check.',
+    reupload: 'After changing the name, upload the bank file again in Bank check so earlier payments get the label.',
+    payouts: 'Card payouts from the bank',
+    noPayouts: 'No card payouts yet. They appear here once the card agent\'s name is saved and the bank file is uploaded.',
+    days: (a: string, b: string) => (a === b ? a : `${a} – ${b}`),
+    suggested: (days: string, sales: string, fee: number, expected: string) => `Suggested: ${days} · card sales ${sales} − ${fee}% = ${expected}`,
+    matches: '✓ matches',
+    off: (d: string) => `off by ${d}`,
+    none: 'No run of card days matches. Choose the days.',
+    confirm: 'Confirm',
+    choose: 'Choose days',
+    from: 'First day',
+    to: 'Last day',
+    paid: (days: string, sales: string, fee: string) => `Pays ${days} · card sales ${sales} · fee ${fee}`,
+    undo: 'Undo',
+    waiting: 'Card days not paid out yet',
+    noneWaiting: 'Every card day in the last 30 days is paid out.',
+  },
   bankedOn: (on: string, bank: string) => `Banked ${on} · ${bank}`,
   inSafe: 'In safe',
   bankedShort: (on: string) => `Banked ${on}`,
@@ -427,7 +460,9 @@ function DayLine({ l }: { l: Line }) {
   }
   const t = l.t;
   const bad = isProblem(l);
-  const where = t.bank
+  const where = t.paidOut
+    ? COPY.paidOutOn(new Date(`${t.paidOut}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }))
+    : t.bank
     ? COPY.bankIn(money(t.bank.amount, t.bank.currency), t.bank.time)
     : t.method === 'cash' && t.status !== 'bank_got_it'
       ? (l.banked ?? (l.cash === 'open' ? COPY.inDrawer : l.cash === 'not_counted' ? COPY.notCounted : COPY.inEnvelope))
@@ -703,6 +738,105 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
   );
 }
 
+function CardView({ page, onPage }: { page: CardPage; onPage: (p: CardPage) => void }) {
+  const [names, setNames] = useState(page.senders.join(', '));
+  const [fee, setFee] = useState(String(page.feePercent));
+  const [pick, setPick] = useState<{ id: number; from: string; to: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const short = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const days = (a: string, b: string) => COPY.cd.days(short(a), short(b));
+  const call = (path: string, body: Record<string, unknown>) => {
+    setBusy(true); setErr(null);
+    api.post(path, body)
+      .then(({ data }) => { onPage(data); setPick(null); })
+      .catch((x) => setErr(errorText(x)))
+      .finally(() => setBusy(false));
+  };
+  const field = 'h-9 rounded-lg border border-neutral-300 bg-white px-2 text-sm';
+  return (
+    <div className="space-y-3">
+      <section className="flex flex-wrap items-end gap-3 rounded-2xl border border-neutral-200 bg-white px-3 py-2.5">
+        <h2 className="w-full font-bold">{COPY.cd.settings}</h2>
+        <label className="min-w-64 flex-1 text-sm font-semibold text-neutral-700">{COPY.cd.names}
+          <input value={names} onChange={(x) => setNames(x.target.value)} className={`${field} mt-1 w-full uppercase`} />
+        </label>
+        <label className="w-24 text-sm font-semibold text-neutral-700">{COPY.cd.fee}
+          <input inputMode="decimal" value={fee} onChange={(x) => setFee(x.target.value)} className={`${field} mt-1 w-full`} />
+        </label>
+        <button type="button" disabled={busy} onClick={() => call('/office/card/settings', { senders: names.split(',').map((n) => n.trim()).filter(Boolean), feePercent: Number(fee) })}
+          className="h-9 rounded-lg bg-neutral-900 px-4 text-sm font-semibold text-white disabled:opacity-40">{COPY.cd.save}</button>
+        <p className="w-full text-xs text-neutral-600">{page.senders.length ? COPY.cd.reupload : COPY.cd.noNames}</p>
+      </section>
+
+      {err && <p className="text-sm font-semibold text-red-700">{err}</p>}
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.cd.payouts}</h2>
+        {page.payouts.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.cd.noPayouts}</p>}
+        <ul className="divide-y divide-neutral-100">
+          {page.payouts.map((p) => (
+            <li key={p.depositId} className="space-y-1.5 px-3 py-2.5">
+              <div className="flex flex-wrap items-baseline gap-x-4">
+                <span className="w-24 font-semibold">{dayLabel(p.date)}</span>
+                <span className="tabular-nums text-neutral-600">{p.time}</span>
+                <span className="text-lg font-black tabular-nums">{usd(p.amountCents / 100)}</span>
+                {p.confirmed && (
+                  <>
+                    <span className="text-sm font-semibold text-emerald-700">{COPY.cd.paid(days(p.confirmed.from, p.confirmed.to), usd(p.confirmed.salesCents / 100), usd(p.confirmed.feeCents / 100))}</span>
+                    <button type="button" disabled={busy} onClick={() => call(`/office/card/${p.confirmed!.id}/undo`, {})} className="ml-auto text-sm font-semibold text-neutral-600 underline">{COPY.cd.undo}</button>
+                  </>
+                )}
+              </div>
+              {!p.confirmed && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {p.suggestion ? (
+                    <>
+                      <span className="text-sm text-neutral-800">{COPY.cd.suggested(days(p.suggestion.from, p.suggestion.to), usd(p.suggestion.salesCents / 100), page.feePercent, usd(p.suggestion.expectedCents / 100))}</span>
+                      <span className={`text-sm font-bold ${p.suggestion.matches ? 'text-emerald-700' : 'text-amber-700'}`}>
+                        {p.suggestion.matches ? COPY.cd.matches : COPY.cd.off(usd(Math.abs(p.suggestion.diffCents) / 100))}
+                      </span>
+                      <button type="button" disabled={busy} onClick={() => call('/office/card/confirm', { depositId: p.depositId, from: p.suggestion!.from, to: p.suggestion!.to })}
+                        className="rounded-md bg-emerald-700 px-3 py-1 text-sm font-semibold text-white disabled:opacity-40">{COPY.cd.confirm}</button>
+                    </>
+                  ) : <span className="text-sm text-amber-700">{COPY.cd.none}</span>}
+                  <button type="button" onClick={() => setPick({ id: p.depositId, from: p.suggestion?.from ?? p.date, to: p.suggestion?.to ?? p.date })}
+                    className="rounded-md border border-neutral-300 px-3 py-1 text-sm font-semibold">{COPY.cd.choose}</button>
+                </div>
+              )}
+              {pick?.id === p.depositId && (
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="text-xs font-semibold text-neutral-700">{COPY.cd.from}
+                    <input type="date" value={pick.from} max={p.date} onChange={(x) => setPick({ ...pick, from: x.target.value })} className={`${field} mt-1 block`} />
+                  </label>
+                  <label className="text-xs font-semibold text-neutral-700">{COPY.cd.to}
+                    <input type="date" value={pick.to} max={p.date} onChange={(x) => setPick({ ...pick, to: x.target.value })} className={`${field} mt-1 block`} />
+                  </label>
+                  <button type="button" disabled={busy || !pick.from || !pick.to} onClick={() => call('/office/card/confirm', { depositId: p.depositId, from: pick.from, to: pick.to })}
+                    className="h-9 rounded-lg bg-emerald-700 px-3 text-sm font-semibold text-white disabled:opacity-40">{COPY.cd.confirm}</button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.cd.waiting}</h2>
+        {page.waiting.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.cd.noneWaiting}</p>}
+        <ul className="divide-y divide-neutral-100">
+          {page.waiting.map((w) => (
+            <li key={w.date} className="flex items-baseline gap-4 px-3 py-2">
+              <span className="w-24 font-semibold">{dayLabel(w.date)}</span>
+              <span className="ml-auto text-lg font-black tabular-nums">{usd(w.salesCents / 100)}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
 /* ── Page ─────────────────────────────────────────────────────────────── */
 
 export default function OfficePage() {
@@ -712,7 +846,8 @@ export default function OfficePage() {
   const [day, setDay] = useState<Day | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
-  const [view, setView] = useState<'day' | 'week' | 'deposits'>('day');
+  const [view, setView] = useState<'day' | 'week' | 'deposits' | 'card'>('day');
+  const [card, setCard] = useState<CardPage | null>(null);
   const [dep, setDep] = useState<DepositsPage | null>(null);
   const [week, setWeek] = useState<Week | null>(null);
 
@@ -744,10 +879,10 @@ export default function OfficePage() {
     return () => { live = false; };
   }, [date, tick, view]);
   useEffect(() => {
-    if (view !== 'deposits') return;
+    if (view !== 'deposits' && view !== 'card') return;
     let live = true;
-    api.get('/office/deposits')
-      .then(({ data }) => { if (live) setDep(data); })
+    api.get(view === 'card' ? '/office/card' : '/office/deposits')
+      .then(({ data }) => { if (live) { if (view === 'card') setCard(data); else setDep(data); } })
       .catch((e) => { if (live) setError(errorText(e)); });
     return () => { live = false; };
   }, [tick, view]);
@@ -771,12 +906,12 @@ export default function OfficePage() {
       <nav className="flex flex-wrap items-center gap-2" aria-label={COPY.pickDate}>
         <h1 className="mr-3 text-2xl font-bold tracking-tight">{COPY.title}</h1>
         <div className="flex h-9 rounded-lg border border-neutral-200 bg-white p-0.5" role="tablist">
-          {(['day', 'week', 'deposits'] as const).map((v) => (
+          {(['day', 'week', 'deposits', 'card'] as const).map((v) => (
             <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
-              className={`rounded-md px-3 text-sm font-semibold ${view === v ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{v === 'day' ? COPY.viewDay : v === 'week' ? COPY.viewWeek : COPY.viewDeposits}</button>
+              className={`rounded-md px-3 text-sm font-semibold ${view === v ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{v === 'day' ? COPY.viewDay : v === 'week' ? COPY.viewWeek : v === 'deposits' ? COPY.viewDeposits : COPY.viewCard}</button>
           ))}
         </div>
-        {view !== 'deposits' && (
+        {view !== 'deposits' && view !== 'card' && (
           <>
         <button type="button" className={dayBtn(date === today)} onClick={() => setDate(today)}>{COPY.today}</button>
         <button type="button" className={dayBtn(date === shiftDate(today, -1))} onClick={() => setDate(shiftDate(today, -1))}>{COPY.yesterday}</button>
@@ -801,6 +936,7 @@ export default function OfficePage() {
       {!day && !error && <p className="text-neutral-500">{COPY.loading}</p>}
 
       {view === 'deposits' && dep && <DepositsView page={dep} onPage={setDep} />}
+      {view === 'card' && card && <CardView page={card} onPage={setCard} />}
 
       {view === 'week' && week && <WeekTable week={week} onPick={(d) => { setDate(d); setView('day'); }} />}
 

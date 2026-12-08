@@ -50,7 +50,7 @@ export interface ParsedDeposit {
   localTime: string;
   amount: number;
   currency: 'USD' | 'KHR';
-  kind: 'khqr' | 'acleda';
+  kind: 'khqr' | 'acleda' | 'card_payout';
 }
 
 const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
@@ -92,7 +92,22 @@ const pad = (n: number) => String(n).padStart(2, '0');
  * Read ACLEDA "Received …" messages. Returns the deposits found and how many "Received" messages
  * could not be read (missing date, amount or reference). Names never leave this function.
  */
-export function parseBankMessages(input: string): { deposits: ParsedDeposit[]; unreadable: number } {
+/** The text after "from " up to the comma: the sender. Compared, never kept. */
+function senderOf(chunk: string): string {
+  const i = chunk.toLowerCase().indexOf(' from ');
+  if (i < 0) return '';
+  const rest = chunk.slice(i + 6);
+  const end = rest.indexOf(',');
+  return (end < 0 ? rest.slice(0, 60) : rest.slice(0, end)).trim().toUpperCase();
+}
+
+/**
+ * cardSenders: senders the owner marked as the card agent. Their payments are labelled
+ * 'card_payout' (card sales paid out, less the fee), never matched to QR tickets. The name itself is
+ * only compared, not stored with the payment.
+ */
+export function parseBankMessages(input: string, cardSenders: string[] = []): { deposits: ParsedDeposit[]; unreadable: number } {
+  const card = new Set(cardSenders.map((n) => n.trim().toUpperCase()).filter(Boolean));
   const text = plainText(String(input || ''));
   const chunks = text.split(/(?=Received\s+[\d,])/i).filter((c) => /^Received\s+[\d,]/i.test(c));
   const deposits: ParsedDeposit[] = [];
@@ -117,7 +132,7 @@ export function parseBankMessages(input: string): { deposits: ParsedDeposit[]; u
       localTime: `${w[3]}-${pad(month)}-${pad(day)} ${pad(hour)}:${pad(minute)}`,
       amount: Math.round(amount * 100) / 100,
       currency: a[2].toUpperCase() as 'USD' | 'KHR',
-      kind: hash || /by\s+KHQR/i.test(chunk) ? 'khqr' : 'acleda',
+      kind: card.has(senderOf(chunk)) ? 'card_payout' : hash || /by\s+KHQR/i.test(chunk) ? 'khqr' : 'acleda',
     });
   }
   return { deposits, unreadable };
@@ -135,7 +150,7 @@ export function localToUtc(localTime: string, timezone: string): string {
 export function addDeposits(input: string, addedBy: string | null, db: Db = getDatabase()): { added: number; already: number; unreadable: number } {
   ensureTables(db);
   if (typeof input !== 'string' || !input.trim()) throw new BankCheckError(400, 'empty', 'Paste the bank messages first.');
-  const { deposits, unreadable } = parseBankMessages(input);
+  const { deposits, unreadable } = parseBankMessages(input, cardPayoutSenders(db));
   if (!deposits.length) {
     throw new BankCheckError(400, 'nothing_found', 'No bank payment messages found. Copy the ACLEDA messages that start with "Received".');
   }
@@ -144,14 +159,39 @@ export function addDeposits(input: string, addedBy: string | null, db: Db = getD
     INSERT OR IGNORE INTO bank_deposits (bank, ref, paid_at, amount, currency, kind, added_at, added_by)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
+  // A message already saved before its sender was marked as the card agent gets the label now.
+  const relabel = db.prepare(`UPDATE bank_deposits SET kind = 'card_payout' WHERE bank = ? AND ref = ? AND kind <> 'card_payout'`);
   let added = 0;
   const at = now();
   db.transaction(() => {
     for (const d of deposits) {
-      added += insert.run(d.bank, d.ref, localToUtc(d.localTime, tz), d.amount, d.currency, d.kind, at, addedBy).changes;
+      const n = insert.run(d.bank, d.ref, localToUtc(d.localTime, tz), d.amount, d.currency, d.kind, at, addedBy).changes;
+      added += n;
+      if (!n && d.kind === 'card_payout') relabel.run(d.bank, d.ref);
     }
   })();
   return { added, already: deposits.length - added, unreadable };
+}
+
+const CARD_SENDERS_KEY = 'office_card_payout_senders';
+
+/** Bank senders the owner marked as the card agent (upper case). */
+export function cardPayoutSenders(db: Db = getDatabase()): string[] {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(CARD_SENDERS_KEY) as { value?: string } | undefined;
+  try {
+    const list = JSON.parse(row?.value || '[]');
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string').map((x) => x.trim().toUpperCase()).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function setCardPayoutSenders(names: unknown, db: Db = getDatabase()): string[] {
+  if (!Array.isArray(names) || names.length > 10) throw new BankCheckError(400, 'bad_names', 'Give up to 10 names.');
+  const clean = Array.from(new Set(names.map((n) => (typeof n === 'string' ? n.trim().toUpperCase().slice(0, 60) : '')).filter(Boolean)));
+  db.prepare(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now'))
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).run(CARD_SENDERS_KEY, JSON.stringify(clean));
+  return clean;
 }
 
 export function clearDeposits(db: Db = getDatabase()): number {
@@ -211,7 +251,7 @@ export interface BankCheckResult {
 const ms = (s: string) => parseDbTimestamp(s).getTime();
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-function exchangeRate(db: Db): number {
+export function exchangeRate(db: Db): number {
   const row = db.prepare("SELECT value FROM settings WHERE key = 'usd_khr_exchange_rate'").get() as { value?: string } | undefined;
   const n = Number(row?.value);
   return Number.isFinite(n) && n > 100 ? n : 4100;
@@ -227,7 +267,7 @@ function methodNames(db: Db): Map<number, string> {
   return new Map(rows.map((r) => [Number(r.id), String(r.name).replace(/\s*\(manual\)\s*$/i, '').trim()]));
 }
 
-function posLines(db: Db, startUtc: string, endUtc: string): { acleda: PosLine[]; other: PosLine[] } {
+export function posLines(db: Db, startUtc: string, endUtc: string): { acleda: PosLine[]; other: PosLine[] } {
   const ids = acledaMethodIds(db);
   const names = methodNames(db);
   const rows = db.prepare(`
@@ -329,7 +369,7 @@ export function bankCheck(from: string, to: string, db: Db = getDatabase()): Ban
 
   const rows = db.prepare(`
     SELECT id, paid_at, amount, currency, kind FROM bank_deposits
-    WHERE bank = 'acleda' AND paid_at >= ? AND paid_at < ? ORDER BY paid_at
+    WHERE bank = 'acleda' AND kind <> 'card_payout' AND paid_at >= ? AND paid_at < ? ORDER BY paid_at
   `).all(rangeStart, rangeEnd) as { id: number; paid_at: string; amount: number; currency: string; kind: string }[];
   const deposits: Deposit[] = rows.map((r) => ({
     id: r.id, t: ms(r.paid_at), time: r.paid_at, amount: Number(r.amount), currency: r.currency,
