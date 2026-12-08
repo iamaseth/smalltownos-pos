@@ -25,10 +25,25 @@ export interface Order {
   id: number; number: string; kind: 'order' | 'market' | 'other'; status: 'draft' | 'ordered' | 'confirmed' | 'received' | 'cancelled';
   vendor_id: string | null; vendor_name: string | null; note: string | null; sent_via: string | null; sent_at: string | null; received_at: string | null;
   total_usd_cents: number; total_khr_riel: number; paid_with: 'till' | 'other' | null; created_at: string;
-  created_by_name: string | null; created_by_role: string | null; lines: OrderLine[];
+  created_by_name: string | null; created_by_role: string | null; lines: OrderLine[]; vendor_invoice_number?: string | null;
 }
 export interface TillState { allowed: boolean; reason: string | null }
-export interface Me { name: string | null; role: string | null; can_order: boolean; can_receive: boolean; can_manage_vendors: boolean; ai?: boolean; till: TillState; phone?: boolean; can_manage_phones?: boolean }
+export interface Me { name: string | null; role: string | null; can_order: boolean; can_receive: boolean; can_manage_vendors: boolean; ai?: boolean; till: TillState; phone?: boolean; can_manage_phones?: boolean; lang?: Lang }
+
+/* ── screen language: Khmer (with English beside it) or English only ─── */
+export type Lang = 'km' | 'en';
+/** Khmer mode: "ខ្មែរ · English". English mode: English only. */
+export const tr = (lang: Lang | undefined, km: string, en: string) => (lang === 'en' ? en : `${km} · ${en}`);
+/** The big name and the small one under it. */
+export const bigName = (lang: Lang | undefined, name: string, nameKm: string | null) => (lang === 'en' ? name : nameKm || name);
+export const smallName = (lang: Lang | undefined, name: string, nameKm: string | null) => (lang === 'en' ? nameKm : nameKm ? name : null);
+
+export function LangButton({ lang, onChange }: { lang: Lang | undefined; onChange: (l: Lang) => void }) {
+  return (
+    <button type="button" onClick={() => onChange(lang === 'en' ? 'km' : 'en')} aria-label={lang === 'en' ? 'ភាសាខ្មែរ' : 'English'}
+      className="rounded-full border px-3 py-1.5 text-xs font-bold">{lang === 'en' ? 'ខ្មែរ' : 'EN'}</button>
+  );
+}
 
 export function errorText(error: unknown, fallback: string): string {
   if (axios.isAxiosError(error) && typeof error.response?.data?.error === 'string') return error.response.data.error;

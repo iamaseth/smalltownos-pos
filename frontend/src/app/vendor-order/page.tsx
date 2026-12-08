@@ -27,7 +27,7 @@ const WORDS = {
     total: 'សរុប', invoice: 'លេខវិក្កយបត្ររបស់អ្នក (មិនចាំបាច់)', note: 'កំណត់ចំណាំ (មិនចាំបាច់)', save: 'រក្សាទុក', ready: 'ត្រៀមដឹកជញ្ជូន',
     readyDone: 'បានផ្ញើរួច។ អ្នកនៅតែអាចកែបានរហូតដល់ពេលដឹក។', saved: 'បានរក្សាទុក', notAvailable: 'អស់ស្តុក', tapPrice: 'ចុចដើម្បីកែតម្លៃ',
     newPrice: 'តម្លៃថ្មី', ok: 'យល់ព្រម', cancel: 'បោះបង់', loading: 'កំពុងបើក…', expires: 'តំណនេះផុតកំណត់', noLink: 'តំណនេះមិនពេញលេញ។ សូមបើកតំណចុងក្រោយក្នុងក្រុម Telegram។',
-    invoiceTitle: 'វិក្កយបត្រ', photo: 'ថតរូបវិក្កយបត្រ', photoReady: 'រូបថតរួចរាល់ (ផ្ញើពេលរក្សាទុក)', remove: 'លុប', link: 'ឬដាក់តំណវិក្កយបត្រ (https://…)',
+    invoiceTitle: 'វិក្កយបត្រ', invoiceNumber: 'លេខវិក្កយបត្រ', photo: 'ថតរូបវិក្កយបត្រ', photoReady: 'រូបថតរួចរាល់ (ផ្ញើពេលរក្សាទុក)', remove: 'លុប', link: 'ឬដាក់តំណវិក្កយបត្រ (https://…)',
     sentPhoto: 'បានផ្ញើរូបវិក្កយបត្រ', sentLink: 'បានផ្ញើតំណ', badPhoto: 'មិនអាចអានរូបថតបានទេ។ សូមថតម្តងទៀត។',
   },
   en: {
@@ -35,7 +35,7 @@ const WORDS = {
     total: 'Total', invoice: 'Your invoice number (optional)', note: 'Note (optional)', save: 'Save', ready: 'Ready to deliver',
     readyDone: 'Sent. You can still change it until delivery.', saved: 'Saved', notAvailable: 'not available', tapPrice: 'Tap to change the price',
     newPrice: 'New price', ok: 'OK', cancel: 'Cancel', loading: 'Opening…', expires: 'This link expires', noLink: 'This link is not complete. Open the latest link in the Telegram group.',
-    invoiceTitle: 'Invoice', photo: 'Take a photo of the invoice', photoReady: 'Photo ready (sent when you save)', remove: 'Remove', link: 'Or paste a link to the invoice (https://…)',
+    invoiceTitle: 'Invoice', invoiceNumber: 'Invoice number', photo: 'Take a photo of the invoice', photoReady: 'Photo ready (sent when you save)', remove: 'Remove', link: 'Or paste a link to the invoice (https://…)',
     sentPhoto: 'Invoice photo sent', sentLink: 'Link sent', badPhoto: 'The photo could not be read. Take it again.',
   },
 } as const;
@@ -195,6 +195,9 @@ export default function VendorOrderPage() {
 
       <div className="mb-3 space-y-2 rounded-xl border border-neutral-200 p-3">
         <p className="font-semibold">{w.invoiceTitle}</p>
+        <label className="block text-sm text-neutral-600">{w.invoiceNumber}
+          <input value={invoice} onChange={(e) => setInvoice(e.target.value)} maxLength={60} className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-base" />
+        </label>
         {(order.invoices ?? []).map((i, k) => (
           <p key={k} className="text-sm font-semibold text-emerald-700">✓ {i.kind === 'photo' ? w.sentPhoto : `${w.sentLink}: ${i.host ?? ''}`}</p>
         ))}
@@ -213,10 +216,7 @@ export default function VendorOrderPage() {
           className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-base" />
       </div>
 
-      <label className="block text-sm text-neutral-600">{w.invoice}
-        <input value={invoice} onChange={(e) => setInvoice(e.target.value)} maxLength={60} className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-base" />
-      </label>
-      <label className="mt-3 block text-sm text-neutral-600">{w.note}
+      <label className="block text-sm text-neutral-600">{w.note}
         <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-base" />
       </label>
 

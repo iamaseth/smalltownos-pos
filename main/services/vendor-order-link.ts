@@ -187,7 +187,7 @@ export function vendorOrderView(db: Db, token: unknown): VendorOrderView {
     ready_at: link.confirmed_at,
     expires_at: link.expires_at,
     lines: readLines(db, order.id),
-    invoices: invoicesOf(db, order.id).filter((i) => i.source === 'vendor').map((i) => ({ kind: i.has_photo ? 'photo' as const : 'link' as const, host: i.host })),
+    invoices: invoicesOf(db, order.id).filter((i) => i.source === 'vendor' && i.kind === 'invoice').map((i) => ({ kind: i.has_photo ? 'photo' as const : 'link' as const, host: i.host })),
   };
 }
 

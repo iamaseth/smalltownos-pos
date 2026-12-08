@@ -6518,6 +6518,16 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    // BackStreet deliveries: besides the invoice, a photo of what arrived (e.g. the crate of vegetables)
+    // as proof. Added only: one new column, existing rows are invoices.
+    version: 125,
+    name: 'add_purchase_delivery_photo_kind',
+    up: () => {
+      const cols = (db.prepare('PRAGMA table_info(purchase_order_invoices)').all() as Array<{ name: string }>).map((c) => c.name);
+      if (!cols.includes('kind')) db.exec("ALTER TABLE purchase_order_invoices ADD COLUMN kind TEXT NOT NULL DEFAULT 'invoice'");
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {

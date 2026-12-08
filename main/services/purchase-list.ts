@@ -55,6 +55,32 @@ export function setAreaOf(userId: string, area: unknown): Area {
   return area;
 }
 
+/* ── each person's language on the Purchasing screens (kept on the server: shared phones) ── */
+
+const LANG_KEY = 'purchase_lang_people';
+export type ScreenLang = 'km' | 'en';
+
+function langs(): Record<string, ScreenLang> {
+  try {
+    const parsed = JSON.parse(getSettingValue(LANG_KEY) || '{}');
+    if (!parsed || typeof parsed !== 'object') return {};
+    return Object.fromEntries(Object.entries(parsed).filter(([, v]) => v === 'km' || v === 'en')) as Record<string, ScreenLang>;
+  } catch {
+    return {};
+  }
+}
+
+/** Khmer by default; English once the person taps EN. */
+export function langOf(userId: string): ScreenLang {
+  return langs()[userId] ?? 'km';
+}
+
+export function setLangOf(userId: string, lang: unknown): ScreenLang {
+  if (lang !== 'km' && lang !== 'en') throw new PurchasingError(400, 'Choose km or en');
+  upsertSettings({ [LANG_KEY]: JSON.stringify({ ...langs(), [userId]: lang }) });
+  return lang;
+}
+
 export function cutoffTime(): string {
   const value = (getSettingValue(CUTOFF_KEY) || '').trim();
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : DEFAULT_CUTOFF;

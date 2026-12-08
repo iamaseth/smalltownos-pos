@@ -7,6 +7,7 @@ import { PurchasingAiError, purchasingAiReady, understandSpoken } from '../servi
 import { createVendorLink, vendorLinkStatus } from '../services/vendor-order-link';
 import { PurchasingPhoneError, CODE_MINUTES as PHONE_CODE_MINUTES, allowedPeople as phoneAllowedPeople, createCode as createPhoneCode, listPhones, removePhone } from '../services/purchasing-phone';
 import { arrivingOrders, doorCheck, invoicePhoto, invoicesOf } from '../services/purchase-delivery';
+import { langOf, setLangOf } from '../services/purchase-list';
 import { addLines, areaList, areaOf, isArea, managerList, markDone, moveLine, resolveLine, sendList, setAreaOf, setLineQuantity, type Area } from '../services/purchase-list';
 import {
   PurchasingError,
@@ -90,6 +91,7 @@ router.get('/me', anyPurchasing, handle((req, res) => {
     can_receive: hasPermission(me, 'purchasing.receive'),
     can_manage_vendors: hasPermission(me, 'purchasing.vendors.manage'),
     list_area: areaOf(me),
+    lang: langOf(me),
     phone: Boolean((req as Request & { user?: { purchasingPhone?: string } }).user?.purchasingPhone),
     can_manage_phones: hasPermission(me, 'office.manage') && !(req as Request & { user?: { purchasingPhone?: string } }).user?.purchasingPhone,
     ai: purchasingAiReady(),
@@ -238,6 +240,10 @@ router.get('/list', listStaff, handle((req, res) => {
   res.json(areaList(getDatabase(), listArea(req, req.query.area), me));
 }));
 
+router.post('/lang', anyPurchasing, handle((req, res) => {
+  res.json({ lang: setLangOf(userId(req), req.body?.lang) });
+}));
+
 router.post('/list/area', listStaff, handle((req, res) => {
   res.json({ area: setAreaOf(userId(req), req.body?.area) });
 }));
@@ -287,7 +293,7 @@ router.get('/door', requirePermission('purchasing.order'), handle((_req, res) =>
 
 router.post('/door/:id', requirePermission('purchasing.order'), handle((req, res) => {
   const body = req.body ?? {};
-  res.json({ order: doorCheck(getDatabase(), orderId(req.params.id), { lines: body.lines, photo: body.photo, url: body.url }, userId(req)) });
+  res.json({ order: doorCheck(getDatabase(), orderId(req.params.id), { lines: body.lines, photo: body.photo, url: body.url, goods_photos: body.goods_photos }, userId(req)) });
 }));
 
 router.get('/orders/:id/invoices/:invoice', anyPurchasing, handle((req, res) => {

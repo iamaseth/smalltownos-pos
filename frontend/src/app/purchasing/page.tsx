@@ -5,7 +5,7 @@ import Link from 'next/link';
 import toast from 'react-hot-toast';
 import { ClipboardList, Lock, ShoppingBag, ShoppingCart, Smartphone, Truck } from 'lucide-react';
 import api from '@/lib/api';
-import { Card, Label, Phone, errorText, timeText, whoText, type Me, type Order } from '@/components/purchasing/common';
+import { Card, Label, LangButton, Phone, errorText, timeText, whoText, type Lang, type Me, type Order } from '@/components/purchasing/common';
 import { MarketOther } from '@/components/purchasing/MarketOther';
 import { KitchenList, ManagerList } from '@/components/purchasing/DayList';
 import { PhoneGate, type PhoneMode } from '@/components/purchasing/PhoneGate';
@@ -73,15 +73,20 @@ function PurchasingApp({ phone }: { phone: PhoneMode | null }) {
   if (!me) return <Phone title="Purchasing"><p className="text-neutral-500">Loading…</p></Phone>;
 
   // Kitchen and bar staff: only their list. Nothing else to learn.
+  const changeLang = (lang: Lang) => {
+    setMe((m) => (m ? { ...m, lang } : m));
+    api.post('/purchasing/lang', { lang }).catch(() => undefined);
+  };
+  const langButton = <LangButton lang={me.lang} onChange={changeLang} />;
   const lockButton = phone
     ? <button type="button" onClick={phone.onLock} className="flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold"><Lock className="size-3.5" /> Lock</button>
     : null;
   if (me.can_order && !me.can_receive && !me.can_manage_vendors) {
-    return <KitchenList me={me} right={lockButton} afterDone={phone?.shared ? phone.onLock : undefined} />;
+    return <KitchenList me={me} right={<div className="flex gap-1">{langButton}{lockButton}</div>} afterDone={phone?.shared ? phone.onLock : undefined} />;
   }
   if (view.name === 'phones') return <PhonesScreen onBack={home} />;
   if (view.name === 'list') return <ManagerList me={me} onBack={home} onOrders={() => setView({ name: 'orders' })} onArea={(area) => setView({ name: 'area', area })} />;
-  if (view.name === 'area') return <KitchenList me={me} area={view.area} onBack={() => setView({ name: 'list' })} />;
+  if (view.name === 'area') return <KitchenList me={me} area={view.area} right={langButton} onBack={() => setView({ name: 'list' })} />;
   if (view.name === 'market') return <MarketOther me={me} onDone={home} onBack={home} />;
   if (view.name === 'order') return <OrderForm me={me} initial={view.edit} onSaved={() => setView({ name: 'orders' })} onBack={home} />;
   if (view.name === 'orders') return <OrdersScreen me={me} onNew={() => setView({ name: 'order', edit: null })} onReceive={(id) => setView({ name: 'receive', id })} onEdit={edit} onBack={home} />;
@@ -89,7 +94,7 @@ function PurchasingApp({ phone }: { phone: PhoneMode | null }) {
 
   return (
     <Phone title="Purchasing" sub={whoText(me.name, me.role)}
-      right={lockButton ?? <Link href="/dashboard" className="rounded-full border px-3 py-1.5 text-xs font-semibold">POS</Link>}>
+      right={<div className="flex gap-1">{langButton}{lockButton ?? <Link href="/dashboard" className="rounded-full border px-3 py-1.5 text-xs font-semibold">POS</Link>}</div>}>
       {me.can_manage_phones && (
         <button type="button" onClick={() => setView({ name: 'phones' })} className="flex w-full items-center gap-3 rounded-2xl bg-white px-4 py-3 text-left">
           <Smartphone className="size-6" /><span><span className="block font-bold">Phones</span><span className="block text-xs text-neutral-500">Approve a phone once; then just a PIN</span></span>

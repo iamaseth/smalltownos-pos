@@ -90,7 +90,8 @@ async function main(): Promise<void> {
     assertEqualOrThrow((await api(baseUrl, `/api/purchasing/door/${order.id}`, { method: 'POST', headers: K, body: { lines: [{ id: 999999, quantity: 1 }] } })).status, 400, 'a line from another order is refused');
     assertEqualOrThrow((await api(baseUrl, `/api/purchasing/door/${order.id}`, { method: 'POST', headers: K, body: { lines: [{ id: lBeef.id, quantity: -1 }] } })).status, 400, 'no negative amounts');
     const beforeBeef = stock(db, beef.id);
-    const counted = await api(baseUrl, `/api/purchasing/door/${order.id}`, { method: 'POST', headers: K, body: { lines: [{ id: lBeef.id, quantity: 3.5 }, { id: lPork.id, quantity: 3 }], photo: PHOTO } });
+    const counted = await api(baseUrl, `/api/purchasing/door/${order.id}`, { method: 'POST', headers: K, body: { lines: [{ id: lBeef.id, quantity: 3.5 }, { id: lPork.id, quantity: 3 }], photo: PHOTO, goods_photos: [PHOTO, PHOTO] } });
+    assertEqualOrThrow((await api(baseUrl, `/api/purchasing/door/${order.id}`, { method: 'POST', headers: K, body: { lines: [{ id: lBeef.id, quantity: 1 }], goods_photos: [PHOTO, PHOTO, PHOTO, PHOTO] } })).status, 400, 'at most 3 photos of what arrived');
     assertEqualOrThrow(counted.status, 200, 'door check saved');
     assertOrThrow(counted.data.order.door_checked_by_name === 'cook' && counted.data.order.invoices === 3, 'checked by cook; the door photo is the 3rd invoice item');
     const c = Object.fromEntries(counted.data.order.lines.map((l: any) => [l.name, l.counted]));
@@ -100,9 +101,10 @@ async function main(): Promise<void> {
 
     console.log('\n─── manager ───');
     const view = (await api(baseUrl, `/api/purchasing/orders/${order.id}`, { headers: O })).data;
-    assertOrThrow(view.door && view.door.by_name === 'cook' && view.invoices.length === 3, 'manager sees who counted and 3 invoice items');
+    assertOrThrow(view.door && view.door.by_name === 'cook' && view.invoices.length === 5, 'manager sees who counted, 3 invoice items and 2 photos of what arrived');
+    assertEqualOrThrow(view.invoices.filter((i: any) => i.kind === 'goods' && i.source === 'door' && i.has_photo).length, 2, 'the 2 proof photos are marked as photos of what arrived');
     assertOrThrow(view.order.lines.find((l: any) => l.id === lBeef.id).door_quantity === 3.5, 'and the kitchen’s count per line');
-    const photoId = view.invoices.find((i: any) => i.source === 'door').id;
+    const photoId = view.invoices.find((i: any) => i.source === 'door' && i.kind === 'invoice').id;
     const photo = await api(baseUrl, `/api/purchasing/orders/${order.id}/invoices/${photoId}`, { headers: K });
     assertOrThrow(photo.status === 200 && photo.data.photo === PHOTO, 'the invoice photo opens (kitchen and manager)');
     assertEqualOrThrow((await api(baseUrl, `/api/purchasing/orders/${order.id}/invoices/${photoId}`, { headers: W })).status, 403, 'not for someone without Purchasing');

@@ -502,7 +502,7 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
         </Card>
       )}
 
-      <InvoiceList orderId={order.id} invoices={invoices} />
+      <InvoiceList orderId={order.id} invoices={invoices} number={order.vendor_invoice_number} />
       <Label>What arrived?</Label>
       {door && <p className="px-1 text-sm font-semibold text-emerald-800">Counted at the door by {door.by_name ?? 'the kitchen'} at {timeText(door.checked_at)}. Check and change if needed.</p>}
       {lines.map((l) => {
