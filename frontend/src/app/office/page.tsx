@@ -111,6 +111,44 @@ const COPY = {
   viewCard: 'Card',
   viewMoney: 'Money out',
   viewBank: 'Bank',
+  viewBooks: 'Books',
+  bk: {
+    balanced: 'Balanced',
+    notBalanced: 'Does not balance',
+    matches: 'Same as the Day view',
+    notMatches: 'Different from the Day view',
+    needs: (v: string, name: string) => `${v} went to ${name}. Choose an account for it below.`,
+    sales: 'Sales of the day',
+    code: 'Code',
+    account: 'Account',
+    debit: 'Debit',
+    credit: 'Credit',
+    total: 'Total',
+    none: 'Nothing to book this day.',
+    tips: (v: string) => `Tips to staff (${v}) are not an expense and are not booked.`,
+    setup: 'Which account',
+    groups: 'Menu groups',
+    kinds: 'Spending kinds',
+    vat: 'VAT',
+    vatNone: 'Not VAT-registered',
+    vatIncluded: 'VAT-registered, menu prices include VAT',
+    save: 'Save',
+    saved: 'Saved.',
+    month: 'This month by account',
+    showMonth: 'Show this month',
+    monthTitle: (from: string, to: string, n: number) => `${from} – ${to} · ${n} days`,
+    revenue: 'Sales',
+    expense: 'Spending',
+    other: 'Money and balances',
+    toi: 'TOI 01',
+    chart: 'Chart of accounts',
+    showChart: 'Show all accounts',
+    hideChart: 'Hide accounts',
+    kindNames: {
+      stock: 'Food and drink stock', cleaning: 'Cleaning', repair: 'Repairs', equipment: 'Equipment', transport: 'Transport',
+      music: 'Music', other: 'Other', till_other: 'Till pay-outs, no bill',
+    } as Record<string, string>,
+  },
   mo: {
     fromTill: 'From the till',
     byOwner: 'Paid by you or bank',
@@ -954,6 +992,185 @@ function MoneyView({ page, date, onPage }: { page: MoneyPage; date: string; onPa
   );
 }
 
+interface BookLine { code: string; name: string; debitUsd: number; creditUsd: number; debitKhr: number; creditKhr: number }
+interface OfficeAccountRow { code: string; name: string; type: string; toi: string | null; monthly: string | null; khmer: string | null; heading?: true }
+interface BooksPage {
+  day: {
+    date: string; entries: { key: string; title: string; lines: BookLine[] }[];
+    totals: { debitUsd: number; creditUsd: number; debitKhr: number; creditKhr: number };
+    checks: { balancedUsd: boolean; balancedKhr: boolean; matchesDay: boolean };
+    needsAccount: { code: string; usd: number; khr: number }[];
+    notBooked: { what: string; usd: number; khr: number }[];
+  };
+  settings: { groups: Record<string, string>; kinds: Record<string, string>; vat: 'none' | 'included' };
+  groups: { id: string; name: string }[];
+  accounts: OfficeAccountRow[];
+}
+interface BooksMonthData { from: string; to: string; days: number; balanced: boolean; accounts: { code: string; name: string; type: string; toi: string | null; usd: number; khr: number }[]; totals: { revenueUsd: number; expenseUsd: number; expenseKhr: number } }
+
+function BooksView({ page, date, onPage }: { page: BooksPage; date: string; onPage: (p: BooksPage) => void }) {
+  const [groups, setGroups] = useState(page.settings.groups);
+  const [kinds, setKinds] = useState(page.settings.kinds);
+  const [vat, setVat] = useState(page.settings.vat);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [month, setMonth] = useState<BooksMonthData | null>(null);
+  const [showChart, setShowChart] = useState(false);
+  const d = page.day;
+  const ok = d.checks.balancedUsd && d.checks.balancedKhr;
+  const name = (code: string) => page.accounts.find((x) => x.code === code)?.name ?? code;
+  const money = (usdV: number, khr: number) => (usdV || khr ? both(Math.round(usdV * 100), khr) : '');
+  const options = (types: string[]) => page.accounts.filter((x) => !x.heading && types.includes(x.type));
+  const save = () => {
+    setBusy(true); setNote(null);
+    api.post('/office/books/settings', { groups, kinds, vat }, { params: { date } })
+      .then(({ data }) => { onPage(data); setNote(COPY.bk.saved); setMonth(null); })
+      .catch((x) => setNote(errorText(x)))
+      .finally(() => setBusy(false));
+  };
+  const loadMonth = () => {
+    setBusy(true);
+    api.get('/office/books/month', { params: { date } })
+      .then(({ data }) => setMonth(data))
+      .catch((x) => setNote(errorText(x)))
+      .finally(() => setBusy(false));
+  };
+  const pill = (good: boolean, yes: string, no: string) => (
+    <span className={`rounded-full px-3 py-1 text-sm font-semibold ${good ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800'}`}>{good ? '✓ ' : '! '}{good ? yes : no}</span>
+  );
+  const select = 'h-9 rounded-md border border-neutral-300 bg-white px-2 text-sm';
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {pill(ok, COPY.bk.balanced, COPY.bk.notBalanced)}
+        {pill(d.checks.matchesDay, COPY.bk.matches, COPY.bk.notMatches)}
+      </div>
+      {d.needsAccount.map((n) => (
+        <p key={n.code} className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">{COPY.bk.needs(money(n.usd, n.khr), `${n.code} ${name(n.code)}`)}</p>
+      ))}
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <div className="grid grid-cols-[4rem_1fr_8rem_8rem] gap-x-3 border-b border-neutral-200 px-3 py-1.5 text-xs font-semibold text-neutral-600">
+          <span>{COPY.bk.code}</span><span>{COPY.bk.account}</span><span className="text-right">{COPY.bk.debit}</span><span className="text-right">{COPY.bk.credit}</span>
+        </div>
+        {d.entries.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.bk.none}</p>}
+        {d.entries.map((e) => (
+          <div key={e.key} className="border-b border-neutral-100 last:border-b-0">
+            <p className="px-3 pt-2 text-sm font-bold">{e.key === 'sales' ? COPY.bk.sales : e.title}</p>
+            <ul className="pb-1.5 text-sm">
+              {e.lines.map((l) => (
+                <li key={l.code} className="grid grid-cols-[4rem_1fr_8rem_8rem] gap-x-3 px-3 py-0.5">
+                  <span className="tabular-nums text-neutral-500">{l.code}</span>
+                  <span className={`${l.creditUsd || l.creditKhr ? 'pl-6' : ''} ${l.code === '49999' || l.code === '69999' ? 'font-semibold text-amber-800' : ''}`}>{l.name}</span>
+                  <span className="text-right tabular-nums">{money(l.debitUsd, l.debitKhr)}</span>
+                  <span className="text-right tabular-nums">{money(l.creditUsd, l.creditKhr)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        {d.entries.length > 0 && (
+          <div className="grid grid-cols-[4rem_1fr_8rem_8rem] gap-x-3 border-t border-neutral-200 px-3 py-1.5 text-sm font-bold">
+            <span /><span>{COPY.bk.total}</span>
+            <span className="text-right tabular-nums">{money(d.totals.debitUsd, d.totals.debitKhr)}</span>
+            <span className="text-right tabular-nums">{money(d.totals.creditUsd, d.totals.creditKhr)}</span>
+          </div>
+        )}
+      </section>
+      {d.notBooked.length > 0 && (
+        <p className="px-1 text-sm text-neutral-600">{COPY.bk.tips(both(Math.round(d.notBooked.reduce((a, x) => a + x.usd, 0) * 100), d.notBooked.reduce((a, x) => a + x.khr, 0)))}</p>
+      )}
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.bk.setup}</h2>
+        <div className="grid gap-4 p-3 sm:grid-cols-3">
+          <div className="space-y-1.5">
+            <h3 className="text-sm font-bold">{COPY.bk.groups}</h3>
+            {page.groups.map((g) => (
+              <label key={g.id} className="flex items-center justify-between gap-2 text-sm">
+                <span className="truncate">{g.name}</span>
+                <select className={select} value={groups[g.id] ?? '49999'} onChange={(x) => setGroups({ ...groups, [g.id]: x.target.value })}>
+                  {options(['Revenue']).map((o) => <option key={o.code} value={o.code}>{o.code} {o.name}</option>)}
+                </select>
+              </label>
+            ))}
+          </div>
+          <div className="space-y-1.5">
+            <h3 className="text-sm font-bold">{COPY.bk.kinds}</h3>
+            {Object.keys(kinds).map((k) => (
+              <label key={k} className="flex items-center justify-between gap-2 text-sm">
+                <span className="truncate">{COPY.bk.kindNames[k] ?? k}</span>
+                <select className={select} value={kinds[k]} onChange={(x) => setKinds({ ...kinds, [k]: x.target.value })}>
+                  {options(['Expense', 'Asset']).map((o) => <option key={o.code} value={o.code}>{o.code} {o.name}</option>)}
+                </select>
+              </label>
+            ))}
+          </div>
+          <div className="space-y-1.5">
+            <h3 className="text-sm font-bold">{COPY.bk.vat}</h3>
+            {(['none', 'included'] as const).map((v) => (
+              <label key={v} className="flex items-center gap-2 text-sm">
+                <input type="radio" name="vat" checked={vat === v} onChange={() => setVat(v)} className="size-4" />
+                {v === 'none' ? COPY.bk.vatNone : COPY.bk.vatIncluded}
+              </label>
+            ))}
+            <div className="flex items-center gap-3 pt-2">
+              <button type="button" disabled={busy} onClick={save} className="h-9 rounded-md bg-neutral-900 px-4 text-sm font-semibold text-white disabled:opacity-40">{COPY.bk.save}</button>
+              {note && <span className="text-sm font-semibold text-neutral-700">{note}</span>}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <div className="flex flex-wrap items-baseline gap-3 border-b border-neutral-100 px-3 py-2">
+          <h2 className="font-bold">{COPY.bk.month}</h2>
+          {month && <span className="text-xs text-neutral-600">{COPY.bk.monthTitle(dayLabel(month.from), dayLabel(month.to), month.days)}</span>}
+          {!month && <button type="button" disabled={busy} onClick={loadMonth} className="ml-auto rounded-md border border-neutral-300 px-3 py-1 text-sm font-semibold disabled:opacity-40">{COPY.bk.showMonth}</button>}
+          {month && <span className="ml-auto">{pill(month.balanced, COPY.bk.balanced, COPY.bk.notBalanced)}</span>}
+        </div>
+        {month && (['Revenue', 'Expense', 'other'] as const).map((grp) => {
+          const rows = month.accounts.filter((x) => (grp === 'other' ? x.type !== 'Revenue' && x.type !== 'Expense' : x.type === grp));
+          if (rows.length === 0) return null;
+          return (
+            <div key={grp} className="border-b border-neutral-100 last:border-b-0">
+              <p className="px-3 pt-2 text-sm font-bold">{grp === 'Revenue' ? COPY.bk.revenue : grp === 'Expense' ? COPY.bk.expense : COPY.bk.other}</p>
+              <ul className="pb-1.5 text-sm">
+                {rows.map((x) => (
+                  <li key={x.code} className="grid grid-cols-[4rem_1fr_3.5rem_9rem] gap-x-3 px-3 py-0.5">
+                    <span className="tabular-nums text-neutral-500">{x.code}</span><span>{x.name}</span>
+                    <span className="text-xs text-neutral-500">{x.toi ?? ''}</span>
+                    <span className="text-right tabular-nums">{money(x.usd, x.khr)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+      </section>
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <div className="flex items-center border-b border-neutral-100 px-3 py-2">
+          <h2 className="font-bold">{COPY.bk.chart}</h2>
+          <button type="button" onClick={() => setShowChart((v) => !v)} className="ml-auto text-sm font-semibold underline">{showChart ? COPY.bk.hideChart : COPY.bk.showChart}</button>
+        </div>
+        {showChart && (
+          <ul className="divide-y divide-neutral-100 text-sm">
+            {page.accounts.map((x) => (
+              <li key={x.code} className={`grid grid-cols-[4rem_1fr_5rem_3.5rem] gap-x-3 px-3 py-1 ${x.heading ? 'font-bold' : ''}`}>
+                <span className="tabular-nums text-neutral-500">{x.code}</span>
+                <span>{x.name}{x.khmer ? <span className="ml-2 text-neutral-500">{x.khmer}</span> : null}</span>
+                <span className="text-neutral-600">{x.type}</span>
+                <span className="text-xs text-neutral-500">{x.toi ?? ''}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
 export default function OfficePage() {
   const [today, setToday] = useState<string | null>(null);
   const [date, setDate] = useState<string | null>(null);
@@ -961,7 +1178,8 @@ export default function OfficePage() {
   const [day, setDay] = useState<Day | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
-  const [view, setView] = useState<'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank'>('day');
+  const [view, setView] = useState<'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books'>('day');
+  const [books, setBooks] = useState<BooksPage | null>(null);
   const [money, setMoney] = useState<MoneyPage | null>(null);
   const [card, setCard] = useState<CardPage | null>(null);
   const [dep, setDep] = useState<DepositsPage | null>(null);
@@ -991,6 +1209,14 @@ export default function OfficePage() {
     let live = true;
     api.get('/office/week', { params: { date } })
       .then(({ data }) => { if (live) setWeek(data); })
+      .catch((e) => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [date, tick, view]);
+  useEffect(() => {
+    if (!date || view !== 'books') return;
+    let live = true;
+    api.get('/office/books', { params: { date } })
+      .then(({ data }) => { if (live) setBooks(data); })
       .catch((e) => { if (live) setError(errorText(e)); });
     return () => { live = false; };
   }, [date, tick, view]);
@@ -1030,12 +1256,12 @@ export default function OfficePage() {
       <nav className="flex flex-wrap items-center gap-2" aria-label={COPY.pickDate}>
         <h1 className="mr-1 text-2xl font-bold tracking-tight">{COPY.title}</h1>
         <div className="flex h-9 max-w-full overflow-x-auto rounded-lg border border-neutral-200 bg-white p-0.5" role="tablist">
-          {(['day', 'week', 'money', 'deposits', 'card', 'bank'] as const).map((v) => (
+          {(['day', 'week', 'money', 'deposits', 'card', 'bank', 'books'] as const).map((v) => (
             <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
-              className={`shrink-0 whitespace-nowrap rounded-md px-2.5 text-sm font-semibold ${view === v ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{v === 'day' ? COPY.viewDay : v === 'week' ? COPY.viewWeek : v === 'money' ? COPY.viewMoney : v === 'deposits' ? COPY.viewDeposits : v === 'card' ? COPY.viewCard : COPY.viewBank}</button>
+              className={`shrink-0 whitespace-nowrap rounded-md px-2.5 text-sm font-semibold ${view === v ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{v === 'day' ? COPY.viewDay : v === 'week' ? COPY.viewWeek : v === 'money' ? COPY.viewMoney : v === 'deposits' ? COPY.viewDeposits : v === 'card' ? COPY.viewCard : v === 'bank' ? COPY.viewBank : COPY.viewBooks}</button>
           ))}
         </div>
-        {(view === 'day' || view === 'week' || view === 'money') && (
+        {(view === 'day' || view === 'week' || view === 'money' || view === 'books') && (
           <>
         <button type="button" className={dayBtn(date === today)} onClick={() => setDate(today)}>{COPY.today}</button>
         <button type="button" className={dayBtn(date === shiftDate(today, -1))} onClick={() => setDate(shiftDate(today, -1))}>{COPY.yesterday}</button>
@@ -1063,6 +1289,7 @@ export default function OfficePage() {
       {view === 'card' && card && <CardView page={card} onPage={setCard} />}
       {view === 'money' && money && <MoneyView page={money} date={date} onPage={setMoney} />}
       {view === 'bank' && <BankCheck />}
+      {view === 'books' && books && <BooksView page={books} date={date} onPage={setBooks} />}
 
       {view === 'week' && week && <WeekTable week={week} onPick={(d) => { setDate(d); setView('day'); }} />}
 
