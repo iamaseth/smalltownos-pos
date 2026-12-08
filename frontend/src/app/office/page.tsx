@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { BankCheck } from '@/components/reports/BankCheck';
+import { shrinkPhoto } from '@/lib/receipt-photo';
 import Link from 'next/link';
 import { CalendarDays, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import api from '@/lib/api';
@@ -50,7 +51,7 @@ type WeekState = 'done' | 'to_check' | 'waiting' | 'empty' | 'future';
 interface WeekDay { date: string; sales: number; cash: number; card: number; qr: number; tickets: number; problems: number; explained: number; waiting: number; state: WeekState }
 interface Week { start: string; end: string; today: string; days: WeekDay[] }
 
-interface Envelope { sessionId: number; cashier: string; date: string; closedAt: string | null; usdCents: number; khrRiel: number }
+interface Envelope { sessionId: number; cashier: string; date: string; part?: 'morning' | 'night'; closedAt: string | null; usdCents: number; khrRiel: number }
 interface Deposit {
   id: number; bank: 'ABA' | 'ACLEDA'; on: string; usdCents: number; khrRiel: number; expectedUsdCents: number; expectedKhrRiel: number;
   note: string | null; by: string; at: string; shifts: { sessionId: number; cashier: string; date: string; usdCents: number; khrRiel: number }[];
@@ -168,6 +169,8 @@ const COPY = {
   bankedShort: (on: string) => `Banked ${on}`,
   beforeOffice: 'Banked before Office',
   dp: {
+    morning: 'Morning',
+    night: 'Night',
     inSafe: 'Envelopes in the safe',
     none: 'No envelopes waiting. Every closed shift has been banked.',
     selectAll: 'Tick all',
@@ -566,28 +569,6 @@ function WeekTable({ week, onPick }: { week: Week; onPick: (d: string) => void }
 const riel = (n: number) => `${Math.round(n).toLocaleString('en-US')}៛`;
 const both = (usdCents: number, khr: number) => [usdCents || !khr ? usd(usdCents / 100) : '', khr ? riel(khr) : ''].filter(Boolean).join(' + ');
 
-function shrinkPhoto(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    // Read as a data URL: the page only allows data: images, not blob: ones.
-    const reader = new FileReader();
-    const img = new Image();
-    reader.onload = () => { img.src = String(reader.result); };
-    reader.onerror = () => reject(new Error('bad file'));
-    img.onload = () => {
-      const scale = Math.min(1, 1400 / Math.max(img.width, img.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
-      const ctx = canvas.getContext('2d');
-      if (!ctx) { reject(new Error('no canvas')); return; }
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      resolve(canvas.toDataURL('image/jpeg', 0.72));
-    };
-    img.onerror = () => reject(new Error('bad image'));
-    reader.readAsDataURL(file);
-  });
-}
-
 function cents(text: string): number | null {
   const t = text.trim().split(',').join('');
   if (!t) return 0;
@@ -683,6 +664,7 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
               <label className={`flex cursor-pointer items-center gap-3 px-3 py-2.5 ${ticked.includes(e.sessionId) ? 'bg-emerald-50' : 'hover:bg-neutral-50'}`}>
                 <input type="checkbox" checked={ticked.includes(e.sessionId)} onChange={() => toggle(e.sessionId)} className="size-5" />
                 <span className="w-24 font-semibold">{dayLabel(e.date)}</span>
+                <span className="w-16 font-semibold">{e.part === 'night' ? COPY.dp.night : COPY.dp.morning}</span>
                 <span className="capitalize text-neutral-700">{e.cashier}</span>
                 <span className="ml-auto text-lg font-black tabular-nums">{both(e.usdCents, e.khrRiel)}</span>
               </label>

@@ -52,11 +52,18 @@ export interface Envelope {
   cashier: string;
   /** Business date of the shift (the day it opened). */
   date: string;
+  /** Morning envelope (shift opened before 15:00) or night envelope. */
+  part: 'morning' | 'night';
   closedAt: string | null;
   usdCents: number;
   khrRiel: number;
   /** Set when the envelope has gone to the bank. */
   deposit?: { id: number; bank: Bank; on: string };
+}
+
+function localHour(at: string, tz: string): number {
+  const d = parseDbTimestamp(at);
+  return Number(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' }).format(d));
 }
 
 /** Envelope amount of each closed shift: what the cashier put in the envelope at the close. */
@@ -85,6 +92,7 @@ function envelopeRows(db: Db, sessionIds?: number[]): Envelope[] {
       sessionId: Number(r.id),
       cashier: r.opened_by_name || `Shift #${r.id}`,
       date: localDateInTimezone(parseDbTimestamp(r.opened_at), tz, dayStart),
+      part: localHour(r.opened_at, tz) < 15 ? 'morning' : 'night',
       closedAt: r.closed_at,
       usdCents: Number(r.env_usd ?? r.rec_usd ?? 0),
       khrRiel: Number(r.env_khr ?? r.rec_khr ?? 0),

@@ -44,6 +44,7 @@ app.use((req: any, res: any, next: any) => {
   } catch { res.status(401).json({ error: 'auth' }); }
 });
 app.use('/api/office', officeRoutes);
+app.use('/api/deposits', require('../main/routes/deposits').depositRoutes);
 const token = (role: string, extra: Record<string, unknown> = {}) => jwt.sign({ userId: `u-${role}`, role, tenantId: 1, ...extra }, getJWTSecret(), { expiresIn: '1h' });
 
 async function main() {
@@ -252,6 +253,24 @@ async function main() {
   assert((await post({ ...base, khrRiel: 4000 })).status === 400, 'an envelope from before the start date cannot go into a deposit');
   const cleared = await setStart(null);
   assert(cleared.status === 200 && cleared.body.start === null && cleared.body.inSafe.length === 2, 'removing the start date lists them again');
+
+  console.log('\nBank deposit mini app');
+  const cashierAuth = `Bearer ${token('cashier')}`;
+  assert((await request(app).get('/api/deposits').set('Authorization', cashierAuth)).status === 403, 'a cashier cannot record deposits until the owner allows it');
+  assert((await request(app).get('/api/deposits').set('Authorization', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot either, by default');
+  db.prepare(`INSERT INTO user_permission_overrides (user_id, permission_id, effect, updated_by) VALUES ('u-cashier', 'cash.bank-deposits', 'allow', 'u-owner')`).run();
+  const staffView = await request(app).get('/api/deposits').set('Authorization', cashierAuth);
+  assert(staffView.status === 200 && staffView.body.inSafe.length === 2 && Array.isArray(staffView.body.recent), 'once allowed, the cashier sees the envelopes in the safe');
+  assert(staffView.body.deposits === undefined, 'staff see only the last few deposits, not the full history');
+  const recorded = await request(app).post('/api/deposits').set('Authorization', cashierAuth)
+    .send({ bank: 'ACLEDA', on: '2026-12-06', usdCents: 5600, khrRiel: 4000, sessionIds: [day, night], photo, wentBy: 'driver' });
+  assert(recorded.status === 200 && recorded.body.inSafe.length === 0 && recorded.body.recent.length === 1, 'the cashier records the deposit with the receipt photo');
+  const row = db.prepare('SELECT id, created_by_name, note, bank FROM office_deposits WHERE undone_at IS NULL ORDER BY id DESC LIMIT 1').get() as any;
+  assert(row.created_by_name === 'cashier' && row.bank === 'ACLEDA' && String(row.note).includes('Went to the bank: driver'), 'Office sees who recorded it and who went to the bank');
+  assert((await request(app).post('/api/deposits').set('Authorization', cashierAuth).send({ bank: 'ABA', on: '2026-12-06', usdCents: 100, sessionIds: [day], photo })).status === 409, 'an envelope already banked cannot be recorded again');
+  assert((await request(app).post(`/api/office/deposits/${row.id}/undo`).set('Authorization', cashierAuth).send({})).status === 403, 'only the owner can undo a deposit (in Office)');
+  const ownerUndo = await request(app).post(`/api/office/deposits/${row.id}/undo`).set('Authorization', ownerAuth).send({ note: 'test' });
+  assert(ownerUndo.status === 200 && ownerUndo.body.inSafe.length === 2, 'the owner undoes it in Office and the envelopes are back in the safe');
 
   console.log('\nMoney out');
   const before = JSON.stringify(officeDay('2026-12-05').shifts.map((sh: any) => sh.cash));
