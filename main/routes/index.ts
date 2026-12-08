@@ -1,5 +1,6 @@
 import { Express } from 'express';
 import { receiptUploadRoutes } from './receipt-upload';
+import { vendorOrderRoutes } from './vendor-order';
 import { backupPullRoutes } from './backup-pull';
 import { authRoutes } from './auth';
 import { requireAnyPermission, requirePermission } from '../services/authorization';
@@ -17,6 +18,7 @@ import { printJobRoutes } from './print-jobs';
 import { inventoryRoutes } from './inventory';
 import { supplyRoutes } from './supplies';
 import { vendorRoutes } from './vendors';
+import { purchasingRoutes } from './purchasing';
 import { recipeRoutes } from './recipes';
 import { tableRoutes } from './tables';
 import { kitchenStationRoutes } from './kitchen-stations';
@@ -32,6 +34,7 @@ import { couponRoutes } from './coupons';
 import { registerAccessRoutes } from './register-access';
 import { phoneAccessRoutes } from './phone-access';
 import { bankCheckRoutes } from './bank-check';
+import { officeRoutes } from './office';
 import { settingsRoutes } from './settings';
 import { paymentMethodRoutes } from './payment-methods';
 import { reportRoutes } from './reports';
@@ -96,11 +99,13 @@ export function registerRoutes(app: Express): void {
   app.use('/api/cash-sessions', cashSessionRoutes);
   app.use('/api/cash-handover', cashHandoverRoutes);
   app.use('/api/receipt-upload', receiptUploadRoutes);
+  app.use('/api/vendor-order', vendorOrderRoutes);
   app.use('/api/backup-pull', backupPullRoutes);
   app.use('/api/print-jobs', printJobRoutes);
   app.use('/api/inventory', inventoryRoutes);
   app.use('/api/supplies', supplyRoutes);
   app.use('/api/vendors', vendorRoutes);
+  app.use('/api/purchasing', purchasingRoutes);
   app.use('/api/recipes', recipeRoutes);
   app.use('/api/tables', tableRoutes);
   app.use('/api/kitchen-stations', kitchenStationRoutes);
@@ -108,6 +113,7 @@ export function registerRoutes(app: Express): void {
   app.use('/api/register-access', registerAccessRoutes);
   app.use('/api/phone-access', phoneAccessRoutes);
   app.use('/api/bank-check', bankCheckRoutes);
+  app.use('/api/office', officeRoutes);
   app.use('/api/staff', staffRoutes);   // users with POS roles
   app.use('/api/users', staffRoutes);   // same router, dual-mounted
   app.use('/api/schedule', scheduleRoutes);

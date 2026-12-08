@@ -1,8 +1,9 @@
 'use client';
 
-import { useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { LockKeyhole } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import api from '@/lib/api';
 
 type Props = {
   error?: string;
@@ -17,8 +18,21 @@ export default function RegisterLockScreen({ error, busy = false, onUnlock, onSi
   const [pin, setPin] = useState('');
   const [pending, setPending] = useState(false);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [demoMode, setDemoMode] = useState(false);
   const waiting = busy || pending;
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (window.electronAPI) return;
+    let active = true;
+    api.get('/health')
+      .then(({ data }) => {
+        if (active) setDemoMode(data?.training === true);
+      })
+      .catch(() => { /* demo styling is optional */ });
+    return () => { active = false; };
+  }, []);
+
   const submit = async (value = pin) => {
     if (value.length !== 4 || waiting) return;
     setPending(true);
@@ -34,8 +48,15 @@ export default function RegisterLockScreen({ error, busy = false, onUnlock, onSi
   const addDigit = (digit: string) => changePin(pin + digit);
   return (
     <div role="dialog" aria-modal="true" aria-label="Register locked"
-      className="fixed inset-0 z-[200] flex items-center justify-center bg-background p-4">
-      <div className="w-full max-w-sm rounded-xl border bg-card p-6 shadow-xl space-y-5">
+      className={`fixed inset-0 z-[200] flex items-center justify-center p-4 ${demoMode
+        ? 'bg-gradient-to-br from-amber-200 via-amber-50 to-stone-200'
+        : 'bg-background'}`}>
+      <div className={`w-full max-w-sm rounded-xl border bg-card p-6 shadow-xl space-y-5 ${demoMode ? 'border-amber-500 shadow-amber-900/20' : ''}`}>
+        {demoMode && (
+          <div className="mx-auto w-fit rounded-full border-2 border-amber-500 bg-amber-300 px-4 py-1 text-xs font-black tracking-[0.16em] text-amber-950 shadow-sm">
+            DEMO · PRACTICE ONLY
+          </div>
+        )}
         <div className="flex flex-col items-center gap-2 text-center">
           <LockKeyhole className="h-9 w-9" aria-hidden="true" />
           <h1 className="text-xl font-semibold">Register access</h1>

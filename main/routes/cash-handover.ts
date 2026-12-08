@@ -19,11 +19,12 @@ import { app } from 'electron';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { getDatabase, getSettingValue, localDateInTimezone, now, recordOrderAudit, tenantBusinessDayStartTime, verifyPin, withTxn } from '../db';
+import { getDatabase, getSettingValue, now, recordOrderAudit, verifyPin, withTxn } from '../db';
 import { isApprover } from '../services/item-approvals';
 import { requirePermission, hasPermission } from '../services/authorization';
 import { notifyTelegram } from '../services/telegram';
 import { getOpenSession, type CashSessionRow } from '../services/shift-session-gate';
+import { recordTillPayOut, SPENT_RECEIPT_TAG } from '../services/till-payout';
 import { getJWTSecret } from '../security/jwt-secret';
 import QRCode from 'qrcode';
 import { closeSessionTxn, openSessionTxn } from './cash-sessions';
@@ -1197,7 +1198,6 @@ router.get('/review', requirePermission('cash.reconciliation.resolve'), (_req: A
 /** Open tickets the outgoing cashier hands over (same list the handover snapshots). */
 /* ── simple close: cash spent, preview, then the existing closing count ── */
 
-const SPENT_RECEIPT_TAG = 'drawer-movement:';
 
 interface SpentRow { id: number; reason: string | null; amount_cents: number; amount_khr_riel: number; created_at: string; media_id: number | null }
 
@@ -1260,23 +1260,10 @@ router.post('/sessions/:id/cash-spent', requirePermission('cash.shifts.close'), 
     const mediaId = body.media_id == null ? null : parseId(body.media_id, 'media id');
     const item = withTxn(() => {
       const session = openShift(db, parseId(req.params.id, 'session id'));
-      if (mediaId != null) {
-        const media = db.prepare(`SELECT kind FROM media_uploads WHERE id = ?`).get(mediaId) as { kind: string } | undefined;
-        if (!media || media.kind !== 'purchase_receipt') throw httpError('Receipt photo not found', 400);
-      }
-      const businessDate = localDateInTimezone(new Date(), tenantTimezone(), tenantBusinessDayStartTime(db));
-      if (db.prepare(`SELECT 1 FROM cash_closures WHERE business_date = ? AND scope = 'day'`).get(businessDate)) throw httpError('This day is already closed', 409);
-      const at = now();
-      const movementId = Number(db.prepare(`
-        INSERT INTO cash_drawer_movements (business_date, movement_type, amount_cents, amount_khr_riel, reason, created_by, created_at, cash_session_id)
-        VALUES (?, 'pay_out', ?, ?, ?, ?, ?, ?)
-      `).run(businessDate, currency === 'USD' ? amount : 0, currency === 'KHR' ? amount : 0, what, me.id, at, session.id).lastInsertRowid);
-      if (mediaId != null) {
-        db.prepare(`
-          INSERT INTO purchase_receipts (media_id, vendor_id, vendor_name, purchase_date, total_minor, currency, notes, session_id, created_by, created_at)
-          VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(mediaId, what, businessDate, amount, currency, `${SPENT_RECEIPT_TAG}${movementId}`, session.id, me.id, at);
-      }
+      const movementId = recordTillPayOut(db, {
+        sessionId: session.id, usdCents: currency === 'USD' ? amount : 0, khrRiel: currency === 'KHR' ? amount : 0,
+        reason: what, mediaId, userId: me.id,
+      });
       return cashSpentFor(db, session, now()).find((row) => row.id === movementId);
     });
     res.status(201).json({ item });

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   ShoppingCart,
+  ShoppingBasket,
   ClipboardList,
   Package,
   Grid3X3,
@@ -24,6 +25,9 @@ import {
   Boxes,
   BarChart3,
   CalendarDays,
+  Truck,
+  BookOpen,
+  FileText,
   type LucideIcon,
 } from 'lucide-react';
 import { useTranslations, type AppConfig } from 'use-intl';
@@ -67,6 +71,8 @@ interface NavItem {
   icon: LucideIcon;
   permission: PermissionId;
   businessTypes: string[] | null;
+  /** Items with the same section are listed together under a small heading. */
+  section?: string;
 }
 
 // null = show for all business types
@@ -76,7 +82,11 @@ const ALL_NAV_ITEMS: NavItem[] = [
   { href: '/orders', labelKey: 'orders', icon: ClipboardList, permission: 'orders.read', businessTypes: null },
   { href: '/whatsapp', labelKey: 'whatsapp', icon: MessageCircle, permission: 'whatsapp.use', businessTypes: null },
   { href: '/products', labelKey: 'products', icon: Package, permission: 'catalog.manage', businessTypes: null },
-  { href: '/inventory', labelKey: 'inventory', icon: Boxes, permission: 'inventory.view', businessTypes: null },
+  { href: '/vendors', labelKey: 'inventory', label: 'Vendors', icon: Truck, permission: 'supplies.manage', businessTypes: null, section: 'Purchasing & Inventory' },
+  { href: '/vendor-catalogues', labelKey: 'inventory', label: 'Vendor Catalogues', icon: BookOpen, permission: 'supplies.manage', businessTypes: null, section: 'Purchasing & Inventory' },
+  { href: '/purchase-orders', labelKey: 'inventory', label: 'Purchase Orders', icon: FileText, permission: 'purchasing.order', businessTypes: null, section: 'Purchasing & Inventory' },
+  { href: '/purchasing', labelKey: 'inventory', label: 'Order & Receive', icon: ShoppingBasket, permission: 'purchasing.order', businessTypes: null, section: 'Purchasing & Inventory' },
+  { href: '/inventory', labelKey: 'inventory', icon: Boxes, permission: 'inventory.view', businessTypes: null, section: 'Purchasing & Inventory' },
   { href: '/tables', labelKey: 'tables', icon: Grid3X3, permission: 'tables.manage', businessTypes: ['restaurant'] },
   { href: '/settings?tab=kds', labelKey: 'kds', icon: ChefHat, permission: 'kitchen.stations.manage', businessTypes: ['restaurant'] },
   { href: '/customers', labelKey: 'customers', icon: Users, permission: 'customers.view', businessTypes: null },
@@ -116,6 +126,8 @@ export default function AppSidebar() {
     if (item.href === '/whatsapp' && !whatsappEnabled) return false;
     const permitted = item.href === '/staff'
       ? tenantCan(currentTenant, 'staff.view') || tenantCan(currentTenant, 'authorization.manage')
+      : item.href === '/purchasing' || item.href === '/purchase-orders'
+        ? (['purchasing.order', 'purchasing.receive', 'purchasing.vendors.manage'] as const).some((permission) => tenantCan(currentTenant, permission))
       : item.href === '/settings'
         ? [
             'settings.view', 'settings.manage', 'tax-packs.view-test', 'tax-configuration.manage',
@@ -196,11 +208,17 @@ export default function AppSidebar() {
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu>
-              {navItems.map((item) => {
+              {navItems.map((item, index) => {
                 const [hrefPath, hrefQuery] = item.href.split('?');
                 const isActive = !hrefQuery && (pathname === hrefPath || pathname?.startsWith(hrefPath + '/'));
+                const startsSection = Boolean(item.section) && navItems[index - 1]?.section !== item.section;
                 return (
                   <SidebarMenuItem key={item.href}>
+                    {startsSection && (
+                      <div className="px-2 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground group-data-[collapsible=icon]:hidden">
+                        {item.section}
+                      </div>
+                    )}
                     <SidebarMenuButton asChild isActive={isActive} tooltip={item.label || t(item.labelKey)}>
                       <Link href={item.href} onClick={closeMobile}>
                         <span className="relative flex size-4 shrink-0 items-center justify-center">

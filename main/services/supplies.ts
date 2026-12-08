@@ -1,4 +1,5 @@
 import { supplyCostInUse } from './supply-cost';
+import { photoVersions } from './item-photos';
 import { nextSupplyProductNumber } from '../lib/supply-product-number';
 import { randomBytes } from 'crypto';
 import { getDatabase, now, withTxn } from '../db';
@@ -38,6 +39,9 @@ export interface SupplyRecord {
   group_name: string | null;
   ingredient_only: number;
   product_number: string | null;
+  sku?: string | null;
+  barcode?: string | null;
+  sell_price?: number | null;
   is_active: number;
   deleted_at: string | null;
   created_at: string;
@@ -56,6 +60,9 @@ export interface SupplyCostingInput {
   orderUpTo?: number | null;
   vendorId?: string | null;
   groupName?: string | null;
+  sku?: string | null;
+  barcode?: string | null;
+  sellPrice?: number | null;
 }
 
 export interface SupplyMovement {
@@ -176,6 +183,9 @@ function resolveCosting(
   order_up_to: number | null;
   vendor_id: string | null;
   group_name: string | null;
+  sku: string | null;
+  barcode: string | null;
+  sell_price: number | null;
 } {
   const pick = <T>(next: T | undefined, existing: T | null | undefined): T | null =>
     next === undefined ? (existing ?? null) : next;
@@ -188,7 +198,17 @@ function resolveCosting(
   const groupName = input.groupName === undefined
     ? (current?.group_name ?? null)
     : (input.groupName === null || String(input.groupName).trim() === '' ? null : String(input.groupName).trim().slice(0, 60));
+  const code = (value: unknown, field: string, existing: string | null | undefined): string | null => {
+    if (value === undefined) return existing ?? null;
+    if (value === null) return null;
+    const text = String(value).trim();
+    if (text.length > 64) throw new SupplyServiceError(400, `${field} is too long`);
+    return text || null;
+  };
   return {
+    sku: code(input.sku, 'sku', current?.sku),
+    barcode: code(input.barcode, 'barcode', current?.barcode),
+    sell_price: pick(optionalNonNegative(input.sellPrice, 'sell_price'), current?.sell_price),
     group_name: groupName,
     unit_cost: pick(optionalNonNegative(input.unitCost, 'unit_cost'), current?.unit_cost),
     pack_size: pick(optionalNonNegative(input.packSize, 'pack_size', true), current?.pack_size),
@@ -373,8 +393,10 @@ export function listSupplies(
   }
   const supplies = db.prepare(sql).all(...params) as SupplyRecord[];
   const vendorRows = vendorRowsFor(db, supplies.map((row) => row.id));
+  const photos = photoVersions(db, 'supply');
   for (const supply of supplies) {
     supply.vendors = vendorRows.get(supply.id) ?? [];
+    (supply as SupplyRecord & { photo_v?: string | null }).photo_v = photos.get(supply.id) ?? null;
     const cost = supplyCostInUse(db, supply.id, supply.stock_quantity, supply.unit_cost);
     supply.current_unit_cost = cost.current;
     supply.next_unit_cost = cost.next;
@@ -409,13 +431,13 @@ export function createSupply(db: ReturnType<typeof getDatabase>, input: CreateSu
       INSERT INTO supplies (
         id, name, name_km, base_unit, stock_quantity, low_stock_threshold,
         unit_cost, pack_size, pack_label, pour_size, order_up_to, vendor_id, group_name,
-        ingredient_only, product_number, is_active, created_at, updated_at
+        ingredient_only, product_number, sku, barcode, sell_price, is_active, created_at, updated_at
       )
-      VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id, name, nameKm ?? null, baseUnit, lowStockThreshold,
       costing.unit_cost, costing.pack_size, costing.pack_label, costing.pour_size, costing.order_up_to, costing.vendor_id, costing.group_name,
-      input.ingredientOnly ? 1 : 0, nextSupplyProductNumber(db), isActive, timestamp, timestamp,
+      input.ingredientOnly ? 1 : 0, nextSupplyProductNumber(db), costing.sku, costing.barcode, costing.sell_price, isActive, timestamp, timestamp,
     );
 
     ensurePreferredVendorRow(db, id);
@@ -468,11 +490,13 @@ export function updateSupply(
     UPDATE supplies SET
       name = ?, name_km = ?, low_stock_threshold = ?, is_active = ?, ingredient_only = ?,
       unit_cost = ?, pack_size = ?, pack_label = ?, pour_size = ?, order_up_to = ?, vendor_id = ?, group_name = ?,
+      sku = ?, barcode = ?, sell_price = ?,
       updated_at = ?
     WHERE id = ? AND deleted_at IS NULL
   `).run(
     name, nameKm ?? null, lowStockThreshold, isActive, input.ingredientOnly === undefined ? supply.ingredient_only : (input.ingredientOnly ? 1 : 0),
     costing.unit_cost, costing.pack_size, costing.pack_label, costing.pour_size, costing.order_up_to, costing.vendor_id, costing.group_name,
+    costing.sku, costing.barcode, costing.sell_price,
     now(), id,
   );
   ensurePreferredVendorRow(db, id);
@@ -658,6 +682,8 @@ export function listSupplyMovements(
 
 export interface DeliveryLineInput {
   supplyId: string;
+  /** Vendor catalogue listing bought: stock rises by packs × what the listing holds, at the listing price. */
+  listingId?: string | null;
   packs?: number;
   packPrice?: number;
   quantity?: number;
@@ -701,15 +727,32 @@ export function receiveDelivery(
   return withTxn(() => {
     const results: DeliveryLineResult[] = [];
     for (const line of input.lines) {
-      const supply = getSupply(db, String(line.supplyId));
+      const listing = line.listingId
+        ? db.prepare('SELECT supply_id, holds_quantity, box_price, name FROM vendor_catalog_items WHERE id = ?').get(String(line.listingId)) as
+          { supply_id: string | null; holds_quantity: number | null; box_price: number | null; name: string } | undefined
+        : undefined;
+      if (line.listingId && (!listing || !listing.supply_id)) throw new SupplyServiceError(400, 'That listing is not linked to an ingredient');
+      const supply = getSupply(db, listing?.supply_id ?? String(line.supplyId));
       let baseQuantity: number;
       let totalCost: number | null = null;
 
-      if (line.packs !== undefined && line.packs !== null) {
+      if (listing) {
         const packs = normalizeQuantity(line.packs, 'packs');
         if (packs <= 0) throw new SupplyServiceError(400, 'packs must be greater than zero');
-        if (!supply.pack_size) throw new SupplyServiceError(400, `${supply.name} has no pack size set`);
-        baseQuantity = roundQuantity(packs * Number(supply.pack_size));
+        if (!listing.holds_quantity) throw new SupplyServiceError(400, `${listing.name}: set how much it holds first`);
+        baseQuantity = roundQuantity(packs * Number(listing.holds_quantity));
+        const packPrice = line.packPrice !== undefined && line.packPrice !== null ? normalizeQuantity(line.packPrice, 'pack_price') : listing.box_price;
+        if (packPrice !== null && packPrice < 0) throw new SupplyServiceError(400, 'pack_price must be non-negative');
+        totalCost = packPrice === null ? null : packs * packPrice;
+      } else if (line.packs !== undefined && line.packs !== null) {
+        const packs = normalizeQuantity(line.packs, 'packs');
+        if (packs <= 0) throw new SupplyServiceError(400, 'packs must be greater than zero');
+        const vendorPack = vendorId === null ? undefined : db.prepare(
+          'SELECT pack_size FROM supply_vendors WHERE supply_id = ? AND vendor_id = ? AND pack_size > 0',
+        ).get(supply.id, vendorId) as { pack_size: number } | undefined;
+        const packSize = vendorPack?.pack_size ?? supply.pack_size;
+        if (!packSize) throw new SupplyServiceError(400, `${supply.name} has no pack size set`);
+        baseQuantity = roundQuantity(packs * Number(packSize));
         if (line.packPrice !== undefined && line.packPrice !== null) {
           const packPrice = normalizeQuantity(line.packPrice, 'pack_price');
           if (packPrice < 0) throw new SupplyServiceError(400, 'pack_price must be non-negative');

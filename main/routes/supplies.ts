@@ -1,6 +1,9 @@
 import { Router, Request, Response } from 'express';
 import { getDatabase } from '../db';
 import { requirePermission } from '../services/authorization';
+import { rateLimit } from '../middleware/security';
+import { listingsForSupply } from '../services/vendor-catalog';
+import { readPhoto, removePhoto, setPhoto } from '../services/item-photos';
 import {
   SupplyMovementType,
   buildOrderList,
@@ -35,6 +38,33 @@ function queryString(value: unknown, field: string): string | undefined {
   return value.trim();
 }
 
+/** Public photo reads: generous for a page of thumbnails, but bounded. */
+const photoReadLimit = rateLimit({ windowMs: 60 * 1000, max: 600, message: 'Too many requests. Please try again later.' });
+
+function sendPhoto(res: Response, photo: { mime: string; bytes: Buffer } | null): void {
+  if (!photo) { res.status(404).json({ error: 'No photo' }); return; }
+  res.setHeader('Content-Type', photo.mime);
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send(photo.bytes);
+}
+
+/** Public like menu pictures (an <img> cannot send a login); ?v= changes when the photo does. */
+router.get('/:id/photo', photoReadLimit, (req: Request, res: Response) => {
+  try { sendPhoto(res, readPhoto(getDatabase(), 'supply', String(req.params.id))); } catch (error) { sendError(res, error); }
+});
+
+router.put('/:id/photo', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    const user = (req as Request & { user?: { userId?: string } }).user;
+    res.json(setPhoto(getDatabase(), 'supply', String(req.params.id), (req.body || {}).data, user?.userId ?? null));
+  } catch (error) { sendError(res, error); }
+});
+
+router.delete('/:id/photo', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try { removePhoto(getDatabase(), 'supply', String(req.params.id)); res.json({ ok: true }); } catch (error) { sendError(res, error); }
+});
+
 router.get('/', requirePermission('supplies.manage'), (req: Request, res: Response) => {
   try {
     const db = getDatabase();
@@ -66,6 +96,9 @@ router.post('/', requirePermission('supplies.manage'), (req: Request, res: Respo
       orderUpTo: body.order_up_to,
       vendorId: body.vendor_id,
       groupName: body.group_name,
+      sku: body.sku,
+      barcode: body.barcode,
+      sellPrice: body.sell_price,
       isActive: body.is_active,
       ingredientOnly: body.ingredient_only,
       actorUserId: actorId,
@@ -122,6 +155,7 @@ router.post('/deliveries', requirePermission('supplies.manage'), (req: Request, 
       actorUserId: actorId,
       lines: lines.map((line: Record<string, unknown>) => ({
         supplyId: String(line.supply_id),
+        listingId: line.listing_id as string | undefined,
         packs: line.packs as number | undefined,
         packPrice: line.pack_price as number | undefined,
         quantity: line.quantity as number | undefined,
@@ -182,6 +216,14 @@ router.get('/:id', requirePermission('supplies.manage'), (req: Request, res: Res
   }
 });
 
+router.get('/:id/listings', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    res.json({ listings: listingsForSupply(getDatabase(), String(req.params.id)) });
+  } catch (error: unknown) {
+    sendError(res, error);
+  }
+});
+
 router.put('/:id/vendors', requirePermission('supplies.manage'), (req: Request, res: Response) => {
   try {
     const body = req.body || {};
@@ -218,6 +260,9 @@ router.put('/:id', requirePermission('supplies.manage'), (req: Request, res: Res
       orderUpTo: body.order_up_to,
       vendorId: body.vendor_id,
       groupName: body.group_name,
+      sku: body.sku,
+      barcode: body.barcode,
+      sellPrice: body.sell_price,
     });
     res.json({ supply });
   } catch (error: unknown) {

@@ -1,0 +1,228 @@
+import { Router, Request, Response } from 'express';
+import rateLimit from 'express-rate-limit';
+import { getDatabase } from '../db';
+import { requirePermission } from '../services/authorization';
+import { OfficeError, explainLine, officeDay, officeToday, officeWeek } from '../services/office-day';
+import { undoExplanation } from '../services/office-explain';
+import { CardError, cardPage, confirmPayout, setCardFeePercent, undoPayout } from '../services/office-card';
+import { BankCheckError, setCardPayoutSenders } from '../services/bank-check';
+import { MoneyError, moneyOutDay, owedBills, spending } from '../services/office-money';
+import { PurchasingError, markPurchasePaid } from '../services/purchasing';
+import { DepositError, depositsPage, receiptPhoto, saveDeposit, setDepositsStart, undoDeposit } from '../services/office-deposits';
+
+/**
+ * BackStreet Office (/office): the owner's money pages. Owner only, checked here on the server for
+ * every request: the shared till login, managers, cashiers and staff phones are refused.
+ */
+const router = Router();
+
+const officeLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests. Wait a minute.', code: 'too_many' },
+});
+
+router.use(officeLimiter);
+router.use(requirePermission('office.manage'));
+router.use((req: Request, res: Response, next) => {
+  // Staff phones (QR card links) never reach Office, even for an owner's own phone link.
+  if ((req as unknown as { user?: { phoneLink?: unknown } }).user?.phoneLink) {
+    res.status(403).json({ error: 'Office is not available on a staff phone link', code: 'phone_link' });
+    return;
+  }
+  next();
+});
+
+function fail(res: Response, error: unknown): void {
+  if (error instanceof OfficeError || error instanceof DepositError || error instanceof CardError || error instanceof BankCheckError || error instanceof MoneyError) {
+    res.status(error.statusCode).json({ error: error.message, code: error.code });
+    return;
+  }
+  if (error instanceof PurchasingError) {
+    res.status(error.statusCode).json({ error: error.message, code: error.code ?? 'purchasing' });
+    return;
+  }
+  console.error('[Office]', error);
+  res.status(500).json({ error: 'Something went wrong' });
+}
+
+router.get('/me', (req: Request, res: Response) => {
+  const user = (req as unknown as { user?: { name?: string; role?: string } }).user;
+  res.json({ ok: true, role: user?.role ?? null, today: officeToday() });
+});
+
+router.get('/day', (req: Request, res: Response) => {
+  try {
+    const date = typeof req.query.date === 'string' ? req.query.date : officeToday();
+    res.json(officeDay(date));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+function who(req: Request): { id: string | null; name: string } {
+  const user = (req as unknown as { user?: { userId?: string | number; email?: string } }).user;
+  const id = user?.userId != null ? String(user.userId) : null;
+  const row = id ? getDatabase().prepare('SELECT name FROM users WHERE id = ?').get(id) as { name?: string } | undefined : undefined;
+  return { id, name: row?.name || user?.email || 'Owner' };
+}
+
+router.get('/week', (req: Request, res: Response) => {
+  try {
+    const date = typeof req.query.date === 'string' ? req.query.date : officeToday();
+    res.json(officeWeek(date));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/explain', (req: Request, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    res.json(explainLine({ date: body.date, key: body.key, reason: body.reason, note: body.note, withLinks: body.withLinks }, who(req)));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/explain/:id/undo', (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw new OfficeError(400, 'bad_id', 'Choose an explanation.');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) || null : null;
+    if (!undoExplanation(id, who(req), note)) throw new OfficeError(404, 'not_found', 'That explanation was already undone.');
+    const date = typeof body.date === 'string' ? body.date : officeToday();
+    res.json(officeDay(date));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+function sendReceipt(res: Response, photo: { mime: string; bytes: Buffer }): void {
+  res.setHeader('Content-Type', photo.mime);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send(photo.bytes);
+}
+
+router.get('/deposits', (_req: Request, res: Response) => {
+  try {
+    res.json(depositsPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/deposits', (req: Request, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    saveDeposit({
+      bank: body.bank, on: body.on, usdCents: body.usdCents, khrRiel: body.khrRiel,
+      sessionIds: body.sessionIds, photo: body.photo, note: body.note,
+    }, who(req));
+    res.json(depositsPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/deposits/start', (req: Request, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    setDepositsStart(body.date ?? null);
+    res.json(depositsPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/deposits/:id/undo', (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw new OfficeError(400, 'bad_id', 'Choose a deposit.');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    undoDeposit(id, who(req), typeof body.note === 'string' ? body.note.trim().slice(0, 500) || null : null);
+    res.json(depositsPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.get('/deposits/:id/receipt', (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw new OfficeError(400, 'bad_id', 'Choose a deposit.');
+    sendReceipt(res, receiptPhoto(id));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.get('/card', (_req: Request, res: Response) => {
+  try {
+    res.json(cardPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/card/settings', (req: Request, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (body.senders !== undefined) setCardPayoutSenders(body.senders);
+    if (body.feePercent !== undefined) setCardFeePercent(body.feePercent);
+    res.json(cardPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/card/confirm', (req: Request, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    confirmPayout({ depositId: body.depositId, from: body.from, to: body.to, note: body.note }, who(req));
+    res.json(cardPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/card/:id/undo', (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw new OfficeError(400, 'bad_id', 'Choose a confirmation.');
+    undoPayout(id, who(req));
+    res.json(cardPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.get('/money', (req: Request, res: Response) => {
+  try {
+    const date = typeof req.query.date === 'string' ? req.query.date : officeToday();
+    res.json({ day: moneyOutDay(date), owed: owedBills(officeToday()), spending: spending(date) });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+// Office pays an owed bill outside the till (the owner or the bank). Paying from the drawer stays on the till.
+router.post('/owed/:id/paid', (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw new OfficeError(400, 'bad_id', 'Choose a bill.');
+    const me = who(req);
+    if (!me.id) throw new OfficeError(401, 'no_user', 'Sign in again.');
+    markPurchasePaid(getDatabase(), id, { paid_with: 'other' }, { allowed: false, reason: 'Office pays outside the till', session_id: null }, me.id);
+    const date = typeof req.query.date === 'string' ? req.query.date : officeToday();
+    res.json({ day: moneyOutDay(date), owed: owedBills(officeToday()), spending: spending(date) });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+export const officeRoutes = router;
