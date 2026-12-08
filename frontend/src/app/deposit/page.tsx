@@ -49,7 +49,7 @@ const COPY = {
   wentBy: 'Who went to the bank? (optional)',
   wentByHint: 'e.g. driver',
   note: 'Note (optional)',
-  expect: (v: string) => `Envelopes hold ${v}`,
+  batch: (n: number) => `${n} envelope${n === 1 ? '' : 's'} · total to deposit`,
   diff: (v: string) => `Receipt is ${v} different from the envelopes. Check it, or write why in the note.`,
   save: 'Save deposit',
   saving: 'Saving…',
@@ -121,6 +121,7 @@ export default function DepositApp() {
   const [label, setLabel] = useState('');
   const [pin, setPin] = useState('');
   const [installed, setInstalled] = useState(false);
+  const [amountEdited, setAmountEdited] = useState(false);
 
   const handle = (x: unknown) => {
     const e = x instanceof AppError ? x : new AppError(0, '', COPY.failed);
@@ -242,7 +243,19 @@ export default function DepositApp() {
   const diffKhr = typed ? (khr as number) - expected.khr : 0;
   const differs = typed && picked.size > 0 && (diffUsd !== 0 || diffKhr !== 0);
 
-  const toggle = (id: number) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const toggle = (id: number) => {
+    const n = new Set(picked);
+    if (n.has(id)) n.delete(id); else n.add(id);
+    setPicked(n);
+    // Fill the amount with the envelopes' total until they type their own (from the receipt).
+    if (!amountEdited) {
+      const list = page.inSafe.filter((e) => n.has(e.sessionId));
+      const usdSum = list.reduce((a, e) => a + e.usdCents, 0);
+      const khrSum = list.reduce((a, e) => a + e.khrRiel, 0);
+      setUsdText(usdSum ? (usdSum / 100).toFixed(2) : '');
+      setRielText(khrSum ? String(khrSum) : '');
+    }
+  };
   const save = () => {
     if (picked.size === 0) { setMsg({ ok: false, text: COPY.needEnvelope }); return; }
     if (!typed) { setMsg({ ok: false, text: COPY.needAmount }); return; }
@@ -250,7 +263,7 @@ export default function DepositApp() {
     setBusy(true); setMsg(null);
     call<Page & { name: string }>('POST', '/deposits', { bank, on, usdCents, khrRiel: khr, sessionIds: [...picked], photo, wentBy, note })
       .then((data) => {
-        setPage(data); setPicked(new Set()); setUsdText(''); setRielText(''); setPhoto(null); setWentBy(''); setNote('');
+        setPage(data); setPicked(new Set()); setUsdText(''); setRielText(''); setAmountEdited(false); setPhoto(null); setWentBy(''); setNote('');
         setMsg({ ok: true, text: COPY.saved });
         window.scrollTo(0, 0);
       })
@@ -261,7 +274,12 @@ export default function DepositApp() {
   return (
     <Phone title={COPY.title} sub={COPY.sub}
       right={<button type="button" onClick={lockNow} className="rounded-full border px-3 py-1.5 text-xs font-semibold">{COPY.logOut(name)}</button>}
-      footer={<Btn tone="green" className="w-full" disabled={busy} onClick={save}>{busy ? COPY.saving : COPY.save}</Btn>}>
+      footer={(
+        <div className="space-y-2">
+          {picked.size > 0 && <p className="flex justify-between px-1 text-sm font-bold"><span>{COPY.batch(picked.size)}</span><span className="tabular-nums">{both(expected.usd, expected.khr)}</span></p>}
+          <Btn tone="green" className="w-full" disabled={busy} onClick={save}>{busy ? COPY.saving : COPY.save}</Btn>
+        </div>
+      )}>
       {msg && <Card tone={msg.ok ? 'green' : 'red'}><p className="font-semibold">{msg.text}</p></Card>}
 
       <Label>{COPY.envelopes}</Label>
@@ -277,7 +295,12 @@ export default function DepositApp() {
           </button>
         );
       })}
-      {picked.size > 0 && <p className="px-1 text-sm font-semibold text-neutral-700">{COPY.expect(both(expected.usd, expected.khr))}</p>}
+      {picked.size > 0 && (
+        <Card tone="green">
+          <p className="text-sm font-semibold">{COPY.batch(picked.size)}</p>
+          <p className="text-3xl font-black tabular-nums">{both(expected.usd, expected.khr)}</p>
+        </Card>
+      )}
 
       <Label>{COPY.bank}</Label>
       <Segment value={bank} onChange={setBank} options={[{ value: 'ABA', label: 'ABA' }, { value: 'ACLEDA', label: 'ACLEDA' }]} />
@@ -287,10 +310,10 @@ export default function DepositApp() {
       </label>
       <div className="flex gap-2">
         <label className="block flex-1 space-y-1"><span className="px-1 text-sm font-semibold text-neutral-700">{COPY.usd}</span>
-          <input inputMode="decimal" value={usdText} onChange={(x) => setUsdText(x.target.value)} placeholder="0.00" className={inputClass} />
+          <input inputMode="decimal" value={usdText} onChange={(x) => { setUsdText(x.target.value); setAmountEdited(true); }} placeholder="0.00" className={inputClass} />
         </label>
         <label className="block flex-1 space-y-1"><span className="px-1 text-sm font-semibold text-neutral-700">{COPY.riel}</span>
-          <input inputMode="numeric" value={rielText} onChange={(x) => setRielText(x.target.value)} placeholder="0" className={inputClass} />
+          <input inputMode="numeric" value={rielText} onChange={(x) => { setRielText(x.target.value); setAmountEdited(true); }} placeholder="0" className={inputClass} />
         </label>
       </div>
       {differs && <Card tone="yellow"><p className="text-sm font-semibold">{COPY.diff(both(Math.abs(diffUsd), Math.abs(diffKhr)))}</p></Card>}
