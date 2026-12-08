@@ -253,6 +253,62 @@ async function main() {
   const cleared = await setStart(null);
   assert(cleared.status === 200 && cleared.body.start === null && cleared.body.inSafe.length === 2, 'removing the start date lists them again');
 
+  console.log('\nMoney out');
+  const before = JSON.stringify(officeDay('2026-12-05').shifts.map((sh: any) => sh.cash));
+  const payOut = (session: number, usd: number, khr: number, reason: string, at: string) => Number(db.prepare(`INSERT INTO cash_drawer_movements (business_date, movement_type, amount_cents, amount_khr_riel, reason, created_by, created_at, cash_session_id) VALUES ('2026-12-05', 'pay_out', ?, ?, ?, 'u-cashier', ?, ?)`)
+    .run(usd, khr, reason, at, session).lastInsertRowid);
+  payOut(day, 125, 0, 'Tip jar · bill INV-20261205-0004', '2026-12-05 05:10:00');
+  payOut(day, 300, 0, 'Gasolin', '2026-12-05 05:20:00');
+  const voided = payOut(day, 999, 0, 'mistake', '2026-12-05 05:25:00');
+  db.prepare("UPDATE cash_drawer_movements SET voided_at = '2026-12-05 05:26:00', voided_by = 'u-owner' WHERE id = ?").run(voided);
+  const marketMove = payOut(night, 2000, 8000, 'Market run', '2026-12-05 10:00:00');
+  let poN = 0;
+  const po = (kind: string, fields: Record<string, unknown>, lineType: string | null = null, supply = false) => {
+    poN += 1;
+    const cols = { number: `PO-T-${poN}`, kind, status: 'received', created_by: 'u-owner', created_at: '2026-12-05 03:00:00', updated_at: '2026-12-05 03:00:00', ...fields };
+    const keys = Object.keys(cols);
+    const id = Number(db.prepare(`INSERT INTO purchase_orders (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).run(...keys.map((k) => (cols as any)[k])).lastInsertRowid);
+    if (lineType || supply) db.prepare(`INSERT INTO purchase_order_lines (order_id, description, expense_type, created_at) VALUES (?, 'line', ?, '2026-12-05 03:00:00')`).run(id, lineType);
+    return id;
+  };
+  po('market', { vendor_name: 'Psar Leu', paid_with: 'till', payment_status: 'paid', received_at: '2026-12-05 10:00:00', paid_at: '2026-12-05 10:00:00', total_usd_cents: 2000, total_khr_riel: 8000, cash_movement_id: marketMove });
+  po('other', { vendor_name: 'Soap shop', paid_with: 'other', payment_status: 'paid', received_at: '2026-12-05 08:00:00', paid_at: '2026-12-05 08:00:00', total_usd_cents: 1500 }, 'cleaning');
+  po('other', { vendor_name: 'Next day', paid_with: 'other', payment_status: 'paid', received_at: '2026-12-06 08:00:00', paid_at: '2026-12-06 08:00:00', total_usd_cents: 700 }, 'repair');
+  const late = po('order', { vendor_name: 'Ice Co', payment_status: 'unpaid', due_date: '2026-12-01', received_at: '2026-11-28 03:00:00', total_usd_cents: 4000 });
+  po('order', { vendor_name: 'Meat Co', payment_status: 'unpaid', due_date: '2099-01-01', received_at: '2026-12-05 03:00:00', total_khr_riel: 120000 });
+  po('order', { vendor_name: 'Cancelled', status: 'cancelled', payment_status: 'unpaid', due_date: '2026-12-01', total_usd_cents: 100 });
+
+  const money = await request(app).get('/api/office/money?date=2026-12-05').set('Authorization', ownerAuth);
+  assert(money.status === 200, 'the owner can open Money out');
+  assert((await request(app).get('/api/office/money?date=2026-12-05').set('Authorization', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot open Money out');
+  const moneyLines = money.body.day.lines;
+  assert(moneyLines.length === 4, 'the day lists tips, the gas pay-out, the market run and the bill the owner paid (not the voided pay-out, not the next day)');
+  assert(moneyLines.find((l: any) => l.what.startsWith('Tip jar'))?.kind === 'tips', 'a tip-jar pay-out shows as tips to staff');
+  const market = moneyLines.find((l: any) => l.order?.vendor === 'Psar Leu');
+  assert(market?.source === 'till' && market.type === 'stock' && market.usdCents === 2000 && market.khrRiel === 8000, 'the market run paid from the till shows its order, in dollars and riel');
+  assert(moneyLines.find((l: any) => l.what === 'Gasolin')?.type === 'till_other', 'a pay-out with no order is till spending');
+  const soap = moneyLines.find((l: any) => l.order?.vendor === 'Soap shop');
+  assert(soap?.source === 'owner' && soap.type === 'cleaning', 'a bill paid outside the till shows as paid by the owner, typed as cleaning');
+  const tot = money.body.day.totals;
+  assert(tot.till.usdCents === 2300 && tot.till.khrRiel === 8000 && tot.owner.usdCents === 1500 && tot.tips.usdCents === 125, 'totals: till $23 + 8,000 riel, owner $15, tips $1.25');
+  assert(JSON.stringify(officeDay('2026-12-05').shifts.map((sh: any) => sh.cash)) === before, 'money out does not change any shift\'s short or over');
+  const owed = money.body.owed;
+  assert(owed.bills.length === 2 && owed.bills[0].vendor === 'Ice Co' && owed.bills[0].overdue && !owed.bills[1].overdue, 'owed bills: oldest due first, overdue marked, cancelled left out');
+  assert(owed.total.usdCents === 4000 && owed.total.khrRiel === 120000 && owed.overdue === 1, 'owed total in dollars and riel');
+  const spendWk = money.body.spending.week;
+  assert(spendWk.from === '2026-11-30' && spendWk.to === '2026-12-06', 'the week runs Monday to Sunday');
+  const spendRow = (t: string) => spendWk.rows.find((r: any) => r.type === t);
+  assert(spendRow('stock')?.usdCents === 2000 && spendRow('cleaning')?.usdCents === 1500 && spendRow('repair')?.usdCents === 700 && spendRow('till_other')?.usdCents === 300 && spendRow('tips')?.usdCents === 125, 'spending by type for the week');
+  assert(spendWk.totalUsdCents === 4500 && spendWk.totalKhrRiel === 8000, 'the week total leaves tips out');
+  assert(money.body.spending.month.from === '2026-12-01' && money.body.spending.month.to === '2026-12-31', 'the month runs 1 to 31 December');
+  const payIt = (auth = ownerAuth) => request(app).post(`/api/office/owed/${late}/paid?date=2026-12-05`).set('Authorization', auth).send({});
+  assert((await payIt(`Bearer ${token('manager')}`)).status === 403, 'a manager cannot mark a bill paid from Office');
+  const paidIt = await payIt();
+  assert(paidIt.status === 200 && paidIt.body.owed.bills.length === 1, 'marking the overdue bill paid takes it off the owed list');
+  const paidRow = db.prepare('SELECT paid_with, payment_status, cash_movement_id FROM purchase_orders WHERE id = ?').get(late) as any;
+  assert(paidRow.paid_with === 'other' && paidRow.payment_status === 'paid' && paidRow.cash_movement_id === null, 'Office pays outside the till: no cash leaves the drawer');
+  assert((await payIt()).status === 409, 'a bill cannot be paid twice');
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
 }
