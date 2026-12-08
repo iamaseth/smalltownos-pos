@@ -413,6 +413,17 @@ async function main() {
   assert(Math.abs(txv.body.turnoverUsd + txv.body.vatReturn.outputUsd - tx.body.turnoverUsd) < 0.02, 'sales for the 1% leave the VAT out');
   await request(app).post('/api/office/books/settings').set('Authorization', ownerAuth).send({ vat: 'none' });
 
+  console.log('\nBank reconciliation');
+  assert((await request(app).get('/api/office/bankrec?date=2026-12-05').set('Authorization', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot open bank reconciliation');
+  const br = await request(app).get('/api/office/bankrec?date=2026-12-05').set('Authorization', ownerAuth);
+  assert(br.status === 200 && br.body.from === '2026-12-01', 'bank reconciliation for December');
+  assert(br.body.arrived.count === 6 && Math.abs(br.body.arrived.usd - 550.55) < 0.001, 'every bank payment is counted: 5 QR messages and the card payout ($550.55)');
+  assert(br.body.byKind.unexplained.count === 2 && br.body.byKind.card_unconfirmed.count === 1, 'not explained yet: $3.25 and $500 with no ticket; the card payout waits to be confirmed');
+  assert(br.body.byKind.qr.count === 2 && br.body.byKind.qr_rung_other.count === 1, 'QR sales matched to tickets, one rung as cash');
+  assert(br.body.onTheWay.qrNoMoney.count === 1 && br.body.onTheWay.qrNoMoney.usd === 12, 'missing: the QR rung with no money ($12)');
+  const kinds = Object.values(br.body.byKind) as { usd: number; count: number }[];
+  assert(kinds.reduce((a, k) => a + k.count, 0) === br.body.arrived.count, 'each payment is in exactly one group');
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
 }

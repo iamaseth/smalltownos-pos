@@ -8,6 +8,7 @@ import { CardError, cardPage, confirmPayout, setCardFeePercent, undoPayout } fro
 import { BankCheckError, setCardPayoutSenders } from '../services/bank-check';
 import { BooksError, booksDay, booksMonth, booksSettings, menuGroups, profitAndLoss, saveBooksSettings, taxMonth } from '../services/office-books';
 import { receivables } from '../services/office-receivables';
+import { bankReconciliation } from '../services/office-bankrec';
 import { OFFICE_ACCOUNTS } from '../../shared/office-accounts';
 import { MoneyError, moneyOutDay, owedBills, spending } from '../services/office-money';
 import { PurchasingError, markPurchasePaid } from '../services/purchasing';
@@ -271,6 +272,19 @@ router.get('/tax', (req: Request, res: Response) => {
   try {
     const today = officeToday();
     res.json(taxMonth(typeof req.query.date === 'string' ? req.query.date : today, today));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.get('/bankrec', (req: Request, res: Response) => {
+  try {
+    const today = officeToday();
+    const date = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date) ? req.query.date : today;
+    const from = `${date.slice(0, 8)}01`;
+    const end = new Date(`${from}T12:00:00Z`); end.setUTCMonth(end.getUTCMonth() + 1); end.setUTCDate(0);
+    const last = end.toISOString().slice(0, 10);
+    res.json(bankReconciliation(from, last < today ? last : today));
   } catch (error) {
     fail(res, error);
   }
