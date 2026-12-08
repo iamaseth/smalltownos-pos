@@ -3,13 +3,14 @@ import type { Metadata, Viewport } from 'next';
 export const metadata: Metadata = {
   title: 'Bank deposit · BackStreet',
   manifest: '/deposit.webmanifest',
+  icons: { icon: '/apps/deposit-192.png', apple: '/apps/deposit-180.png' },
   appleWebApp: { capable: true, statusBarStyle: 'default', title: 'Deposit' },
 };
 
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  themeColor: '#1c1917',
+  themeColor: '#0A6340',
 };
 
 export default function DepositLayout({ children }: { children: React.ReactNode }) {
