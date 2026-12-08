@@ -460,6 +460,18 @@ async function main() {
   const recRow = db.prepare('SELECT id, created_by_name, note FROM office_deposits WHERE undone_at IS NULL ORDER BY id DESC LIMIT 1').get() as any;
   assert(rec.status === 200 && recRow.created_by_name === 'cashier' && String(recRow.note).includes('deposit app'), 'the deposit is recorded in their name, from the app');
   await request(app).post(`/api/office/deposits/${recRow.id}/undo`).set('Authorization', ownerAuth).send({ note: 'test' });
+  const parts = await request(app).post('/api/deposit-app/deposits').set('Authorization', dev).set('X-Deposit-Session', un.body.session)
+    .send({ bank: 'ACLEDA', on: '2026-12-06', sessionIds: env, receipts: [{ usdCents: 5000, khrRiel: 0, photo }, { usdCents: 600, khrRiel: 4000, photo }], note: 'Not deposited $1.00: Brought back to the safe' });
+  const partRow = db.prepare('SELECT id, usd_cents, khr_riel FROM office_deposits WHERE undone_at IS NULL ORDER BY id DESC LIMIT 1').get() as any;
+  const partRows = db.prepare('SELECT position, usd_cents, khr_riel FROM office_deposit_receipts WHERE deposit_id = ? ORDER BY position').all(partRow.id) as any[];
+  assert(parts.status === 200 && partRow.usd_cents === 5600 && partRow.khr_riel === 4000 && partRows.length === 2, 'a deposit made in two parts: two receipts, added together');
+  const second = await request(app).get(`/api/office/deposits/${partRow.id}/receipt?i=1`).set('Authorization', ownerAuth);
+  assert(second.status === 200 && String(second.headers['content-type']).startsWith('image/'), 'Office can open the second receipt');
+  const listed = await request(app).get('/api/office/deposits').set('Authorization', ownerAuth);
+  assert(listed.body.deposits.find((x: any) => x.id === partRow.id)?.receipts.length === 2 && typeof listed.body.rate === 'number', 'Office lists both receipts and the rate');
+  assert((await request(app).post('/api/deposit-app/deposits').set('Authorization', dev).set('X-Deposit-Session', un.body.session)
+    .send({ bank: 'ACLEDA', on: '2026-12-06', sessionIds: env, receipts: [{ usdCents: 0, khrRiel: 0, photo }] })).status >= 400, 'every receipt needs an amount');
+  await request(app).post(`/api/office/deposits/${partRow.id}/undo`).set('Authorization', ownerAuth).send({ note: 'test' });
   assert(!isDepositAppPath('POST', '/api/deposit-app/deposits/1/undo') && !isDepositAppPath('GET', '/api/deposit-app/enroll') && !isDepositAppPath('POST', '/api/deposit-appx/enroll'), 'only the exact app paths skip the staff login');
   assert((await request(app).post(`/api/deposit-app/deposits/${recRow.id}/undo`).set('Authorization', dev).set('X-Deposit-Session', un.body.session).send({})).status !== 200, 'there is no undo on the phone (refused)');
   db.prepare("UPDATE user_permission_overrides SET effect = 'deny' WHERE user_id = 'u-cashier' AND permission_id = 'cash.bank-deposits'").run();

@@ -6428,6 +6428,26 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    // Office: one bank deposit can be made in several parts (the cash machine takes only so much),
+    // each with its own receipt photo and amount. Added only; older deposits keep their one photo.
+    version: 122,
+    name: 'add_office_deposit_receipts',
+    up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS office_deposit_receipts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          deposit_id INTEGER NOT NULL,
+          position INTEGER NOT NULL,
+          usd_cents INTEGER NOT NULL CHECK (usd_cents >= 0),
+          khr_riel INTEGER NOT NULL DEFAULT 0 CHECK (khr_riel >= 0),
+          photo TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_office_deposit_receipts_deposit ON office_deposit_receipts(deposit_id);
+      `);
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {

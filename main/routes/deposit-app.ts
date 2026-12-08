@@ -37,7 +37,7 @@ function fail(res: Response, error: unknown): void {
 
 function staffPage() {
   const page = depositsPage();
-  return { inSafe: page.inSafe, today: page.today, start: page.start, recent: page.deposits.slice(0, 5) };
+  return { inSafe: page.inSafe, today: page.today, start: page.start, rate: page.rate, recent: page.deposits.slice(0, 5) };
 }
 
 router.post('/enroll', strict, (req: Request, res: Response) => {
@@ -78,7 +78,7 @@ router.post('/deposits', normal, (req: Request, res: Response) => {
     const went = typeof body.wentBy === 'string' ? body.wentBy.trim().slice(0, 40) : '';
     const note = typeof body.note === 'string' ? body.note.trim().slice(0, 300) : '';
     const fullNote = [went ? `Went to the bank: ${went}` : '', note, 'Recorded on the deposit app'].filter(Boolean).join(' · ');
-    saveDeposit({ bank: body.bank, on: body.on, usdCents: body.usdCents, khrRiel: body.khrRiel, sessionIds: body.sessionIds, photo: body.photo, note: fullNote }, { id: me.userId, name: me.name });
+    saveDeposit({ bank: body.bank, on: body.on, usdCents: body.usdCents, khrRiel: body.khrRiel, sessionIds: body.sessionIds, photo: body.photo, receipts: body.receipts, note: fullNote }, { id: me.userId, name: me.name });
     res.json({ ...staffPage(), name: me.name });
   } catch (error) {
     fail(res, error);
