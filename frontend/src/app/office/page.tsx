@@ -1046,11 +1046,11 @@ export default function OfficePage() {
   return (
     <main className="mx-auto max-w-6xl space-y-3 p-3 pb-10 sm:px-6 sm:py-4">
       <nav className="flex flex-wrap items-center gap-2" aria-label={COPY.pickDate}>
-        <h1 className="mr-3 text-2xl font-bold tracking-tight">{COPY.title}</h1>
-        <div className="flex h-9 rounded-lg border border-neutral-200 bg-white p-0.5" role="tablist">
+        <h1 className="mr-1 text-2xl font-bold tracking-tight">{COPY.title}</h1>
+        <div className="flex h-9 max-w-full overflow-x-auto rounded-lg border border-neutral-200 bg-white p-0.5" role="tablist">
           {(['day', 'week', 'money', 'deposits', 'card', 'bank'] as const).map((v) => (
             <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
-              className={`rounded-md px-3 text-sm font-semibold ${view === v ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{v === 'day' ? COPY.viewDay : v === 'week' ? COPY.viewWeek : v === 'money' ? COPY.viewMoney : v === 'deposits' ? COPY.viewDeposits : v === 'card' ? COPY.viewCard : COPY.viewBank}</button>
+              className={`shrink-0 whitespace-nowrap rounded-md px-2.5 text-sm font-semibold ${view === v ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{v === 'day' ? COPY.viewDay : v === 'week' ? COPY.viewWeek : v === 'money' ? COPY.viewMoney : v === 'deposits' ? COPY.viewDeposits : v === 'card' ? COPY.viewCard : COPY.viewBank}</button>
           ))}
         </div>
         {(view === 'day' || view === 'week' || view === 'money') && (
@@ -1059,7 +1059,7 @@ export default function OfficePage() {
         <button type="button" className={dayBtn(date === shiftDate(today, -1))} onClick={() => setDate(shiftDate(today, -1))}>{COPY.yesterday}</button>
         <div className="flex h-9 items-center rounded-lg border border-neutral-200 bg-white">
           <button type="button" aria-label={view === 'week' ? COPY.prevWeek : 'Previous day'} className="flex size-9 items-center justify-center" onClick={() => setDate(shiftDate(date, view === 'week' ? -7 : -1))}><ChevronLeft className="size-5" /></button>
-          <span className="min-w-28 text-center text-sm font-bold">{view === 'week' && week ? COPY.weekLabel(dayLabel(week.start), dayLabel(week.end)) : dayLabel(date)}</span>
+          <span className="min-w-24 text-center text-sm font-bold">{view === 'week' && week ? COPY.weekLabel(dayLabel(week.start), dayLabel(week.end)) : dayLabel(date)}</span>
           <button type="button" aria-label={view === 'week' ? COPY.nextWeek : 'Next day'} className="flex size-9 items-center justify-center disabled:opacity-30" disabled={view === 'week' ? (week ? week.end >= today : true) : date >= today} onClick={() => setDate(shiftDate(date, view === 'week' ? 7 : 1))}><ChevronRight className="size-5" /></button>
         </div>
         <label className="flex h-9 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-2 text-sm">
