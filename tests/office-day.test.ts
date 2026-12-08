@@ -401,6 +401,18 @@ async function main() {
   assert(rc.status === 200 && rc.body.unpaid.bills.some((b: any) => b.label === 'Mr Tom' && b.usd === 12), 'an unpaid tab is owed to BackStreet');
   assert(Math.abs(rc.body.totalUsd - (rc.body.card.usd + rc.body.unpaid.usd)) < 0.001, 'total owed = card agent + unpaid bills');
 
+  console.log('\nTax');
+  assert((await request(app).get('/api/office/tax?date=2026-12-05').set('Authorization', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot open tax');
+  const tx = await request(app).get('/api/office/tax?date=2026-12-05').set('Authorization', ownerAuth);
+  assert(tx.status === 200 && tx.body.dueOn === '2027-01-25', 'December is filed by 25 January');
+  assert(Math.abs(tx.body.prepayment.usd - tx.body.turnoverUsd * 0.01) < 0.006 && tx.body.turnoverUsd > 0, 'prepayment of tax on income is 1% of sales');
+  assert(tx.body.vatReturn === null, 'not VAT-registered: no VAT lines');
+  await request(app).post('/api/office/books/settings').set('Authorization', ownerAuth).send({ vat: 'included' });
+  const txv = await request(app).get('/api/office/tax?date=2026-12-05').set('Authorization', ownerAuth);
+  assert(txv.body.vatReturn && txv.body.vatReturn.outputUsd > 0 && Math.abs(txv.body.vatReturn.payableUsd - txv.body.vatReturn.outputUsd) < 0.001, 'VAT-registered: VAT on sales is owed (no purchase tax invoices yet)');
+  assert(Math.abs(txv.body.turnoverUsd + txv.body.vatReturn.outputUsd - tx.body.turnoverUsd) < 0.02, 'sales for the 1% leave the VAT out');
+  await request(app).post('/api/office/books/settings').set('Authorization', ownerAuth).send({ vat: 'none' });
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
 }

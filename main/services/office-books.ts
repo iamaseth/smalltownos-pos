@@ -332,3 +332,34 @@ export function profitAndLoss(date: string, today: string, db: Db = getDatabase(
     netUsd, netKhr, netAsUsd: r2(netUsd + netKhr / rate),
   };
 }
+
+export interface TaxMonth {
+  from: string; to: string; complete: boolean; dueOn: string; vat: VatMode; rate: number;
+  turnoverUsd: number;
+  prepayment: { rate: number; baseUsd: number; usd: number };
+  vatReturn: { outputUsd: number; inputUsd: number; payableUsd: number } | null;
+  withholding: { usd: number; recorded: boolean };
+  salary: { recorded: boolean };
+}
+
+/** The month's figures for the GDT monthly return, from the books. Read only; nothing is filed. */
+export function taxMonth(date: string, today: string, db: Db = getDatabase()): TaxMonth {
+  const m = booksMonth(date, today, db);
+  const pl = profitAndLoss(date, today, db);
+  const settings = booksSettings(db);
+  const acct = (code: string) => m.accounts.find((a) => a.code === code)?.usd ?? 0;
+  const sales = pl.sections.find((x) => x.key === 'sales')?.usd ?? 0;
+  const next = new Date(`${m.from}T12:00:00Z`); next.setUTCMonth(next.getUTCMonth() + 1); next.setUTCDate(25);
+  const last = new Date(`${m.from}T12:00:00Z`); last.setUTCMonth(last.getUTCMonth() + 1); last.setUTCDate(0);
+  const output = r2(acct('23300'));
+  const input = r2(acct('14300'));
+  return {
+    from: m.from, to: m.to, complete: m.to === last.toISOString().slice(0, 10) && m.to < today,
+    dueOn: next.toISOString().slice(0, 10), vat: settings.vat, rate: pl.rate,
+    turnoverUsd: sales,
+    prepayment: { rate: 1, baseUsd: sales, usd: r2(sales * 0.01) },
+    vatReturn: settings.vat === 'included' ? { outputUsd: output, inputUsd: input, payableUsd: r2(output - input) } : null,
+    withholding: { usd: r2(acct('23400')), recorded: m.accounts.some((a) => a.code === '23400') },
+    salary: { recorded: m.accounts.some((a) => a.code === '62000') },
+  };
+}
