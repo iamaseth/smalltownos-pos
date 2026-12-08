@@ -19,10 +19,19 @@ const COPY = {
   sub: 'Record it when the bank receipt comes back',
   failed: 'Something went wrong. Try again.',
   setupSub: 'Set up this phone once with the code from the owner',
-  installTitle: 'Save it on your phone like an app',
-  installIphone: 'iPhone: tap Share (the square with an arrow), then "Add to Home Screen".',
-  installAndroid: 'Android: tap ⋮ (top right), then "Install app" or "Add to Home screen".',
-  installThenCode: 'Then open "Deposit" from your home screen and type the code below there.',
+  firstTime: 'First time on this phone',
+  yourCode: 'Your code',
+  remember: 'Write it down or remember it: you will type it in the app in step 4.',
+  iosTitle: 'Put the app on your home screen first',
+  ios1: 'Tap Share at the bottom of Safari (the square with an arrow up).',
+  ios2: 'Scroll down and tap "Add to Home Screen", then "Add".',
+  ios3: 'Close Safari and open "Deposit" from your home screen.',
+  ios4: 'Type your code there, then your PIN.',
+  noInstall: 'I cannot add it to the home screen — set up in this browser instead',
+  androidTitle: 'Save it on your phone like an app',
+  installNow: 'Install the Deposit app',
+  installAndroid: 'Tap ⋮ (top right in Chrome), then "Install app" or "Add to Home screen".',
+  androidThen: 'You can type the code here now; the app keeps it.',
   codeLabel: 'Code from the owner',
   phoneLabel: 'Name for this phone (optional)',
   phoneHint: "e.g. Ly's phone",
@@ -122,6 +131,15 @@ export default function DepositApp() {
   const [pin, setPin] = useState('');
   const [installed, setInstalled] = useState(false);
   const [amountEdited, setAmountEdited] = useState(false);
+  const [ios, setIos] = useState(false);
+  const [browserAnyway, setBrowserAnyway] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<{ prompt: () => void } | null>(null);
+  useEffect(() => {
+    // Android Chrome offers "Install"; keep the offer to show our own button.
+    const onPrompt = (e: Event) => { e.preventDefault(); setInstallPrompt(e as unknown as { prompt: () => void }); };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    return () => window.removeEventListener('beforeinstallprompt', onPrompt);
+  }, []);
 
   const handle = (x: unknown) => {
     const e = x instanceof AppError ? x : new AppError(0, '', COPY.failed);
@@ -146,6 +164,7 @@ export default function DepositApp() {
       const fromLink = /(?:^#|&)e=([A-Za-z0-9-]+)/.exec(window.location.hash)?.[1] ?? '';
       if (fromLink) setCode(fromLink.toUpperCase());
       setInstalled(window.matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true);
+      setIos(/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
       setName(localStorage.getItem(NAME_KEY) || '');
       if (!localStorage.getItem(TOKEN_KEY)) { setStage('setup'); return; }
       if (!sessionStorage.getItem(SESSION_KEY)) { setStage('pin'); return; }
@@ -189,17 +208,8 @@ export default function DepositApp() {
   if (stage === 'loading') return <Phone title={COPY.title}><p className="text-neutral-500">{COPY.loading}</p></Phone>;
 
   if (stage === 'setup') {
-    return (
-      <Phone title={COPY.title} sub={COPY.setupSub}>
-        {msg && <Card tone="red"><p className="font-semibold">{msg.text}</p></Card>}
-        {!installed && (
-          <Card>
-            <p className="font-bold">{COPY.installTitle}</p>
-            <p className="mt-1 text-sm">{COPY.installIphone}</p>
-            <p className="mt-1 text-sm">{COPY.installAndroid}</p>
-            {code && <p className="mt-2 text-sm">{COPY.installThenCode}</p>}
-          </Card>
-        )}
+    const form = (
+      <>
         <label className="block space-y-1"><span className="px-1 text-sm font-semibold text-neutral-700">{COPY.codeLabel}</span>
           <input value={code} onChange={(x) => setCode(x.target.value.toUpperCase())} placeholder="ABCD-EFGH" autoCapitalize="characters" className={`${inputClass} text-center text-2xl font-bold tracking-widest`} />
         </label>
@@ -207,6 +217,47 @@ export default function DepositApp() {
           <input value={label} maxLength={40} onChange={(x) => setLabel(x.target.value)} placeholder={COPY.phoneHint} className={inputClass} />
         </label>
         <Btn tone="green" className="w-full" disabled={busy || code.replace(/[^A-Za-z0-9]/g, '').length !== 8} onClick={connect}>{busy ? COPY.saving : COPY.connect}</Btn>
+      </>
+    );
+    // iPhone: the home-screen app does not share the browser's storage, so install FIRST and type the
+    // code inside the app; setting up in Safari would be lost (and the code used up).
+    if (!installed && ios && !browserAnyway) {
+      return (
+        <Phone title={COPY.title} sub={COPY.firstTime}>
+          {msg && <Card tone="red"><p className="font-semibold">{msg.text}</p></Card>}
+          {code && (
+            <Card tone="green">
+              <p className="text-sm font-semibold">{COPY.yourCode}</p>
+              <p className="text-3xl font-black tracking-widest">{code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code}</p>
+              <p className="text-sm">{COPY.remember}</p>
+            </Card>
+          )}
+          <Card>
+            <p className="text-lg font-bold">{COPY.iosTitle}</p>
+            <ol className="mt-2 list-decimal space-y-2 pl-5 text-base">
+              <li>{COPY.ios1}</li>
+              <li>{COPY.ios2}</li>
+              <li>{COPY.ios3}</li>
+              <li>{COPY.ios4}</li>
+            </ol>
+          </Card>
+          <button type="button" onClick={() => setBrowserAnyway(true)} className="block w-full text-center text-sm text-neutral-600 underline">{COPY.noInstall}</button>
+        </Phone>
+      );
+    }
+    return (
+      <Phone title={COPY.title} sub={installed ? COPY.setupSub : COPY.firstTime}>
+        {msg && <Card tone="red"><p className="font-semibold">{msg.text}</p></Card>}
+        {!installed && !ios && (
+          <Card>
+            <p className="text-lg font-bold">{COPY.androidTitle}</p>
+            {installPrompt
+              ? <Btn tone="black" className="mt-2 w-full" onClick={() => { installPrompt.prompt(); setInstallPrompt(null); }}>{COPY.installNow}</Btn>
+              : <p className="mt-1 text-sm">{COPY.installAndroid}</p>}
+            <p className="mt-2 text-sm">{COPY.androidThen}</p>
+          </Card>
+        )}
+        {form}
       </Phone>
     );
   }
