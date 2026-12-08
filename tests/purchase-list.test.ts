@@ -79,6 +79,10 @@ async function main(): Promise<void> {
     await api(baseUrl, '/api/purchasing/list/area', { method: 'POST', headers: K, body: { area: 'kitchen' } });
     await api(baseUrl, '/api/purchasing/list/area', { method: 'POST', headers: B, body: { area: 'bar' } });
     assertEqualOrThrow((await api(baseUrl, '/api/purchasing/me', { headers: K })).data.list_area, 'kitchen', 'kept on the server for this person');
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing/me', { headers: K })).data.lang, 'km', 'screens start in Khmer');
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing/lang', { method: 'POST', headers: M, body: { lang: 'fr' } })).status, 400, 'only km or en');
+    await api(baseUrl, '/api/purchasing/lang', { method: 'POST', headers: M, body: { lang: 'en' } });
+    assertOrThrow((await api(baseUrl, '/api/purchasing/me', { headers: M })).data.lang === 'en' && (await api(baseUrl, '/api/purchasing/me', { headers: K })).data.lang === 'km', 'EN is kept for the manager only (per person, on the server)');
     let k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
     const kBeef = k.lines.find((l: any) => l.supply_id === beef.id);
     const kEggs = k.lines.find((l: any) => l.supply_id === eggs.id);

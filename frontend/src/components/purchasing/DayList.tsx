@@ -9,9 +9,10 @@ import { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Check, Minus, Plus, Send, Store } from 'lucide-react';
 import api from '@/lib/api';
-import { Btn, Card, ItemSearch, Label, Phone, VendorPicker, errorText, timeText, type Item, type Me, type Vendor } from './common';
+import { Btn, Card, ItemSearch, Label, Phone, VendorPicker, bigName, errorText, smallName, timeText, tr, type Item, type Lang, type Me, type Vendor } from './common';
 import { MicCard, heardName, useHeard } from './Voice';
 import { PhotoThumb } from './ItemPhoto';
+import { Arriving, DoorCheck, type ArrivingOrder } from './Door';
 
 type Area = 'kitchen' | 'bar';
 
@@ -46,17 +47,17 @@ function RoundBtn({ label, onClick, children }: { label: string; onClick: () => 
 }
 
 /** One line: photo, Khmer name big, English small, − amount +. Sent lines are read-only. */
-function LineRow({ line, onChange, showArea, onOpen }: { line: ListLine; onChange?: (q: number) => void; showArea?: boolean; onOpen?: () => void }) {
-  const big = line.name_km || line.name;
-  const small = line.name_km ? line.name : null;
+function LineRow({ line, onChange, showArea, onOpen, lang }: { line: ListLine; onChange?: (q: number) => void; showArea?: boolean; onOpen?: () => void; lang?: Lang }) {
+  const big = bigName(lang, line.name, line.name_km);
+  const small = smallName(lang, line.name, line.name_km);
   const body = (
     <div className="min-w-0 flex-1">
       <p className="line-clamp-2 break-words text-lg font-semibold leading-snug">{big}</p>
       <p className="line-clamp-2 text-xs text-neutral-500">
         {[small, showArea ? AREA[line.area].en : null, showArea && line.added_by_name ? line.added_by_name : null].filter(Boolean).join(' · ')}
       </p>
-      {line.is_new && <p className="text-xs font-semibold text-violet-700">ថ្មី · new{onOpen ? ' · tap to tidy' : ''}</p>}
-      {line.sent && <p className="text-xs font-semibold text-emerald-700">បានផ្ញើ · sent</p>}
+      {line.is_new && <p className="text-xs font-semibold text-violet-700">{tr(lang, 'ថ្មី', 'new')}{onOpen ? ' · tap to tidy' : ''}</p>}
+      {line.sent && <p className="text-xs font-semibold text-emerald-700">{tr(lang, 'បានផ្ញើ', 'sent')}</p>}
     </div>
   );
   return (
@@ -75,16 +76,16 @@ function LineRow({ line, onChange, showArea, onOpen }: { line: ListLine; onChang
 }
 
 /** First time only: kitchen or bar. Kept on the server for this person. */
-function AreaPick({ onPicked, right }: { onPicked: () => void; right?: React.ReactNode }) {
+function AreaPick({ onPicked, right, lang }: { onPicked: () => void; right?: React.ReactNode; lang?: Lang }) {
   const pick = (area: Area) => {
     api.post('/purchasing/list/area', { area }).then(onPicked).catch((error) => toast.error(errorText(error, 'Could not save')));
   };
   return (
-    <Phone title="ត្រូវទិញ" sub="To buy · ជ្រើសរើស · choose once" right={right}>
+    <Phone title={lang === 'en' ? 'To buy' : 'ត្រូវទិញ'} sub={tr(lang, 'ជ្រើសរើសម្តង', 'choose once')} right={right}>
       {(['kitchen', 'bar'] as Area[]).map((a) => (
         <button key={a} type="button" onClick={() => pick(a)} className="flex min-h-28 w-full flex-col items-center justify-center rounded-2xl bg-white text-center active:scale-[0.99]">
-          <span className="text-3xl font-bold">{AREA[a].km}</span>
-          <span className="text-base text-neutral-500">{AREA[a].en}</span>
+          <span className="text-3xl font-bold">{lang === 'en' ? AREA[a].en : AREA[a].km}</span>
+          {lang !== 'en' && <span className="text-base text-neutral-500">{AREA[a].en}</span>}
         </button>
       ))}
     </Phone>
@@ -96,6 +97,8 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   const [data, setData] = useState<AreaListData | null>(null);
   const [needsArea, setNeedsArea] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [door, setDoor] = useState<ArrivingOrder | null>(null);
+  const [doorKey, setDoorKey] = useState(0);
   const voice = useHeard(true, [], { ai: Boolean(me.ai) });
 
   const load = useCallback(() => {
@@ -105,8 +108,10 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   }, [area]);
   useEffect(() => { load(); }, [load]);
 
-  if (needsArea) return <AreaPick onPicked={load} right={right} />;
-  if (!data) return <Phone title="ត្រូវទិញ" onBack={onBack}><p className="text-neutral-500">…</p></Phone>;
+  const lang = me.lang;
+  if (needsArea) return <AreaPick onPicked={load} right={right} lang={lang} />;
+  if (door) return <DoorCheck order={door} right={right} lang={lang} onBack={() => setDoor(null)} onDone={() => { setDoor(null); setDoorKey((k) => k + 1); }} />;
+  if (!data) return <Phone title={lang === 'en' ? 'To buy' : 'ត្រូវទិញ'} onBack={onBack}><p className="text-neutral-500">…</p></Phone>;
 
   const change = (line: ListLine, quantity: number) => {
     setData((d) => (d ? { ...d, done_at: null, lines: quantity === 0 ? d.lines.filter((l) => l.id !== line.id) : d.lines.map((l) => (l.id === line.id ? { ...l, quantity } : l)) } : d));
@@ -117,7 +122,7 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   const heard = voice.heard.filter((h) => h.state === 'matched' || h.state === 'new');
   const which = voice.heard.find((h) => h.state === 'which');
   const addHeard = () => {
-    if (which) { toast.error('ជ្រើសរើស · pick one first'); return; }
+    if (which) { toast.error(tr(lang, 'ជ្រើសរើស', 'pick one first')); return; }
     if (heard.length === 0) return;
     setAdding(true);
     const lines = heard.map((h) => ({
@@ -125,7 +130,7 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
       quantity: Number(h.quantity) > 0 ? Number(h.quantity) : 1, unit: h.unit,
     }));
     api.post('/purchasing/list/lines', { area: data.area, lines })
-      .then(({ data: d }) => { setData(d); voice.heard.forEach((h) => voice.remove(h.key)); toast.success(`បានបញ្ចូល · added ${kmNumber(lines.length)}`); })
+      .then(({ data: d }) => { setData(d); voice.heard.forEach((h) => voice.remove(h.key)); toast.success(lang === 'en' ? `Added ${lines.length}` : `បានបញ្ចូល ${kmNumber(lines.length)} · added ${lines.length}`); })
       .catch((error) => toast.error(errorText(error, 'Could not add')))
       .finally(() => setAdding(false));
   };
@@ -135,50 +140,51 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   };
   const done = () => {
     api.post('/purchasing/list/done', { area: data.area })
-      .then(() => { toast.success('រួចរាល់ · Done'); load(); if (afterDone) window.setTimeout(afterDone, 1500); })
+      .then(() => { toast.success(tr(lang, 'រួចរាល់', 'Done')); load(); if (afterDone) window.setTimeout(afterDone, 1500); })
       .catch((error) => toast.error(errorText(error, 'Could not save')));
   };
 
   const open = data.lines.filter((l) => !l.sent);
   const sent = data.lines.filter((l) => l.sent);
   return (
-    <Phone title="ត្រូវទិញ" sub={`${me.name ? `${me.name} · ` : ''}${AREA[data.area].km} · ${AREA[data.area].en} · by ${cutoffText(data.cutoff)}`} onBack={onBack} right={right}
+    <Phone title={lang === 'en' ? 'To buy' : 'ត្រូវទិញ'} sub={`${me.name ? `${me.name} · ` : ''}${lang === 'en' ? AREA[data.area].en : `${AREA[data.area].km} · ${AREA[data.area].en}`} · by ${cutoffText(data.cutoff)}`} onBack={onBack} right={right}
       footer={data.done_at
-        ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-50 text-base font-semibold text-emerald-800"><Check className="size-5" /> រួចរាល់ · Done {timeText(data.done_at)}</div>
-        : <Btn tone="black" className="w-full text-lg" onClick={done}>រួចរាល់ · Done</Btn>}>
+        ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-50 text-base font-semibold text-emerald-800"><Check className="size-5" /> {tr(lang, 'រួចរាល់', 'Done')} {timeText(data.done_at)}</div>
+        : <Btn tone="black" className="w-full text-lg" onClick={done}>{tr(lang, 'រួចរាល់', 'Done')}</Btn>}>
+      <Arriving key={doorKey} onOpen={setDoor} lang={lang} />
       <Card className="divide-y p-0">
-        {open.length === 0 && <p className="p-4 text-neutral-500">មិនមានអ្វីទេ · nothing yet. ចុចមីក្រូហ្វូន · tap the mic.</p>}
-        {open.map((line) => <LineRow key={line.id} line={line} onChange={(q) => change(line, q)} />)}
+        {open.length === 0 && <p className="p-4 text-neutral-500">{lang === 'en' ? 'Nothing yet. Tap the mic.' : 'មិនមានអ្វីទេ · nothing yet. ចុចមីក្រូហ្វូន · tap the mic.'}</p>}
+        {open.map((line) => <LineRow key={line.id} line={line} lang={lang} onChange={(q) => change(line, q)} />)}
       </Card>
 
-      <MicCard prompt="ចុច ហើយនិយាយ · tap and say it" example="“chicken five kilo … eggs sixty”" onText={voice.addText} />
+      <MicCard prompt={tr(lang, 'ចុច ហើយនិយាយ', 'tap and say it')} example="“chicken five kilo … eggs sixty”" onText={voice.addText} />
       {which && (
         <Card tone="yellow" className="space-y-2">
-          <p className="font-semibold text-amber-900">“{which.parsed.name}” · មួយណា? which one?</p>
+          <p className="font-semibold text-amber-900">“{which.parsed.name}” · {tr(lang, 'មួយណា?', 'which one?')}</p>
           <div className="grid grid-cols-2 gap-2">
-            {which.choices.slice(0, 8).map((c) => <Btn key={c.id} className="text-sm leading-tight" onClick={() => voice.choose(which, c)}>{c.name_km || c.name}</Btn>)}
+            {which.choices.slice(0, 8).map((c) => <Btn key={c.id} className="text-sm leading-tight" onClick={() => voice.choose(which, c)}>{bigName(lang, c.name, c.name_km)}</Btn>)}
           </div>
-          <button type="button" className="text-sm underline" onClick={() => voice.patch(which.key, { state: 'new', choices: [] })}>មិនមែន · none of these</button>
+          <button type="button" className="text-sm underline" onClick={() => voice.patch(which.key, { state: 'new', choices: [] })}>{tr(lang, 'មិនមែន', 'none of these')}</button>
         </Card>
       )}
       {heard.length > 0 && (
         <Card tone="green" className="space-y-2">
           {heard.map((h) => (
             <div key={h.key} className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-base font-semibold">{h.item ? (h.item.name_km || h.item.name) : heardName(h)}{h.state === 'new' && <span className="ml-1 text-xs text-violet-700">ថ្មី · new</span>}</span>
+              <span className="min-w-0 truncate text-base font-semibold">{h.item ? bigName(lang, h.item.name, h.item.name_km) : heardName(h)}{h.state === 'new' && <span className="ml-1 text-xs text-violet-700">{tr(lang, 'ថ្មី', 'new')}</span>}</span>
               <span className="flex shrink-0 items-center gap-2"><span className="font-bold">{amountText(Number(h.quantity) || 1, h.unit)}</span>
                 <button type="button" aria-label="Remove" onClick={() => voice.remove(h.key)} className="rounded-full border px-2 text-sm">✕</button></span>
             </div>
           ))}
-          <Btn tone="green" className="w-full" disabled={adding} onClick={addHeard}>បញ្ចូល · Add to the list</Btn>
+          <Btn tone="green" className="w-full" disabled={adding} onClick={addHeard}>{tr(lang, 'បញ្ចូល', 'Add to the list')}</Btn>
         </Card>
       )}
-      <ItemSearch placeholder="ស្វែងរក · or find by name…" onPick={addItem} />
+      <ItemSearch placeholder={tr(lang, 'ស្វែងរក', 'or find by name…')} onPick={addItem} />
 
       {sent.length > 0 && (
         <>
-          <Label>បានផ្ញើ · sent</Label>
-          <Card className="divide-y p-0 opacity-80">{sent.map((line) => <LineRow key={line.id} line={line} />)}</Card>
+          <Label>{tr(lang, 'បានផ្ញើ', 'sent')}</Label>
+          <Card className="divide-y p-0 opacity-80">{sent.map((line) => <LineRow key={line.id} line={line} lang={lang} />)}</Card>
         </>
       )}
     </Phone>
@@ -323,7 +329,7 @@ export function ManagerList({ me, onBack, onOrders, onArea }: { me: Me; onBack: 
           <Label right={g.key === 'new' ? 'tap to tidy' : 'tap a line to move it'}>{g.name}</Label>
           <Card tone={g.key === 'new' ? 'purple' : 'plain'} className="divide-y p-0">
             {g.lines.map((line) => (
-              <LineRow key={line.id} line={line} showArea onChange={(q) => change(line, q)}
+              <LineRow key={line.id} line={line} lang={me.lang} showArea onChange={(q) => change(line, q)}
                 onOpen={() => setSheet({ kind: line.is_new ? 'tidy' : 'move', line })} />
             ))}
           </Card>

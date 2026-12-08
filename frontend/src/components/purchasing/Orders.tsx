@@ -10,6 +10,7 @@ import {
   type Item, type Me, type MoneyValue, type Order, type Photo, type Vendor,
 } from './common';
 import { AskSheet, MicCard, heardName, nextQuestion, useHeard, type Heard } from './Voice';
+import { InvoiceList, type InvoiceRow } from './Door';
 
 const STATUS: Record<Order['status'], { label: string; cls: string }> = {
   draft: { label: 'Draft', cls: 'bg-neutral-100 text-neutral-700' },
@@ -293,6 +294,41 @@ export interface OrderSummary {
   id: number; number: string; kind: Order['kind']; status: Order['status']; vendor_name: string | null; usual_vendor_name: string | null;
   created_at: string; sent_at: string | null; received_at: string | null; total_usd_cents: number; total_khr_riel: number;
   line_count: number; items_summary: string | null; created_by_name: string | null; created_by_role: string | null;
+  vendor_id?: string | null;
+}
+
+/**
+ * The supplier's own link to this order (they tick, change amounts, add the invoice). We do not post to
+ * Telegram groups ourselves yet: copy it, or share it and pick the supplier's group in Telegram.
+ */
+function SupplierLink({ o, onChanged }: { o: OrderSummary; onChanged: () => void }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const make = () => {
+    setBusy(true);
+    api.post(`/purchasing/orders/${o.id}/vendor-link`)
+      .then(({ data }) => {
+        const full = `${window.location.origin}${data.path}`;
+        setUrl(full);
+        navigator.clipboard?.writeText(full).then(() => setCopied(true)).catch(() => undefined);
+      })
+      .catch((error) => toast.error(errorText(error, 'Could not make the link')))
+      .finally(() => setBusy(false));
+  };
+  if (!url) return <Btn className="w-full" disabled={busy} onClick={make}>Supplier link (to copy into their group)</Btn>;
+  const message = `${o.vendor_name ?? 'Order'} #${o.number}: please tick what you can bring and add your invoice`;
+  return (
+    <Card tone="green" className="space-y-2">
+      <p className="break-all text-xs">{url}</p>
+      <div className="grid grid-cols-2 gap-2">
+        <Btn onClick={() => { navigator.clipboard?.writeText(url).then(() => setCopied(true)).catch(() => undefined); }}>{copied ? 'Copied' : 'Copy link'}</Btn>
+        <Btn tone="blue" onClick={() => window.open(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(message)}`, '_blank', 'noopener')}>Share to Telegram</Btn>
+      </div>
+      <p className="text-xs text-neutral-600">Paste it in the supplier’s Telegram group (or tap Share and pick the group). It works for 7 days; a new link replaces the old one.</p>
+      <Btn tone="ghost" className="w-full" onClick={() => { setUrl(null); onChanged(); }}>Done</Btn>
+    </Card>
+  );
 }
 
 type Tab = 'ordered' | 'received' | 'drafts';
@@ -326,6 +362,7 @@ export function OrderCard({ o, me, onReceive, onEdit, onChanged }: { o: OrderSum
         </>
       )}
       {open && o.sent_at && <p className="text-xs text-neutral-500">Sent {timeText(o.sent_at)}</p>}
+      {(open || o.status === 'draft') && o.vendor_id && me.can_order && <SupplierLink o={o} onChanged={onChanged} />}
       {o.status === 'draft' && me.can_order && (
         <div className="grid grid-cols-2 gap-2">
           <Btn disabled={busy} onClick={() => onEdit(o.id)}>Edit</Btn>
@@ -390,11 +427,17 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
   const [paid, setPaid] = useState<'till' | 'other'>('other');
   const [review, setReview] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
+  const [door, setDoor] = useState<{ checked_at: string; by_name: string | null } | null>(null);
+  const [doorPaid, setDoorPaid] = useState<{ usd_cents: number; khr_riel: number; paid_at: string; by_name: string | null } | null>(null);
 
   useEffect(() => {
     api.get(`/purchasing/orders/${id}`).then(({ data }) => {
       const o: Order = data.order;
       setOrder(o);
+      setInvoices(data.invoices ?? []);
+      setDoor(data.door ?? null);
+      setDoorPaid(data.door_payment ?? null);
       if (o.vendor_id) {
         setVendor({ id: o.vendor_id, name: o.vendor_name ?? '', phone: null, telegram: null, contact_name: null, address: null, send_via: null });
         setHint(`Filled in from the order`);
@@ -405,10 +448,14 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
           setHint(`Filled in: ${usual.usual_vendor_name} sold you ${usual.description.toLowerCase()} last time`);
         }
       }
-      setLines(o.lines.filter((l) => l.supply_id).map((l) => ({
-        lineId: l.id, name: l.description, ordered: Number(l.quantity ?? 0), unit: l.unit ?? l.base_unit ?? 'each',
-        got: String(l.quantity ?? ''), delivered: true, changed: false, price: emptyMoney(),
-      })));
+      // Starts from the kitchen's count at the door when there is one (else what was ordered).
+      setLines(o.lines.filter((l) => l.supply_id).map((l) => {
+        const counted = data.door && l.door_quantity !== null && l.door_quantity !== undefined ? Number(l.door_quantity) : null;
+        return {
+          lineId: l.id, name: l.description, ordered: Number(l.quantity ?? 0), unit: l.unit ?? l.base_unit ?? 'each',
+          got: String(counted ?? l.quantity ?? ''), delivered: counted === null ? true : counted > 0, changed: counted !== null && counted !== Number(l.quantity ?? 0), price: emptyMoney(),
+        };
+      }));
     }).catch((error) => toast.error(errorText(error, 'Could not load the order')));
   }, [id]);
 
@@ -493,7 +540,9 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
         </Card>
       )}
 
+      <InvoiceList orderId={order.id} invoices={invoices} number={order.vendor_invoice_number} />
       <Label>What arrived?</Label>
+      {door && <p className="px-1 text-sm font-semibold text-emerald-800">Counted at the door by {door.by_name ?? 'the kitchen'} at {timeText(door.checked_at)}. Check and change if needed.</p>}
       {lines.map((l) => {
         const got = Number(l.got) || 0;
         const short = l.delivered && got < l.ordered ? Math.round((l.ordered - got) * 1000) / 1000 : 0;
@@ -540,7 +589,9 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
       <p className="px-1 text-sm font-semibold">Bill total (from the paper)</p>
       <MoneyInput big value={bill} onChange={setBill} placeholder="Total on the paper" />
       <p className="px-1 text-xs text-neutral-500">Prices per item are optional. The total is split over the items by today’s cost, and the photo stays with the order.</p>
-      <PaidWith value={paid} onChange={setPaid} till={me.till} />
+      {doorPaid
+        ? <Card tone="green"><p className="font-semibold">Paid at the door from the till: {totalsText(doorPaid.usd_cents, doorPaid.khr_riel)}</p><p className="text-sm">{doorPaid.by_name ? `Cashier ${doorPaid.by_name}` : ''} · {timeText(doorPaid.paid_at)}. Saving will not take cash again.</p></Card>
+        : <PaidWith value={paid} onChange={setPaid} till={me.till} />}
       {billMinor !== null && <p className="px-1 text-right text-sm text-neutral-600">Bill {money(billMinor, bill.currency)}</p>}
     </Phone>
   );
