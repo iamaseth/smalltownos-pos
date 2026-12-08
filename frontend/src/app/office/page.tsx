@@ -112,6 +112,8 @@ const COPY = {
   viewMoney: 'Money out',
   viewBank: 'Bank',
   viewBooks: 'Books',
+  pages: { sales: 'Sales check', money: 'Money out', deposits: 'Deposits', card: 'Card', bank: 'Bank', books: 'Books' } as Record<string, string>,
+  periods: { day: 'Day', week: 'Week', month: 'Month' } as Record<string, string>,
   bk: {
     balanced: 'Balanced',
     notBalanced: 'Does not balance',
@@ -134,7 +136,7 @@ const COPY = {
     vatIncluded: 'VAT-registered, menu prices include VAT',
     save: 'Save',
     saved: 'Saved.',
-    month: 'This month by account',
+    month: 'By account',
     showMonth: 'Show this month',
     monthTitle: (from: string, to: string, n: number) => `${from} – ${to} · ${n} days`,
     revenue: 'Sales',
@@ -1008,7 +1010,7 @@ interface BooksPage {
 }
 interface BooksMonthData { from: string; to: string; days: number; balanced: boolean; accounts: { code: string; name: string; type: string; toi: string | null; usd: number; khr: number }[]; totals: { revenueUsd: number; expenseUsd: number; expenseKhr: number } }
 
-function BooksView({ page, date, onPage }: { page: BooksPage; date: string; onPage: (p: BooksPage) => void }) {
+function BooksView({ page, date, period, onPage }: { page: BooksPage; date: string; period: 'day' | 'month'; onPage: (p: BooksPage) => void }) {
   const [groups, setGroups] = useState(page.settings.groups);
   const [kinds, setKinds] = useState(page.settings.kinds);
   const [vat, setVat] = useState(page.settings.vat);
@@ -1028,23 +1030,25 @@ function BooksView({ page, date, onPage }: { page: BooksPage; date: string; onPa
   const save = () => {
     setBusy(true); setNote(null);
     api.post('/office/books/settings', { groups, kinds, vat }, { params: { date } })
-      .then(({ data }) => { onPage(data); setNote(COPY.bk.saved); setMonth(null); })
+      .then(({ data }) => { onPage(data); setNote(COPY.bk.saved); })
       .catch((x) => setNote(errorText(x)))
       .finally(() => setBusy(false));
   };
-  const loadMonth = () => {
-    setBusy(true);
+  useEffect(() => {
+    if (period !== 'month') return;
+    let live = true;
     api.get('/office/books/month', { params: { date } })
-      .then(({ data }) => setMonth(data))
-      .catch((x) => setNote(errorText(x)))
-      .finally(() => setBusy(false));
-  };
+      .then(({ data }) => { if (live) setMonth(data); })
+      .catch((x) => { if (live) setNote(errorText(x)); });
+    return () => { live = false; };
+  }, [period, date, page]);
   const pill = (good: boolean, yes: string, no: string) => (
     <span className={`rounded-full px-3 py-1 text-sm font-semibold ${good ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800'}`}>{good ? '✓ ' : '! '}{good ? yes : no}</span>
   );
   const select = 'h-9 rounded-md border border-neutral-300 bg-white px-2 text-sm';
   return (
     <div className="space-y-3">
+      {period === 'day' && (<>
       <div className="flex flex-wrap items-center gap-2">
         {pill(ok, COPY.bk.balanced, COPY.bk.notBalanced)}
         {pill(d.checks.matchesDay, COPY.bk.matches, COPY.bk.notMatches)}
@@ -1126,11 +1130,14 @@ function BooksView({ page, date, onPage }: { page: BooksPage; date: string; onPa
         </div>
       </section>
 
+      </>)}
+
+      {period === 'month' && (
       <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
         <div className="flex flex-wrap items-baseline gap-3 border-b border-neutral-100 px-3 py-2">
           <h2 className="font-bold">{COPY.bk.month}</h2>
           {month && <span className="text-xs text-neutral-600">{COPY.bk.monthTitle(dayLabel(month.from), dayLabel(month.to), month.days)}</span>}
-          {!month && <button type="button" disabled={busy} onClick={loadMonth} className="ml-auto rounded-md border border-neutral-300 px-3 py-1 text-sm font-semibold disabled:opacity-40">{COPY.bk.showMonth}</button>}
+          {!month && <span className="ml-auto text-sm text-neutral-500">{COPY.loading}</span>}
           {month && <span className="ml-auto">{pill(month.balanced, COPY.bk.balanced, COPY.bk.notBalanced)}</span>}
         </div>
         {month && (['Revenue', 'Expense', 'other'] as const).map((grp) => {
@@ -1158,6 +1165,7 @@ function BooksView({ page, date, onPage }: { page: BooksPage; date: string; onPa
           );
         })}
       </section>
+      )}
 
       <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
         <div className="flex items-center border-b border-neutral-100 px-3 py-2">
@@ -1181,6 +1189,11 @@ function BooksView({ page, date, onPage }: { page: BooksPage; date: string; onPa
   );
 }
 
+type OfficePageKey = 'sales' | 'money' | 'deposits' | 'card' | 'bank' | 'books';
+type Period = 'day' | 'week' | 'month';
+const PAGES: OfficePageKey[] = ['sales', 'money', 'deposits', 'card', 'bank', 'books'];
+const monthLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+
 export default function OfficePage() {
   const [today, setToday] = useState<string | null>(null);
   const [date, setDate] = useState<string | null>(null);
@@ -1190,6 +1203,27 @@ export default function OfficePage() {
   const [onlyProblems, setOnlyProblems] = useState(false);
   const [view, setView] = useState<'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books'>('day');
   const [books, setBooks] = useState<BooksPage | null>(null);
+  const [booksPeriod, setBooksPeriod] = useState<'day' | 'month'>('day');
+  const page: OfficePageKey = view === 'day' || view === 'week' ? 'sales' : view;
+  const periods: Period[] = page === 'sales' ? ['day', 'week'] : page === 'books' ? ['day', 'month'] : [];
+  const period: Period = page === 'sales' ? (view === 'week' ? 'week' : 'day') : booksPeriod;
+  const bookMonth = view === 'books' && booksPeriod === 'month';
+  const openPage = (pg: OfficePageKey) => setView(pg === 'sales' ? 'day' : pg);
+  const pickPeriod = (pr: Period) => {
+    if (page === 'sales') setView(pr === 'week' ? 'week' : 'day');
+    else setBooksPeriod(pr === 'month' ? 'month' : 'day');
+  };
+  const step = (n: number) => {
+    if (!date) return date;
+    if (view === 'week') return shiftDate(date, 7 * n);
+    if (bookMonth) {
+      const d = new Date(`${date.slice(0, 7)}-01T12:00:00Z`);
+      d.setUTCMonth(d.getUTCMonth() + n);
+      const first = d.toISOString().slice(0, 10);
+      return first > (today ?? first) ? (today ?? first) : first;
+    }
+    return shiftDate(date, n);
+  };
   const [money, setMoney] = useState<MoneyPage | null>(null);
   const [card, setCard] = useState<CardPage | null>(null);
   const [dep, setDep] = useState<DepositsPage | null>(null);
@@ -1262,23 +1296,42 @@ export default function OfficePage() {
 
   const dayBtn = (active: boolean) => `h-9 rounded-lg px-3 text-sm font-semibold ${active ? 'bg-[#27995f] text-white' : 'border border-neutral-200 bg-white hover:bg-neutral-50'}`;
   return (
-    <main className="mx-auto max-w-6xl space-y-3 p-3 pb-10 sm:px-6 sm:py-4">
-      <nav className="flex flex-wrap items-center gap-2" aria-label={COPY.pickDate}>
-        <h1 className="mr-1 text-2xl font-bold tracking-tight">{COPY.title}</h1>
-        <div className="flex h-9 max-w-full overflow-x-auto rounded-lg border border-neutral-200 bg-white p-0.5" role="tablist">
-          {(['day', 'week', 'money', 'deposits', 'card', 'bank', 'books'] as const).map((v) => (
-            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
-              className={`shrink-0 whitespace-nowrap rounded-md px-2.5 text-sm font-semibold ${view === v ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{v === 'day' ? COPY.viewDay : v === 'week' ? COPY.viewWeek : v === 'money' ? COPY.viewMoney : v === 'deposits' ? COPY.viewDeposits : v === 'card' ? COPY.viewCard : v === 'bank' ? COPY.viewBank : COPY.viewBooks}</button>
+    <div className="mx-auto flex max-w-7xl gap-5 p-3 pb-10 sm:px-6 sm:py-4">
+      <aside className="hidden w-40 shrink-0 md:block">
+        <h1 className="px-2 pb-3 text-2xl font-bold tracking-tight">{COPY.title}</h1>
+        <nav className="space-y-0.5" aria-label={COPY.title}>
+          {PAGES.map((pg) => (
+            <button key={pg} type="button" aria-current={page === pg ? 'page' : undefined} onClick={() => openPage(pg)}
+              className={`block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold ${page === pg ? 'bg-neutral-900 text-white' : 'text-neutral-700 hover:bg-neutral-100'}`}>{COPY.pages[pg]}</button>
           ))}
-        </div>
+        </nav>
+        <Link href="/dashboard" className="mt-4 block rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm font-semibold">{COPY.pos}</Link>
+      </aside>
+    <main className="min-w-0 flex-1 space-y-3">
+      <div className="flex gap-1 overflow-x-auto md:hidden" role="tablist">
+        {PAGES.map((pg) => (
+          <button key={pg} type="button" role="tab" aria-selected={page === pg} onClick={() => openPage(pg)}
+            className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm font-semibold ${page === pg ? 'bg-neutral-900 text-white' : 'bg-white text-neutral-700'}`}>{COPY.pages[pg]}</button>
+        ))}
+      </div>
+      <nav className="flex flex-wrap items-center gap-2" aria-label={COPY.pickDate}>
+        <h2 className="mr-1 text-xl font-bold tracking-tight">{COPY.pages[page]}</h2>
+        {periods.length > 1 && (
+          <div className="flex h-9 rounded-lg border border-neutral-200 bg-white p-0.5" role="tablist">
+            {periods.map((pr) => (
+              <button key={pr} type="button" role="tab" aria-selected={period === pr} onClick={() => pickPeriod(pr)}
+                className={`rounded-md px-3 text-sm font-semibold ${period === pr ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{COPY.periods[pr]}</button>
+            ))}
+          </div>
+        )}
         {(view === 'day' || view === 'week' || view === 'money' || view === 'books') && (
           <>
         <button type="button" className={dayBtn(date === today)} onClick={() => setDate(today)}>{COPY.today}</button>
         {view === 'day' && <button type="button" className={dayBtn(date === shiftDate(today, -1))} onClick={() => setDate(shiftDate(today, -1))}>{COPY.yesterday}</button>}
         <div className="flex h-9 items-center rounded-lg border border-neutral-200 bg-white">
-          <button type="button" aria-label={view === 'week' ? COPY.prevWeek : 'Previous day'} className="flex size-9 items-center justify-center" onClick={() => setDate(shiftDate(date, view === 'week' ? -7 : -1))}><ChevronLeft className="size-5" /></button>
-          <span className="min-w-24 text-center text-sm font-bold">{view === 'week' && week ? COPY.weekLabel(dayLabel(week.start), dayLabel(week.end)) : dayLabel(date)}</span>
-          <button type="button" aria-label={view === 'week' ? COPY.nextWeek : 'Next day'} className="flex size-9 items-center justify-center disabled:opacity-30" disabled={view === 'week' ? (week ? week.end >= today : true) : date >= today} onClick={() => setDate(shiftDate(date, view === 'week' ? 7 : 1))}><ChevronRight className="size-5" /></button>
+          <button type="button" aria-label={view === 'week' ? COPY.prevWeek : 'Previous'} className="flex size-9 items-center justify-center" onClick={() => setDate(step(-1))}><ChevronLeft className="size-5" /></button>
+          <span className="min-w-24 text-center text-sm font-bold">{view === 'week' && week ? COPY.weekLabel(dayLabel(week.start), dayLabel(week.end)) : bookMonth ? monthLabel(date) : dayLabel(date)}</span>
+          <button type="button" aria-label={view === 'week' ? COPY.nextWeek : 'Next'} className="flex size-9 items-center justify-center disabled:opacity-30" disabled={view === 'week' ? (week ? week.end >= today : true) : bookMonth ? date.slice(0, 7) >= today.slice(0, 7) : date >= today} onClick={() => setDate(step(1))}><ChevronRight className="size-5" /></button>
         </div>
         <label className="flex h-9 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-2 text-sm">
           <CalendarDays className="size-5" aria-hidden />
@@ -1289,7 +1342,7 @@ export default function OfficePage() {
         <button type="button" aria-label={COPY.refresh} onClick={() => setTick((n) => n + 1)} className="ml-auto flex size-9 items-center justify-center rounded-lg border border-neutral-200 bg-white">
           <RefreshCw className={`size-5 ${loading ? 'animate-spin' : ''}`} />
         </button>
-        <Link href="/dashboard" className="flex h-9 items-center rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold">{COPY.pos}</Link>
+        <Link href="/dashboard" className="flex h-9 items-center rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold md:hidden">{COPY.pos}</Link>
       </nav>
 
       {error && <p className="rounded-xl bg-red-100 p-3 font-semibold text-red-800">{error}</p>}
@@ -1299,7 +1352,7 @@ export default function OfficePage() {
       {view === 'card' && card && <CardView page={card} onPage={setCard} />}
       {view === 'money' && money && <MoneyView page={money} date={date} onPage={setMoney} />}
       {view === 'bank' && <BankCheck />}
-      {view === 'books' && books && <BooksView page={books} date={date} onPage={setBooks} />}
+      {view === 'books' && books && <BooksView page={books} date={date} period={booksPeriod} onPage={setBooks} />}
 
       {view === 'week' && week && <WeekTable week={week} onPick={(d) => { setDate(d); setView('day'); }} />}
 
@@ -1355,5 +1408,6 @@ export default function OfficePage() {
         );
       })()}
     </main>
+    </div>
   );
 }
