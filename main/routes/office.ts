@@ -4,7 +4,9 @@ import { getDatabase } from '../db';
 import { requireRole } from '../middleware/security';
 import { OfficeError, explainLine, officeDay, officeToday, officeWeek } from '../services/office-day';
 import { undoExplanation } from '../services/office-explain';
-import { DepositError, depositsPage, receiptPhoto, saveDeposit, undoDeposit } from '../services/office-deposits';
+import { CardError, cardPage, confirmPayout, setCardFeePercent, undoPayout } from '../services/office-card';
+import { BankCheckError, setCardPayoutSenders } from '../services/bank-check';
+import { DepositError, depositsPage, receiptPhoto, saveDeposit, setDepositsStart, undoDeposit } from '../services/office-deposits';
 
 /**
  * BackStreet Office (/office): the owner's money pages. Owner only, checked here on the server for
@@ -32,7 +34,7 @@ router.use((req: Request, res: Response, next) => {
 });
 
 function fail(res: Response, error: unknown): void {
-  if (error instanceof OfficeError || error instanceof DepositError) {
+  if (error instanceof OfficeError || error instanceof DepositError || error instanceof CardError || error instanceof BankCheckError) {
     res.status(error.statusCode).json({ error: error.message, code: error.code });
     return;
   }
@@ -121,6 +123,16 @@ router.post('/deposits', (req: Request, res: Response) => {
   }
 });
 
+router.post('/deposits/start', (req: Request, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    setDepositsStart(body.date ?? null);
+    res.json(depositsPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
 router.post('/deposits/:id/undo', (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
@@ -138,6 +150,46 @@ router.get('/deposits/:id/receipt', (req: Request, res: Response) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) throw new OfficeError(400, 'bad_id', 'Choose a deposit.');
     sendReceipt(res, receiptPhoto(id));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.get('/card', (_req: Request, res: Response) => {
+  try {
+    res.json(cardPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/card/settings', (req: Request, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (body.senders !== undefined) setCardPayoutSenders(body.senders);
+    if (body.feePercent !== undefined) setCardFeePercent(body.feePercent);
+    res.json(cardPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/card/confirm', (req: Request, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    confirmPayout({ depositId: body.depositId, from: body.from, to: body.to, note: body.note }, who(req));
+    res.json(cardPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/card/:id/undo', (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw new OfficeError(400, 'bad_id', 'Choose a confirmation.');
+    undoPayout(id, who(req));
+    res.json(cardPage());
   } catch (error) {
     fail(res, error);
   }

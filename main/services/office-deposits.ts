@@ -110,9 +110,32 @@ export interface DepositSummary {
   shifts: { sessionId: number; cashier: string; date: string; usdCents: number; khrRiel: number }[];
 }
 
+const START_KEY = 'office_deposits_start';
+
+/**
+ * Office tracks envelopes from this business date. Envelopes of earlier shifts were banked before
+ * Office existed: they are not listed as in the safe. Null: no start date, every envelope counts.
+ */
+export function depositsStart(db: Db = getDatabase()): string | null {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(START_KEY) as { value?: string } | undefined;
+  return row?.value && isIsoDate(row.value) ? row.value : null;
+}
+
+export function setDepositsStart(date: unknown, db: Db = getDatabase()): void {
+  if (date === null || date === '') {
+    db.prepare('DELETE FROM settings WHERE key = ?').run(START_KEY);
+    return;
+  }
+  if (!isIsoDate(date)) throw new DepositError(400, 'bad_date', 'Choose a date.');
+  db.prepare(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now'))
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).run(START_KEY, date);
+}
+
 export interface DepositsPage {
-  /** Envelopes still in the safe, oldest first. */
+  /** Envelopes still in the safe, oldest first (from the start date on). */
   inSafe: Envelope[];
+  /** Office tracks envelopes from this date; earlier ones count as banked before Office. */
+  start: string | null;
   /** Latest deposits, newest first. */
   deposits: DepositSummary[];
   today: string;
@@ -126,8 +149,10 @@ export function depositsPage(db: Db = getDatabase()): DepositsPage {
     FROM office_deposits WHERE undone_at IS NULL ORDER BY deposited_on DESC, id DESC LIMIT 30
   `).all() as { id: number; bank: Bank; deposited_on: string; usd_cents: number; khr_riel: number; expected_usd_cents: number; expected_khr_riel: number; note: string | null; created_by_name: string | null; created_at: string }[];
   const shiftRows = db.prepare('SELECT session_id, usd_cents, khr_riel FROM office_deposit_shifts WHERE deposit_id = ? ORDER BY session_id');
+  const start = depositsStart(db);
   return {
-    inSafe: all.filter((e) => !e.deposit && (e.usdCents > 0 || e.khrRiel > 0)),
+    start,
+    inSafe: all.filter((e) => !e.deposit && (e.usdCents > 0 || e.khrRiel > 0) && (!start || e.date >= start)),
     deposits: deps.map((d) => ({
       id: Number(d.id), bank: d.bank, on: d.deposited_on,
       usdCents: Number(d.usd_cents), khrRiel: Number(d.khr_riel),
@@ -164,6 +189,8 @@ export function saveDeposit(
 
   return db.transaction(() => {
     const envs = envelopeRows(db, ids);
+    const start = depositsStart(db);
+    if (start && envs.some((e) => e.date < start)) throw new DepositError(400, 'before_start', 'One of those envelopes is from before the Office start date.');
     if (envs.length !== ids.length) throw new DepositError(400, 'shift_not_closed', 'One of those shifts is not closed. Refresh and try again.');
     if (envs.some((e) => e.deposit)) throw new DepositError(409, 'already_banked', 'One of those envelopes is already in a deposit. Refresh and try again.');
     const expUsd = envs.reduce((a, e) => a + e.usdCents, 0);

@@ -27,7 +27,7 @@ const request = require('supertest');
 const { initDatabase, getDatabase, upsertSettings } = require('../main/db');
 const { getJWTSecret } = require('../main/routes/auth');
 const { officeRoutes } = require('../main/routes/office');
-const { addDeposits } = require('../main/services/bank-check');
+const { addDeposits, setCardPayoutSenders } = require('../main/services/bank-check');
 const { officeDay, officeWeek } = require('../main/services/office-day');
 
 let passed = 0; let failed = 0;
@@ -172,6 +172,31 @@ async function main() {
   assert(swapped?.cash.status === 'balanced' && swapped.cash.differenceUsd === 0 && swapped.cash.dollarsOnlyUsd === 73.17 && swapped.cash.differenceKhr === -300000, 'dollars +$73.17 and riel -300,000 together is balanced, not over');
   db.prepare('UPDATE cash_reconciliations SET variance_usd_cents = 0, variance_khr_riel = 0, variance_combined_usd_cents = 0 WHERE session_id = ?').run(night);
 
+  console.log('\nCard payouts');
+  const payoutMsg = 'Received  14.55 USD from CARD AGENT,ABA Bank by KHQR,on 06-Dec-2026 05:00PM, at X , STAND:1 (Hash. cccc0001).';
+  addDeposits(payoutMsg, null);
+  const sunBefore = officeDay('2026-12-06');
+  assert(sunBefore.bankOnly.some((b: any) => b.amount === 14.55), 'before the agent is named, the payout is just bank money with no ticket');
+  const named = await request(app).post('/api/office/card/settings').set('Authorization', ownerAuth).send({ senders: ['card agent'], feePercent: 3 });
+  assert(named.status === 200 && named.body.senders[0] === 'CARD AGENT', 'the owner names the card agent');
+  addDeposits(payoutMsg, null);
+  const sunAfter = officeDay('2026-12-06');
+  assert(!sunAfter.bankOnly.some((b: any) => b.amount === 14.55), 'uploading again labels it a card payout: no longer bank money with no ticket');
+  const cp = await request(app).get('/api/office/card').set('Authorization', ownerAuth);
+  const line = cp.body.payouts.find((x: any) => x.amountCents === 1455);
+  assert(line?.suggestion?.from === '2026-12-05' && line.suggestion.to === '2026-12-05' && line.suggestion.salesCents === 1500 && line.suggestion.matches, 'Office suggests Saturday: card $15.00 less 3% = $14.55');
+  assert((await request(app).get('/api/office/card').set('Authorization', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot open card payouts');
+  const conf = await request(app).post('/api/office/card/confirm').set('Authorization', ownerAuth).send({ depositId: line.depositId, from: '2026-12-05', to: '2026-12-05' });
+  assert(conf.status === 200 && conf.body.payouts.find((x: any) => x.amountCents === 1455)?.confirmed?.feeCents === 45, 'confirmed with a $0.45 fee');
+  const satCard = officeDay('2026-12-05').shifts.flatMap((sh: any) => sh.tickets).filter((t: any) => t.method === 'card');
+  assert(satCard.length > 0 && satCard.every((t: any) => t.status === 'ok' && t.paidOut === '2026-12-06'), 'Saturday\'s card tickets show "Paid out 6 Dec"');
+  const twice = await request(app).post('/api/office/card/confirm').set('Authorization', ownerAuth).send({ depositId: line.depositId, from: '2026-12-05', to: '2026-12-05' });
+  assert(twice.status === 409, 'a payout cannot be confirmed twice');
+  const confirmedId = conf.body.payouts.find((x: any) => x.amountCents === 1455).confirmed.id;
+  const undoCard = await request(app).post(`/api/office/card/${confirmedId}/undo`).set('Authorization', ownerAuth).send({});
+  assert(undoCard.status === 200 && officeDay('2026-12-05').shifts.flatMap((sh: any) => sh.tickets).filter((t: any) => t.method === 'card').every((t: any) => t.status === 'to_verify'), 'undo puts the card tickets back to "to verify"');
+  setCardPayoutSenders([]);
+
   console.log('\nWeek');
   const wk = officeWeek('2026-12-05');
   assert(wk.start === '2026-11-30' && wk.end === '2026-12-06' && wk.days.length === 7, 'the week runs Monday 30 Nov to Sunday 6 Dec');
@@ -216,6 +241,17 @@ async function main() {
   assert(officeDay('2026-12-05').shifts.every((sh: any) => !sh.banked), 'the shifts no longer show as banked');
   const keptDep = db.prepare('SELECT COUNT(*) AS n FROM office_deposits WHERE undone_at IS NOT NULL').get() as { n: number };
   assert(keptDep.n === 1, 'an undone deposit is kept, not deleted');
+
+  console.log('\nOffice start date');
+  const setStart = (date: string | null, auth = ownerAuth) => request(app).post('/api/office/deposits/start').set('Authorization', auth).send({ date });
+  assert((await setStart('2026-12-06', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot set the start date');
+  assert((await setStart('06/12/2026')).status === 400, 'the start date must be a date');
+  const started = await setStart('2026-12-06');
+  assert(started.status === 200 && started.body.start === '2026-12-06' && started.body.inSafe.length === 0, 'envelopes before the start date are no longer listed as in the safe');
+  assert(officeDay('2026-12-05').shifts.every((sh: any) => sh.banked?.bank === 'before'), 'their shifts show "Banked before Office"');
+  assert((await post({ ...base, khrRiel: 4000 })).status === 400, 'an envelope from before the start date cannot go into a deposit');
+  const cleared = await setStart(null);
+  assert(cleared.status === 200 && cleared.body.start === null && cleared.body.inSafe.length === 2, 'removing the start date lists them again');
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);

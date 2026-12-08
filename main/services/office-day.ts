@@ -11,7 +11,8 @@
 import { dayBoundsInTimezone, getDatabase, localDateInTimezone, parseDbTimestamp, tenantBusinessDayStartTime } from '../db';
 import { tenantTimezone } from '../routes/cash-closures';
 import { BankCheckError, bankCheck, type BankCheckRow } from './bank-check';
-import { depositsBySession } from './office-deposits';
+import { depositsBySession, depositsStart } from './office-deposits';
+import { paidOutDays } from './office-card';
 import { REASONS, explanationsFor, saveExplanation, type OfficeExplanation, type ProblemKind } from './office-explain';
 
 type Db = ReturnType<typeof getDatabase>;
@@ -43,6 +44,8 @@ export interface OfficeTicket {
   /** For ordering only (night shifts cross midnight). */
   at: number;
   bank?: { time: string; amount: number; currency: string };
+  /** Card line: the date the card agent paid it out (confirmed in Office). */
+  paidOut?: string;
   /** Line key, for explanations: t:<bill>:<line>. */
   key: string;
   /** Set when the line needs checking. */
@@ -229,6 +232,9 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
 
   const shifts: OfficeShift[] = [];
   const banked = depositsBySession(db);
+  const paidOut = paidOutDays(db).get(date);
+  const start = depositsStart(db);
+  const beforeOffice = !!start && date < start;
   const sessionRow = db.prepare('SELECT id, opened_by_name, opened_at, closed_at, status FROM cash_sessions WHERE id = ?');
   const recRow = db.prepare(`SELECT expected_usd_cents, actual_usd_cents, variance_usd_cents, variance_khr_riel, variance_combined_usd_cents, status FROM cash_reconciliations WHERE session_id = ?`);
   const ordered = Array.from(sessionIds).sort((a, b) => a - b);
@@ -246,6 +252,7 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
     else if (total >= MATCH_CENTS) cashStatus = 'over';
     else cashStatus = 'balanced';
     for (const tk of tickets) {
+      if (tk.method === 'card' && tk.status === 'to_verify' && paidOut) { tk.status = 'ok'; tk.paidOut = paidOut; continue; }
       if (tk.method !== 'cash' || tk.status === 'bank_got_it') continue;
       tk.status = cashStatus === 'balanced' ? 'ok' : cashStatus === 'short' ? 'shift_short' : cashStatus === 'over' ? 'shift_over' : cashStatus === 'open' ? 'shift_open' : 'not_counted';
     }
@@ -277,7 +284,8 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
         inShiftOff: tickets.filter((t) => t.status === 'shift_short' || t.status === 'shift_over').length,
       },
       tickets,
-      ...(id !== null && banked.has(id) ? { banked: { depositId: banked.get(id)!.id, on: banked.get(id)!.on, bank: banked.get(id)!.bank } } : {}),
+      ...(id !== null && banked.has(id) ? { banked: { depositId: banked.get(id)!.id, on: banked.get(id)!.on, bank: banked.get(id)!.bank } }
+        : id !== null && beforeOffice ? { banked: { depositId: 0, on: start as string, bank: 'before' } } : {}),
       key: `s:${id ?? 'none'}`,
       ...(cashStatus === 'short' || cashStatus === 'over' ? { problem: 'shift' as ProblemKind } : {}),
     });
