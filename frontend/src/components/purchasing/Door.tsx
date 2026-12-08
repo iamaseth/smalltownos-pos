@@ -9,13 +9,14 @@ import toast from 'react-hot-toast';
 import { Camera, Check, Minus, Plus, Truck } from 'lucide-react';
 import api from '@/lib/api';
 import { shrinkPhoto } from '@/lib/receipt-photo';
-import { Btn, Card, Label, Phone, bigName, errorText, smallName, timeText, tr, type Lang } from './common';
+import { Btn, Card, Label, Phone, bigName, errorText, inputClass, smallName, timeText, totalsText, tr, type Lang } from './common';
 import { PhotoThumb } from './ItemPhoto';
 
 export interface ArrivingLine { id: number; name: string; name_km: string | null; photo: string | null; unit: string | null; expected: number; not_available: boolean; counted: number | null }
 export interface ArrivingOrder {
   id: number; number: string; vendor_name: string; sent_at: string | null; ready_at: string | null;
   door_checked_at: string | null; door_checked_by_name: string | null; invoices: number; lines: ArrivingLine[];
+  invoice_number?: string | null; paid?: { usd_cents: number; khr_riel: number; paid_at: string; by_name: string | null } | null;
 }
 
 const unitShort = (unit: string | null) => (!unit || unit === 'each' ? '' : unit === 'pack' ? 'pk' : unit);
@@ -41,7 +42,7 @@ export function Arriving({ onOpen, lang }: { onOpen: (o: ArrivingOrder) => void;
           <span className="min-w-0 flex-1">
             <span className="block truncate text-lg font-bold">{o.vendor_name}</span>
             <span className="block text-xs text-neutral-500">
-              {o.lines.length} items{o.ready_at ? ' · ready to deliver' : ''}{o.door_checked_at ? ` · counted ${timeText(o.door_checked_at)}${o.door_checked_by_name ? ` by ${o.door_checked_by_name}` : ''}` : ''}
+              #{o.number}{o.invoice_number ? ` · inv ${o.invoice_number}` : ''} · {o.lines.length} items{o.ready_at ? ' · ready' : ''}{o.paid ? ' · paid' : ''}{o.door_checked_at ? ` · counted ${timeText(o.door_checked_at)}${o.door_checked_by_name ? ` by ${o.door_checked_by_name}` : ''}` : ''}
             </span>
           </span>
           <span className="shrink-0 text-sm font-bold">{o.door_checked_at ? <Check className="size-6 text-emerald-700" /> : `${tr(lang, 'ពិនិត្យ', 'check')} ›`}</span>
@@ -62,8 +63,17 @@ export function DoorCheck({ order, onDone, onBack, right, lang }: { order: Arriv
   const [goods, setGoods] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [confirmUnticked, setConfirmUnticked] = useState(false);
+  const [invoiceNo, setInvoiceNo] = useState(order.invoice_number ?? '');
+  const [payNow, setPayNow] = useState(false);
+  const [usd, setUsd] = useState('');
+  const [khr, setKhr] = useState('');
+  const [payPhoto, setPayPhoto] = useState<string | null>(null);
+  const [pinStage, setPinStage] = useState(false);
+  const [pin, setPin] = useState('');
+  const [pinMsg, setPinMsg] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const goodsFile = useRef<HTMLInputElement>(null);
+  const payFile = useRef<HTMLInputElement>(null);
 
   const set = (id: number, q: number) => setCounts((c) => ({ ...c, [id]: Math.max(0, Math.round(q * 1000) / 1000) }));
   const toggle = (l: ArrivingLine) => {
@@ -72,22 +82,64 @@ export function DoorCheck({ order, onDone, onBack, right, lang }: { order: Arriv
     if (on && !(counts[l.id] > 0)) set(l.id, l.expected > 0 ? l.expected : stepOf(l.unit));
     setConfirmUnticked(false);
   };
-  const pick = useCallback((f: File | undefined, into: 'invoice' | 'goods') => {
+  const pick = useCallback((f: File | undefined, into: 'invoice' | 'goods' | 'pay') => {
     if (!f) return;
     shrinkPhoto(f)
-      .then((data) => { if (into === 'invoice') setPhoto(data); else setGoods((g) => [...g, data].slice(0, 3)); })
+      .then((data) => { if (into === 'invoice') setPhoto(data); else if (into === 'pay') setPayPhoto(data); else setGoods((g) => [...g, data].slice(0, 3)); })
       .catch(() => toast.error(tr(lang, 'មិនអាចអានរូបថតបានទេ', 'The photo could not be read. Take it again.')));
   }, [lang]);
   const waiting = order.lines.filter((l) => !l.not_available && !ticked[l.id]);
+  const usdCents = Math.round((Number(usd.replace(/[^0-9.]/g, '')) || 0) * 100);
+  const khrRiel = Math.round(Number(khr.replace(/[^0-9]/g, '')) || 0);
   const save = () => {
     if (waiting.length > 0 && !confirmUnticked) { setConfirmUnticked(true); return; }
+    if (payNow && !order.paid) {
+      if (usdCents === 0 && khrRiel === 0) { toast.error(tr(lang, 'បញ្ចូលចំនួនទឹកប្រាក់', 'Enter how much was paid')); return; }
+      if (!payPhoto) { toast.error(tr(lang, 'ថតរូបភស្តុតាងនៃការបង់ប្រាក់', 'Take a photo of the payment proof')); return; }
+    }
     setSaving(true);
-    api.post(`/purchasing/door/${order.id}`, { lines: order.lines.map((l) => ({ id: l.id, quantity: ticked[l.id] ? counts[l.id] ?? 0 : 0 })), photo, goods_photos: goods })
-      .then(() => { toast.success(tr(lang, 'បានរក្សាទុក', 'Saved. The manager will receive it.')); onDone(); })
+    api.post(`/purchasing/door/${order.id}`, {
+      lines: order.lines.map((l) => ({ id: l.id, quantity: ticked[l.id] ? counts[l.id] ?? 0 : 0 })), photo, goods_photos: goods, invoice_number: invoiceNo,
+    })
+      .then(() => {
+        if (payNow && !order.paid) { setPinStage(true); setPin(''); setPinMsg(null); return; }
+        toast.success(tr(lang, 'បានរក្សាទុក', 'Saved. The manager will receive it.'));
+        onDone();
+      })
       .catch((error) => toast.error(errorText(error, 'Could not save')))
       .finally(() => setSaving(false));
   };
+  const payWith = (value: string) => {
+    setSaving(true);
+    api.post(`/purchasing/door/${order.id}/pay`, { usd_cents: usdCents, khr_riel: khrRiel, photo: payPhoto, pin: value })
+      .then(({ data }) => { toast.success(`${tr(lang, 'បានបង់', 'Paid')} ${totalsText(data.payment.usd_cents, data.payment.khr_riel)} · ${data.payment.by_name ?? ''}`); onDone(); })
+      .catch((error) => { setPin(''); setPinMsg(errorText(error, 'Could not pay')); })
+      .finally(() => setSaving(false));
+  };
   const short = order.lines.filter((l) => ticked[l.id] && (counts[l.id] ?? 0) < l.expected).length;
+
+  if (pinStage) {
+    const press = (d: string) => {
+      if (saving) return;
+      const next = (pin + d).slice(0, 4);
+      setPin(next);
+      if (next.length === 4) payWith(next);
+    };
+    return (
+      <Phone title={tr(lang, 'អ្នកគិតលុយ', 'Cashier')} sub={`${tr(lang, 'វាយលេខសម្ងាត់របស់អ្នក', 'type your PIN')} · ${totalsText(usdCents, khrRiel)} → ${order.vendor_name}`} right={right}>
+        <Card tone="yellow"><p className="font-semibold">{tr(lang, 'ប្រាក់ចេញពីថតប្រាក់', 'Cash out of the till')}: {totalsText(usdCents, khrRiel)}</p><p className="text-sm">{tr(lang, 'វានឹងចូលក្នុងវេនរបស់អ្នក', 'It goes into your open shift, under your name.')}</p></Card>
+        {pinMsg && <Card tone="red"><p className="font-semibold">{pinMsg}</p></Card>}
+        <p className="py-2 text-center text-3xl font-bold tracking-[0.5em]">{'•'.repeat(pin.length).padEnd(4, '·')}</p>
+        <div className="grid grid-cols-3 gap-2">
+          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => <button key={d} type="button" onClick={() => press(d)} className="h-16 rounded-2xl bg-white text-2xl font-bold">{d}</button>)}
+          <button type="button" onClick={() => setPin('')} className="h-16 rounded-2xl bg-white text-base font-semibold">Clear</button>
+          <button type="button" onClick={() => press('0')} className="h-16 rounded-2xl bg-white text-2xl font-bold">0</button>
+          <button type="button" onClick={() => setPin(pin.slice(0, -1))} className="h-16 rounded-2xl bg-white text-base font-semibold">⌫</button>
+        </div>
+        <button type="button" onClick={() => { toast(tr(lang, 'បង់ពេលក្រោយ', 'Not paid: it becomes a bill')); onDone(); }} className="block w-full py-3 text-center text-sm underline">{tr(lang, 'បង់ពេលក្រោយ', 'Pay later instead')}</button>
+      </Phone>
+    );
+  }
 
   return (
     <Phone title={order.vendor_name} sub={`${tr(lang, 'ពិនិត្យអ្វីដែលមកដល់', 'tick what you received')} · #${order.number}`} onBack={onBack} right={right}
@@ -129,6 +181,33 @@ export function DoorCheck({ order, onDone, onBack, right, lang }: { order: Arriv
           <p className="text-sm">{tr(lang, 'ចុច បានទទួល ម្តងទៀត បើមិនបានមកដល់', 'Tap Received again if they did not come.')}</p>
         </Card>
       )}
+      <label className="block space-y-1"><span className="px-1 text-sm font-semibold">{tr(lang, 'លេខវិក្កយបត្រ', 'Invoice number')} <span className="font-normal text-neutral-500">({tr(lang, 'នៅលើក្រដាស', 'on the paper')})</span></span>
+        <input value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} maxLength={60} className={inputClass} />
+      </label>
+      <Label>{tr(lang, 'ការបង់ប្រាក់', 'payment')}</Label>
+      {order.paid ? (
+        <Card tone="green"><p className="font-semibold">{tr(lang, 'បានបង់ពីថតប្រាក់', 'Paid from the till')}: {totalsText(order.paid.usd_cents, order.paid.khr_riel)}</p><p className="text-sm">{order.paid.by_name} · {timeText(order.paid.paid_at)}</p></Card>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => setPayNow(false)} className={`min-h-16 rounded-2xl px-2 text-base font-bold ${!payNow ? 'bg-neutral-900 text-white' : 'bg-white'}`}>{tr(lang, 'បង់ពេលក្រោយ', 'Pay later')}<span className="block text-xs font-normal">{tr(lang, 'វិក្កយបត្រត្រូវបង់', 'goes to bills')}</span></button>
+            <button type="button" onClick={() => setPayNow(true)} className={`min-h-16 rounded-2xl px-2 text-base font-bold ${payNow ? 'bg-neutral-900 text-white' : 'bg-white'}`}>{tr(lang, 'បង់ឥឡូវពីថតប្រាក់', 'Paid now from the till')}</button>
+          </div>
+          {payNow && (
+            <Card className="space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block"><span className="text-sm font-semibold">$ USD</span><input inputMode="decimal" value={usd} onChange={(e) => setUsd(e.target.value)} placeholder="0.00" className={inputClass} /></label>
+                <label className="block"><span className="text-sm font-semibold">៛ KHR</span><input inputMode="numeric" value={khr} onChange={(e) => setKhr(e.target.value)} placeholder="0" className={inputClass} /></label>
+              </div>
+              {payPhoto
+                ? <div className="flex items-center gap-3"><img src={payPhoto} alt="" className="h-16 w-16 rounded-lg object-cover" /><span className="flex-1 text-sm font-semibold">{tr(lang, 'ភស្តុតាង', 'Payment proof')} ✓</span><button type="button" className="text-sm underline" onClick={() => setPayPhoto(null)}>Remove</button></div>
+                : <Btn className="w-full" onClick={() => payFile.current?.click()}><Camera className="size-5" /> {tr(lang, 'ថតភស្តុតាងបង់ប្រាក់', 'Photo of payment proof')}</Btn>}
+              <p className="text-xs text-neutral-500">{tr(lang, 'បន្ទាប់មក អ្នកគិតលុយវាយលេខសម្ងាត់', 'Then the cashier types their PIN: the cash comes out of their shift.')}</p>
+            </Card>
+          )}
+        </>
+      )}
+      <input ref={payFile} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { pick(e.target.files?.[0], 'pay'); e.target.value = ''; }} />
       <input ref={file} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { pick(e.target.files?.[0], 'invoice'); e.target.value = ''; }} />
       <input ref={goodsFile} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { pick(e.target.files?.[0], 'goods'); e.target.value = ''; }} />
       {goods.length > 0 && (

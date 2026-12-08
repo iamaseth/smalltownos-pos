@@ -7,7 +7,12 @@
  *   records amounts. Stock and money change when the manager receives the order, which starts from
  *   what the kitchen counted.
  */
+import bcrypt from 'bcryptjs';
 import { getDatabase, now, withTxn } from '../db';
+import { storeCashPhoto } from '../routes/cash-handover';
+import { hasPermission } from './authorization';
+import { getOpenSession } from './shift-session-gate';
+import { recordTillPayOut } from './till-payout';
 import { photoUrl, photoVersions } from './item-photos';
 import { PurchasingError } from './purchasing';
 import { roundQuantity } from './units';
@@ -101,6 +106,7 @@ export interface ArrivingLine {
 export interface ArrivingOrder {
   id: number; number: string; vendor_name: string; sent_at: string | null; ready_at: string | null;
   door_checked_at: string | null; door_checked_by_name: string | null; invoices: number; lines: ArrivingLine[];
+  invoice_number: string | null; paid: DoorPayment | null;
 }
 
 /** What the supplier said they bring (their amount if they changed it; 0 if not available). */
@@ -126,20 +132,21 @@ function arrivingLines(db: Db, orderId: number): ArrivingLine[] {
 export function arrivingOrders(db: Db): ArrivingOrder[] {
   const orders = db.prepare(`
     SELECT o.id, o.number, COALESCE(o.vendor_name, 'Market') AS vendor_name, o.sent_at, o.door_checked_at, u.name AS door_checked_by_name,
+      o.vendor_invoice_number AS invoice_number,
       (SELECT MAX(confirmed_at) FROM purchase_vendor_links k WHERE k.order_id = o.id AND k.revoked_at IS NULL) AS ready_at,
       (SELECT COUNT(*) FROM purchase_order_invoices i WHERE i.order_id = o.id AND i.kind = 'invoice') AS invoices
     FROM purchase_orders o LEFT JOIN users u ON u.id = o.door_checked_by
     WHERE o.kind = 'order' AND o.status IN ('ordered', 'confirmed') AND o.created_at >= datetime('now', '-14 days')
     ORDER BY o.door_checked_at IS NOT NULL, o.id
-  `).all() as Array<Omit<ArrivingOrder, 'lines'>>;
-  return orders.map((o) => ({ ...o, lines: arrivingLines(db, o.id) }));
+  `).all() as Array<Omit<ArrivingOrder, 'lines' | 'paid'>>;
+  return orders.map((o) => ({ ...o, lines: arrivingLines(db, o.id), paid: doorPaymentOf(db, o.id) }));
 }
 
 /**
  * The kitchen's count at the door. Amounts only (and an optional invoice photo). Can be done again until
  * the manager receives the order.
  */
-export function doorCheck(db: Db, orderId: number, input: { lines?: unknown; photo?: unknown; url?: unknown; goods_photos?: unknown }, actorUserId: string): ArrivingOrder {
+export function doorCheck(db: Db, orderId: number, input: { lines?: unknown; photo?: unknown; url?: unknown; goods_photos?: unknown; invoice_number?: unknown }, actorUserId: string): ArrivingOrder {
   withTxn(() => {
     const order = db.prepare('SELECT id, kind, status FROM purchase_orders WHERE id = ?').get(orderId) as { id: number; kind: string; status: string } | undefined;
     if (!order || order.kind !== 'order') throw new PurchasingError(404, 'Order not found');
@@ -161,9 +168,93 @@ export function doorCheck(db: Db, orderId: number, input: { lines?: unknown; pho
     for (const line of lines) if (!seen.has(line.id)) set.run(0, line.id, orderId);
     addInvoice(db, orderId, { photo: input.photo, url: input.url }, 'door', actorUserId);
     addGoodsPhotos(db, orderId, input.goods_photos, actorUserId);
+    // The number printed on the paper invoice (typed at the door, or corrected there).
+    if (input.invoice_number !== undefined && input.invoice_number !== null) {
+      const number = String(input.invoice_number).replace(/\s+/g, ' ').trim().slice(0, 60);
+      if (number) db.prepare('UPDATE purchase_orders SET vendor_invoice_number = ? WHERE id = ?').run(number, orderId);
+    }
     db.prepare('UPDATE purchase_orders SET door_checked_at = ?, door_checked_by = ?, updated_at = ? WHERE id = ?').run(now(), actorUserId, now(), orderId);
   });
   const found = arrivingOrders(db).find((o) => o.id === orderId);
   if (!found) throw new PurchasingError(404, 'Order not found');
   return found;
+}
+
+/* ── paid at the door from the till ───────────────────────────────────── */
+
+const PIN_TRIES = 5;
+const PIN_WINDOW_MS = 10 * 60 * 1000;
+const wrongPins = new Map<string, number[]>();
+
+export function resetDoorPinTries(): void { wrongPins.clear(); }
+
+export interface DoorPayment { usd_cents: number; khr_riel: number; paid_at: string; by_name: string | null }
+
+/** What was paid at the door (from the till) for an order, if anything. */
+export function doorPaymentOf(db: Db, orderId: number): DoorPayment | null {
+  const row = db.prepare(`
+    SELECT m.amount_cents, m.amount_khr_riel, o.paid_at, u.name AS by_name
+    FROM purchase_orders o JOIN cash_drawer_movements m ON m.id = o.cash_movement_id
+    LEFT JOIN users u ON u.id = o.paid_by
+    WHERE o.id = ? AND o.status <> 'received' AND o.paid_with = 'till' AND m.voided_at IS NULL
+  `).get(orderId) as { amount_cents: number; amount_khr_riel: number; paid_at: string; by_name: string | null } | undefined;
+  return row ? { usd_cents: row.amount_cents, khr_riel: row.amount_khr_riel, paid_at: row.paid_at, by_name: row.by_name } : null;
+}
+
+/**
+ * The supplier is paid on arrival with cash from the till. The cashier types their own PIN on the
+ * phone: the pay-out goes into the open shift under that cashier, with the photo as the receipt, so it
+ * shows in the shift report like any pay-out. The order is then marked paid (the manager receives it
+ * later without paying again). Not paid now → nothing here; it becomes a bill when received.
+ */
+export async function payAtDoor(db: Db, orderId: number, input: { usd_cents?: unknown; khr_riel?: unknown; pin?: unknown; photo?: unknown }, actorUserId: string): Promise<DoorPayment> {
+  const order = db.prepare('SELECT id, number, kind, status, vendor_name, cash_movement_id, paid_with FROM purchase_orders WHERE id = ?').get(orderId) as
+    { id: number; number: string; kind: string; status: string; vendor_name: string | null; cash_movement_id: number | null; paid_with: string | null } | undefined;
+  if (!order || order.kind !== 'order') throw new PurchasingError(404, 'Order not found');
+  if (!OPEN.includes(order.status)) throw new PurchasingError(409, 'This order is not waiting for a delivery');
+  if (order.cash_movement_id || order.paid_with) throw new PurchasingError(409, 'Already paid');
+  const usd = input.usd_cents === undefined || input.usd_cents === null || input.usd_cents === '' ? 0 : Number(input.usd_cents);
+  const khr = input.khr_riel === undefined || input.khr_riel === null || input.khr_riel === '' ? 0 : Number(input.khr_riel);
+  if (!Number.isInteger(usd) || !Number.isInteger(khr) || usd < 0 || khr < 0 || usd > 10_000_000 || khr > 40_000_000_000) throw new PurchasingError(400, 'Check the amount paid');
+  if (usd === 0 && khr === 0) throw new PurchasingError(400, 'Enter how much was paid');
+  if (typeof input.photo !== 'string' || !input.photo) throw new PurchasingError(400, 'Take a photo of the payment (receipt or signed invoice)');
+  cleanPhoto(input.photo);
+  const pin = typeof input.pin === 'string' ? input.pin : '';
+  if (!/^\d{4,6}$/.test(pin)) throw new PurchasingError(400, 'Cashier: type your PIN');
+  const recent = (wrongPins.get(actorUserId) ?? []).filter((t) => Date.now() - t < PIN_WINDOW_MS);
+  if (recent.length >= PIN_TRIES) throw new PurchasingError(429, 'Too many wrong PINs. Wait 10 minutes.', 'too_many');
+  const session = getOpenSession(db);
+  if (!session) throw new PurchasingError(409, 'No shift is open. Choose Pay later, or open the till first.', 'no_shift');
+
+  // The cashier: someone who may take cash from the till, found by their own PIN (like the till).
+  const people = db.prepare('SELECT id, name, pin_hash FROM users WHERE is_active = 1 AND pin_hash IS NOT NULL').all() as Array<{ id: string; name: string; pin_hash: string }>;
+  const matches: Array<{ id: string; name: string }> = [];
+  for (const p of people) {
+    if (!hasPermission(p.id, 'cash.movements.manage')) continue;
+    if (await bcrypt.compare(pin, p.pin_hash)) matches.push({ id: p.id, name: p.name });
+  }
+  if (matches.length === 0) {
+    wrongPins.set(actorUserId, [...recent, Date.now()]);
+    throw new PurchasingError(400, 'Wrong PIN, or this person cannot take cash from the till.', 'wrong_pin');
+  }
+  if (matches.length > 1) throw new PurchasingError(409, 'Two cashiers have this PIN. Ask the owner to change one.', 'pin_not_unique');
+  const cashier = matches[0];
+  wrongPins.delete(actorUserId);
+
+  return withTxn(() => {
+    const fresh = db.prepare('SELECT status, cash_movement_id, paid_with FROM purchase_orders WHERE id = ?').get(orderId) as { status: string; cash_movement_id: number | null; paid_with: string | null };
+    if (!OPEN.includes(fresh.status) || fresh.cash_movement_id || fresh.paid_with) throw new PurchasingError(409, 'Already paid');
+    const open = getOpenSession(db);
+    if (!open || open.id !== session.id) throw new PurchasingError(409, 'The shift changed. Try again.');
+    const media = storeCashPhoto(db, { kind: 'purchase_receipt', data: input.photo, sessionId: session.id, userId: cashier.id, idempotencyKey: null });
+    const reason = `Paid at delivery ${order.number}${order.vendor_name ? ` (${order.vendor_name})` : ''}`.slice(0, 120);
+    const movementId = recordTillPayOut(db, { sessionId: session.id, usdCents: usd, khrRiel: khr, reason, mediaId: media.id, userId: cashier.id });
+    const at = now();
+    db.prepare(`
+      UPDATE purchase_orders SET paid_with = 'till', cash_movement_id = ?, payment_status = 'paid', paid_at = ?, paid_by = ?,
+        payment_photo = ?, updated_at = ? WHERE id = ?
+    `).run(movementId, at, cashier.id, JSON.stringify([{ media_id: media.id, kind: 'receipt' }]), at, orderId);
+    void actorUserId;
+    return { usd_cents: usd, khr_riel: khr, paid_at: at, by_name: cashier.name };
+  });
 }

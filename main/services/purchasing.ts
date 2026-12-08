@@ -351,6 +351,7 @@ export function cancelPurchaseOrder(db: Db, id: number, actorUserId: string): Pu
   withTxn(() => {
     const order = loadOrder(db, id);
     if (order.kind !== 'order' || !['draft', 'ordered', 'confirmed'].includes(order.status)) throw new PurchasingError(409, 'This order can no longer be cancelled');
+    if (order.cash_movement_id) throw new PurchasingError(409, 'This order was already paid from the till at the door. Receive it instead.');
     const at = now();
     db.prepare(`UPDATE purchase_orders SET status = 'cancelled', cancelled_at = ?, cancelled_by = ?, updated_at = ? WHERE id = ?`).run(at, actorUserId, at, id);
     db.prepare(`UPDATE purchase_vendor_links SET revoked_at = ? WHERE order_id = ? AND revoked_at IS NULL`).run(at, id);
@@ -466,12 +467,16 @@ function receiveInTxn(db: Db, orderId: number, received: ReceiveLine[], input: R
   const bill = input.bill_total_minor === undefined || input.bill_total_minor === null || input.bill_total_minor === ''
     ? null
     : { amount: minor(input.bill_total_minor, 'bill total'), currency: currency(input.bill_currency, 'bill currency') };
-  const pay = paidWith(input.paid_with);
+  // Paid at the door from the till already (BackStreet): keep that payment; never take the cash twice.
+  const prepaid = order.cash_movement_id
+    ? db.prepare('SELECT amount_cents, amount_khr_riel FROM cash_drawer_movements WHERE id = ? AND voided_at IS NULL').get(order.cash_movement_id) as { amount_cents: number; amount_khr_riel: number } | undefined
+    : undefined;
+  const pay = prepaid ? 'till' : paidWith(input.paid_with);
   const photoList = photos(db, input.photos);
   const rate = exchangeRateKhrPerUsd();
   const arrived = received.filter((l) => l.baseQty > 0);
   const costs = lineCostsUsd(arrived, bill, rate);
-  const totals = totalsFor(received, bill);
+  const totals = prepaid && bill === null ? { usd: prepaid.amount_cents, khr: prepaid.amount_khr_riel } : totalsFor(received, bill);
   const at = now();
 
   let deliveryId: string | null = null;
@@ -500,9 +505,11 @@ function receiveInTxn(db: Db, orderId: number, received: ReceiveLine[], input: R
   const updateLine = db.prepare('UPDATE purchase_order_lines SET received_quantity = ?, price_minor = COALESCE(?, price_minor), price_currency = COALESCE(?, price_currency) WHERE id = ?');
   for (const l of received) updateLine.run(l.quantity, l.price, l.currency, l.lineId);
 
-  const movementId = pay === 'till'
-    ? payFromTill(db, till, totals, payOutReason({ ...order, vendor_name: vendor?.name ?? order.vendor_name }, arrived), receiptPhotoId(photoList), actorUserId)
-    : null;
+  const movementId = prepaid
+    ? order.cash_movement_id
+    : pay === 'till'
+      ? payFromTill(db, till, totals, payOutReason({ ...order, vendor_name: vendor?.name ?? order.vendor_name }, arrived), receiptPhotoId(photoList), actorUserId)
+      : null;
 
   db.prepare(`
     UPDATE purchase_orders SET status = 'received', vendor_id = ?, vendor_name = ?, received_at = ?, received_by = ?,
@@ -531,7 +538,8 @@ function receiveInTxn(db: Db, orderId: number, received: ReceiveLine[], input: R
     text(input.delivery_note_number, 'delivery note number', 60), text(input.delivered_by, 'delivered by', 120),
     pay !== null ? 'paid' : (owes ? 'unpaid' : null),
     owes ? dueDateFor(invoiceDate, terms, at.slice(0, 10)) : null,
-    pay !== null ? at : null, pay !== null ? actorUserId : null,
+    prepaid ? (order as PurchaseOrderRow & { paid_at?: string | null }).paid_at ?? at : pay !== null ? at : null,
+    prepaid ? (order as PurchaseOrderRow & { paid_by?: string | null }).paid_by ?? actorUserId : pay !== null ? actorUserId : null,
     orderId,
   );
 }
@@ -592,7 +600,12 @@ export function receivePurchaseOrder(db: Db, id: number, input: ReceiveInput, ti
       const supply = getSupply(db, line.supply_id);
       const quantity = nonNegativeNumber(raw.received_quantity, `${supply.name} amount`);
       const unit = raw.unit === undefined ? (line.unit ?? supply.base_unit) : lineUnit(raw.unit, supply);
-      const { price, currency: cur } = optionalPrice(raw, `${supply.name} price`);
+      const typed = optionalPrice(raw, `${supply.name} price`);
+      // No price typed: the supplier's price (if they changed it on their link), else the order's.
+      const lineWithVendor = line as PurchaseLineRow & { vendor_price_minor?: number | null };
+      const fallback = lineWithVendor.vendor_price_minor ?? line.price_minor;
+      const price = typed.price ?? (fallback ?? null);
+      const cur = typed.price !== null ? typed.currency : (fallback !== null && fallback !== undefined ? line.price_currency : typed.currency);
       received.push({ lineId: line.id, supply, quantity, unit, baseQty: quantity > 0 ? baseQuantity(db, supply, quantity, unit, vendor?.id ?? null) : 0, price, currency: cur });
     }
     if (!given) {
