@@ -3,6 +3,7 @@ import type { Metadata, Viewport } from 'next';
 export const metadata: Metadata = {
   title: 'Purchasing · BackStreet',
   manifest: '/purchasing.webmanifest',
+  icons: { icon: '/apps/purchasing-192.png', apple: '/apps/purchasing-180.png' },
   appleWebApp: { capable: true, statusBarStyle: 'default', title: 'Purchasing' },
 };
 
