@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
-import { ShoppingBag, ShoppingCart, Truck } from 'lucide-react';
+import { ClipboardList, ShoppingBag, ShoppingCart, Truck } from 'lucide-react';
 import api from '@/lib/api';
 import { Card, Label, Phone, errorText, timeText, whoText, type Me, type Order } from '@/components/purchasing/common';
 import { MarketOther } from '@/components/purchasing/MarketOther';
+import { KitchenList, ManagerList } from '@/components/purchasing/DayList';
 import { OrderForm, OrdersScreen, ReceiveForm, type OrderSummary } from '@/components/purchasing/Orders';
 
 type View =
@@ -14,7 +15,9 @@ type View =
   | { name: 'market' }
   | { name: 'order'; edit: Order | null }
   | { name: 'orders' }
-  | { name: 'receive'; id: number };
+  | { name: 'receive'; id: number }
+  | { name: 'list' }
+  | { name: 'area'; area: 'kitchen' | 'bar' };
 
 function Tile({ tone, icon, title, sub, onClick }: { tone: string; icon: React.ReactNode; title: string; sub: string; onClick: () => void }) {
   return (
@@ -59,6 +62,10 @@ export default function PurchasingApp() {
   }
   if (!me) return <Phone title="Purchasing"><p className="text-neutral-500">Loading…</p></Phone>;
 
+  // Kitchen and bar staff: only their list. Nothing else to learn.
+  if (me.can_order && !me.can_receive && !me.can_manage_vendors) return <KitchenList me={me} />;
+  if (view.name === 'list') return <ManagerList me={me} onBack={home} onOrders={() => setView({ name: 'orders' })} onArea={(area) => setView({ name: 'area', area })} />;
+  if (view.name === 'area') return <KitchenList me={me} area={view.area} onBack={() => setView({ name: 'list' })} />;
   if (view.name === 'market') return <MarketOther me={me} onDone={home} onBack={home} />;
   if (view.name === 'order') return <OrderForm me={me} initial={view.edit} onSaved={() => setView({ name: 'orders' })} onBack={home} />;
   if (view.name === 'orders') return <OrdersScreen me={me} onNew={() => setView({ name: 'order', edit: null })} onReceive={(id) => setView({ name: 'receive', id })} onEdit={edit} onBack={home} />;
@@ -67,6 +74,9 @@ export default function PurchasingApp() {
   return (
     <Phone title="Purchasing" sub={whoText(me.name, me.role)}
       right={<Link href="/dashboard" className="rounded-full border px-3 py-1.5 text-xs font-semibold">POS</Link>}>
+      {me.can_manage_vendors && (
+        <Tile tone="bg-[#0362A0]" icon={<ClipboardList className="size-9" />} title="Today's list" sub="Kitchen and bar: check, tidy, send" onClick={() => setView({ name: 'list' })} />
+      )}
       {me.can_receive && (
         <Tile tone="bg-[#c2410c]" icon={<ShoppingBag className="size-9" />} title="Market / Other" sub="Wet market items, or other things (wifi, repairs)" onClick={() => setView({ name: 'market' })} />
       )}

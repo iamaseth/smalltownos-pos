@@ -1,0 +1,349 @@
+'use client';
+
+/**
+ * BackStreet purchase list: one list a day, a simple view for each job.
+ * KitchenList: Khmer first, only their own lines, − / +, the mic, and Done. Nothing else on the screen.
+ * ManagerList: everyone's lines by vendor, new words to tidy, move a line to another vendor, Send.
+ */
+import { useCallback, useEffect, useState } from 'react';
+import toast from 'react-hot-toast';
+import { Check, Minus, Plus, Send, Store } from 'lucide-react';
+import api from '@/lib/api';
+import { Btn, Card, ItemSearch, Label, Phone, VendorPicker, errorText, timeText, type Item, type Me, type Vendor } from './common';
+import { MicCard, heardName, useHeard } from './Voice';
+import { PhotoThumb } from './ItemPhoto';
+
+type Area = 'kitchen' | 'bar';
+
+export interface ListLine {
+  id: number; area: Area; supply_id: string | null; name: string; name_km: string | null; said: string | null; is_new: boolean;
+  quantity: number; unit: string; step: number; source: 'pos' | 'staff'; photo: string | null; sent: boolean;
+  added_by_name: string | null; vendor_key: string; vendor_name: string; vendor_choice: string | null; usual_vendor_name: string | null;
+}
+interface AreaListData { date: string; area: Area; cutoff: string; done_at: string | null; done_by_name: string | null; lines: ListLine[] }
+interface ManagerData {
+  date: string; cutoff: string; to_send: number; new_count: number;
+  areas: Array<{ area: Area; opened: boolean; done_at: string | null; done_by_name: string | null }>;
+  groups: Array<{ key: string; name: string; lines: ListLine[] }>;
+  sent_orders: Array<{ id: number; number: string; vendor_name: string; status: string }>;
+}
+
+const AREA = { kitchen: { km: 'ផ្ទះបាយ', en: 'Kitchen' }, bar: { km: 'បារ', en: 'Bar' } } as const;
+const KM_DIGITS = '០១២៣៤៥៦៧៨៩';
+const kmNumber = (n: number) => String(n).replace(/\d/g, (d) => KM_DIGITS[Number(d)]);
+const unitShort = (unit: string) => (unit === 'each' ? '' : unit === 'pack' ? 'pk' : unit);
+const amountText = (q: number, unit: string) => `${Math.round(q * 1000) / 1000}${unitShort(unit) ? ` ${unitShort(unit)}` : ''}`;
+const cutoffText = (hhmm: string) => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return `${((h + 11) % 12) + 1}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h < 12 ? 'am' : 'pm'}`;
+};
+
+function RoundBtn({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" aria-label={label} onClick={onClick}
+      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border bg-white active:scale-95">{children}</button>
+  );
+}
+
+/** One line: photo, Khmer name big, English small, − amount +. Sent lines are read-only. */
+function LineRow({ line, onChange, showArea, onOpen }: { line: ListLine; onChange?: (q: number) => void; showArea?: boolean; onOpen?: () => void }) {
+  const big = line.name_km || line.name;
+  const small = line.name_km ? line.name : null;
+  const body = (
+    <div className="min-w-0 flex-1">
+      <p className="line-clamp-2 break-words text-lg font-semibold leading-snug">{big}</p>
+      <p className="line-clamp-2 text-xs text-neutral-500">
+        {[small, showArea ? AREA[line.area].en : null, showArea && line.added_by_name ? line.added_by_name : null].filter(Boolean).join(' · ')}
+      </p>
+      {line.is_new && <p className="text-xs font-semibold text-violet-700">ថ្មី · new{onOpen ? ' · tap to tidy' : ''}</p>}
+      {line.sent && <p className="text-xs font-semibold text-emerald-700">បានផ្ញើ · sent</p>}
+    </div>
+  );
+  return (
+    <div className="flex items-center gap-2 p-3">
+      {line.photo && <PhotoThumb src={line.photo} size={44} />}
+      {onOpen ? <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left">{body}</button> : body}
+      {onChange && !line.sent ? (
+        <div className="flex items-center gap-1">
+          <RoundBtn label="Less" onClick={() => onChange(Math.max(0, Math.round((line.quantity - line.step) * 1000) / 1000))}><Minus className="size-5" /></RoundBtn>
+          <span className="min-w-[3.25rem] text-center text-base font-bold">{amountText(line.quantity, line.unit)}</span>
+          <RoundBtn label="More" onClick={() => onChange(Math.round((line.quantity + line.step) * 1000) / 1000)}><Plus className="size-5" /></RoundBtn>
+        </div>
+      ) : <span className="text-lg font-bold">{amountText(line.quantity, line.unit)}</span>}
+    </div>
+  );
+}
+
+/** First time only: kitchen or bar. Kept on the server for this person. */
+function AreaPick({ onPicked }: { onPicked: () => void }) {
+  const pick = (area: Area) => {
+    api.post('/purchasing/list/area', { area }).then(onPicked).catch((error) => toast.error(errorText(error, 'Could not save')));
+  };
+  return (
+    <Phone title="ត្រូវទិញ" sub="To buy · ជ្រើសរើស · choose once">
+      {(['kitchen', 'bar'] as Area[]).map((a) => (
+        <button key={a} type="button" onClick={() => pick(a)} className="flex min-h-28 w-full flex-col items-center justify-center rounded-2xl bg-white text-center active:scale-[0.99]">
+          <span className="text-3xl font-bold">{AREA[a].km}</span>
+          <span className="text-base text-neutral-500">{AREA[a].en}</span>
+        </button>
+      ))}
+    </Phone>
+  );
+}
+
+/** Kitchen / bar: what we need. − / +, the mic, Done. */
+export function KitchenList({ me, area, onBack }: { me: Me; area?: Area; onBack?: () => void }) {
+  const [data, setData] = useState<AreaListData | null>(null);
+  const [needsArea, setNeedsArea] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const voice = useHeard(true, [], { ai: Boolean(me.ai) });
+
+  const load = useCallback(() => {
+    api.get('/purchasing/list', { params: area ? { area } : {} })
+      .then(({ data: d }) => { if (d.needs_area) setNeedsArea(true); else { setNeedsArea(false); setData(d); } })
+      .catch((error) => toast.error(errorText(error, 'Could not open the list')));
+  }, [area]);
+  useEffect(() => { load(); }, [load]);
+
+  if (needsArea) return <AreaPick onPicked={load} />;
+  if (!data) return <Phone title="ត្រូវទិញ" onBack={onBack}><p className="text-neutral-500">…</p></Phone>;
+
+  const change = (line: ListLine, quantity: number) => {
+    setData((d) => (d ? { ...d, done_at: null, lines: quantity === 0 ? d.lines.filter((l) => l.id !== line.id) : d.lines.map((l) => (l.id === line.id ? { ...l, quantity } : l)) } : d));
+    api.put(`/purchasing/list/lines/${line.id}`, { quantity })
+      .catch((error) => { toast.error(errorText(error, 'Could not change it')); load(); });
+  };
+
+  const heard = voice.heard.filter((h) => h.state === 'matched' || h.state === 'new');
+  const which = voice.heard.find((h) => h.state === 'which');
+  const addHeard = () => {
+    if (which) { toast.error('ជ្រើសរើស · pick one first'); return; }
+    if (heard.length === 0) return;
+    setAdding(true);
+    const lines = heard.map((h) => ({
+      ...(h.item ? { supply_id: h.item.id } : { said: heardName(h) }),
+      quantity: Number(h.quantity) > 0 ? Number(h.quantity) : 1, unit: h.unit,
+    }));
+    api.post('/purchasing/list/lines', { area: data.area, lines })
+      .then(({ data: d }) => { setData(d); voice.heard.forEach((h) => voice.remove(h.key)); toast.success(`បានបញ្ចូល · added ${kmNumber(lines.length)}`); })
+      .catch((error) => toast.error(errorText(error, 'Could not add')))
+      .finally(() => setAdding(false));
+  };
+  const addItem = (item: Item) => {
+    api.post('/purchasing/list/lines', { area: data.area, lines: [{ supply_id: item.id, quantity: 1 }] })
+      .then(({ data: d }) => setData(d)).catch((error) => toast.error(errorText(error, 'Could not add')));
+  };
+  const done = () => {
+    api.post('/purchasing/list/done', { area: data.area })
+      .then(() => { toast.success('រួចរាល់ · Done'); load(); })
+      .catch((error) => toast.error(errorText(error, 'Could not save')));
+  };
+
+  const open = data.lines.filter((l) => !l.sent);
+  const sent = data.lines.filter((l) => l.sent);
+  return (
+    <Phone title="ត្រូវទិញ" sub={`${AREA[data.area].km} · ${AREA[data.area].en} · to buy · by ${cutoffText(data.cutoff)}`} onBack={onBack}
+      footer={data.done_at
+        ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-50 text-base font-semibold text-emerald-800"><Check className="size-5" /> រួចរាល់ · Done {timeText(data.done_at)}</div>
+        : <Btn tone="black" className="w-full text-lg" onClick={done}>រួចរាល់ · Done</Btn>}>
+      <Card className="divide-y p-0">
+        {open.length === 0 && <p className="p-4 text-neutral-500">មិនមានអ្វីទេ · nothing yet. ចុចមីក្រូហ្វូន · tap the mic.</p>}
+        {open.map((line) => <LineRow key={line.id} line={line} onChange={(q) => change(line, q)} />)}
+      </Card>
+
+      <MicCard prompt="ចុច ហើយនិយាយ · tap and say it" example="“chicken five kilo … eggs sixty”" onText={voice.addText} />
+      {which && (
+        <Card tone="yellow" className="space-y-2">
+          <p className="font-semibold text-amber-900">“{which.parsed.name}” · មួយណា? which one?</p>
+          <div className="grid grid-cols-2 gap-2">
+            {which.choices.slice(0, 8).map((c) => <Btn key={c.id} className="text-sm leading-tight" onClick={() => voice.choose(which, c)}>{c.name_km || c.name}</Btn>)}
+          </div>
+          <button type="button" className="text-sm underline" onClick={() => voice.patch(which.key, { state: 'new', choices: [] })}>មិនមែន · none of these</button>
+        </Card>
+      )}
+      {heard.length > 0 && (
+        <Card tone="green" className="space-y-2">
+          {heard.map((h) => (
+            <div key={h.key} className="flex items-center justify-between gap-2">
+              <span className="min-w-0 truncate text-base font-semibold">{h.item ? (h.item.name_km || h.item.name) : heardName(h)}{h.state === 'new' && <span className="ml-1 text-xs text-violet-700">ថ្មី · new</span>}</span>
+              <span className="flex shrink-0 items-center gap-2"><span className="font-bold">{amountText(Number(h.quantity) || 1, h.unit)}</span>
+                <button type="button" aria-label="Remove" onClick={() => voice.remove(h.key)} className="rounded-full border px-2 text-sm">✕</button></span>
+            </div>
+          ))}
+          <Btn tone="green" className="w-full" disabled={adding} onClick={addHeard}>បញ្ចូល · Add to the list</Btn>
+        </Card>
+      )}
+      <ItemSearch placeholder="ស្វែងរក · or find by name…" onPick={addItem} />
+
+      {sent.length > 0 && (
+        <>
+          <Label>បានផ្ញើ · sent</Label>
+          <Card className="divide-y p-0 opacity-80">{sent.map((line) => <LineRow key={line.id} line={line} />)}</Card>
+        </>
+      )}
+    </Phone>
+  );
+}
+
+/* ── manager ──────────────────────────────────────────────────────────── */
+
+type Sheet = { kind: 'tidy' | 'move'; line: ListLine } | null;
+
+function TidySheet({ line, onDone, onCancel }: { line: ListLine; onDone: () => void; onCancel: () => void }) {
+  const khmer = /[ក-៿]/.test(line.said ?? '');
+  const [name, setName] = useState(khmer ? '' : (line.said ?? ''));
+  const [nameKm, setNameKm] = useState(khmer ? (line.said ?? '') : '');
+  const [unit, setUnit] = useState(['kg', 'g', 'l', 'ml', 'each'].includes(line.unit) ? line.unit : 'kg');
+  const [matches, setMatches] = useState<Array<{ id: string; name: string; name_km: string | null }>>([]);
+  const [busy, setBusy] = useState(false);
+
+  const resolve = (body: Record<string, unknown>) => {
+    setBusy(true);
+    api.post(`/purchasing/list/lines/${line.id}/resolve`, body)
+      .then(({ data }) => { toast.success(`Now “${data.name}”. The word is remembered.`); onDone(); })
+      .catch((error) => {
+        const d = (error as { response?: { data?: { code?: string; matches?: typeof matches } } }).response?.data;
+        if (d?.matches?.length) setMatches(d.matches);
+        toast.error(errorText(error, 'Could not save'));
+      })
+      .finally(() => setBusy(false));
+  };
+  const makeNew = (confirm: boolean) => resolve({ new_item: { name, name_km: nameKm || null, unit, confirm } });
+
+  return (
+    <Card tone="purple" className="space-y-3">
+      <div>
+        <p className="text-lg font-bold">“{line.said}” · {amountText(line.quantity, line.unit)}</p>
+        <p className="text-xs text-neutral-600">{AREA[line.area].en}{line.added_by_name ? ` · said by ${line.added_by_name}` : ''}</p>
+      </div>
+      <div className="space-y-1">
+        <p className="text-sm font-semibold">This is…</p>
+        <ItemSearch placeholder="Find the ingredient we already have" onPick={(item) => resolve({ supply_id: item.id })} />
+      </div>
+      {matches.length > 0 && (
+        <div className="space-y-1 rounded-xl bg-white p-2">
+          <p className="text-sm font-semibold text-amber-800">These look the same. Is it one of them?</p>
+          {matches.map((m) => <Btn key={m.id} className="w-full" disabled={busy} onClick={() => resolve({ supply_id: m.id })}>This is {m.name}{m.name_km ? ` · ${m.name_km}` : ''}</Btn>)}
+          <Btn tone="ghost" className="w-full" disabled={busy} onClick={() => makeNew(true)}>No, “{name}” is new</Btn>
+        </div>
+      )}
+      <div className="space-y-2 border-t border-violet-200 pt-3">
+        <p className="text-sm font-semibold">Or make it a new item</p>
+        <input className="h-12 w-full rounded-xl border bg-white px-3 text-base" placeholder="English name, e.g. Lemongrass" value={name} onChange={(e) => setName(e.target.value)} />
+        <input className="h-12 w-full rounded-xl border bg-white px-3 text-base" placeholder="ឈ្មោះខ្មែរ · Khmer name" value={nameKm} onChange={(e) => setNameKm(e.target.value)} />
+        <div className="flex flex-wrap gap-1">
+          {['kg', 'g', 'l', 'ml', 'each'].map((u) => (
+            <button key={u} type="button" onClick={() => setUnit(u)} className={`min-h-10 rounded-full px-4 text-sm font-semibold ${unit === u ? 'bg-neutral-900 text-white' : 'border bg-white'}`}>{u}</button>
+          ))}
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <Btn onClick={onCancel}>Cancel</Btn>
+          <Btn tone="black" disabled={busy || !name.trim()} onClick={() => makeNew(false)}>Make new item</Btn>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function MoveSheet({ line, onDone, onCancel }: { line: ListLine; onDone: () => void; onCancel: () => void }) {
+  const [target, setTarget] = useState<{ id: string; name: string } | null>(null);
+  const move = (always: boolean) => {
+    if (!target) return;
+    api.post(`/purchasing/list/lines/${line.id}/move`, { vendor: target.id, always })
+      .then(() => { toast.success(always ? `${line.name}: ${target.name} from now on` : `${line.name}: ${target.name} this time`); onDone(); })
+      .catch((error) => toast.error(errorText(error, 'Could not move it')));
+  };
+  if (!target) {
+    return (
+      <div className="space-y-2">
+        <Card className="flex items-center justify-between">
+          <span><span className="block font-bold">{line.name} · {amountText(line.quantity, line.unit)}</span><span className="block text-xs text-neutral-500">Now: {line.vendor_name}</span></span>
+          <Btn onClick={() => setTarget({ id: 'market', name: 'Market' })}><Store className="size-4" /> Market</Btn>
+        </Card>
+        <VendorPicker canAdd={false} onNew={() => {}} onCancel={onCancel} onPick={(v: Vendor) => setTarget({ id: v.id, name: v.name })} />
+      </div>
+    );
+  }
+  return (
+    <Card className="space-y-2">
+      <p className="font-bold">{line.name} → {target.name}</p>
+      <Btn className="w-full" onClick={() => move(false)}>Only this list</Btn>
+      {line.supply_id && <Btn tone="black" className="w-full" onClick={() => move(true)}>From now on</Btn>}
+      <Btn tone="ghost" className="w-full" onClick={onCancel}>Cancel</Btn>
+    </Card>
+  );
+}
+
+/** Manager: everyone's list by vendor. Tidy new words, move a line, change an amount, Send. */
+export function ManagerList({ me, onBack, onOrders, onArea }: { me: Me; onBack: () => void; onOrders: () => void; onArea: (area: Area) => void }) {
+  const [data, setData] = useState<ManagerData | null>(null);
+  const [sheet, setSheet] = useState<Sheet>(null);
+  const [sending, setSending] = useState(false);
+  const load = useCallback(() => {
+    api.get('/purchasing/list/all').then(({ data: d }) => setData(d)).catch((error) => toast.error(errorText(error, 'Could not open the list')));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  if (!data) return <Phone title="Today's list" onBack={onBack}><p className="text-neutral-500">Loading…</p></Phone>;
+
+  const change = (line: ListLine, quantity: number) => {
+    api.put(`/purchasing/list/lines/${line.id}`, { quantity }).then(load).catch((error) => toast.error(errorText(error, 'Could not change it')));
+  };
+  const send = () => {
+    if (data.new_count > 0) { toast.error('Tidy the new words first (tap each one)'); return; }
+    setSending(true);
+    api.post('/purchasing/list/send', {})
+      .then(({ data: d }) => { toast.success(`Sent: ${d.orders.map((o: { vendor_name: string }) => o.vendor_name).join(', ')}`); load(); })
+      .catch((error) => toast.error(errorText(error, 'Could not send')))
+      .finally(() => setSending(false));
+  };
+  const closeSheet = () => { setSheet(null); load(); };
+
+  return (
+    <Phone title="Today's list" sub={`${data.date} · kitchen and bar by ${cutoffText(data.cutoff)}`} onBack={onBack}
+      footer={data.to_send > 0 && (
+        <Btn tone="black" className="w-full" disabled={sending} onClick={send}><Send className="size-5" /> Send {data.to_send} item{data.to_send === 1 ? '' : 's'}</Btn>
+      )}>
+      <div className="grid grid-cols-2 gap-2">
+        {data.areas.map((a) => (
+          <button key={a.area} type="button" onClick={() => onArea(a.area)} className={`rounded-2xl p-3 text-left ${a.done_at ? 'bg-emerald-50' : 'bg-white'}`}>
+            <span className="block font-bold">{AREA[a.area].en}</span>
+            <span className={`block text-xs ${a.done_at ? 'text-emerald-800' : 'text-neutral-500'}`}>
+              {a.done_at ? `Done ${timeText(a.done_at)}${a.done_by_name ? ` · ${a.done_by_name}` : ''}` : a.opened ? 'Still working on it' : 'Not opened yet'}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      {sheet?.kind === 'tidy' && <TidySheet line={sheet.line} onDone={closeSheet} onCancel={() => setSheet(null)} />}
+      {sheet?.kind === 'move' && <MoveSheet line={sheet.line} onDone={closeSheet} onCancel={() => setSheet(null)} />}
+
+      {data.groups.length === 0 && <Card><p className="text-neutral-500">Nothing to send. The kitchen and bar lists fill from sales when they open them.</p></Card>}
+      {data.groups.map((g) => (
+        <div key={g.key} className="space-y-1">
+          <Label right={g.key === 'new' ? 'tap to tidy' : 'tap a line to move it'}>{g.name}</Label>
+          <Card tone={g.key === 'new' ? 'purple' : 'plain'} className="divide-y p-0">
+            {g.lines.map((line) => (
+              <LineRow key={line.id} line={line} showArea onChange={(q) => change(line, q)}
+                onOpen={() => setSheet({ kind: line.is_new ? 'tidy' : 'move', line })} />
+            ))}
+          </Card>
+        </div>
+      ))}
+
+      {data.sent_orders.length > 0 && (
+        <>
+          <Label>Sent today</Label>
+          <Card className="divide-y p-0">
+            {data.sent_orders.map((o) => (
+              <div key={o.id} className="flex items-center justify-between p-3 text-sm">
+                <span className="font-semibold">{o.vendor_name}</span><span className="text-neutral-500">#{o.number} · {o.status}</span>
+              </div>
+            ))}
+          </Card>
+          <Btn className="w-full" onClick={onOrders}>Open the orders to send the links ›</Btn>
+        </>
+      )}
+      <p className="px-1 text-xs text-neutral-500">{me.name ? `${me.name} · ` : ''}Lines with no vendor go to the Market list for the buyer.</p>
+    </Phone>
+  );
+}
