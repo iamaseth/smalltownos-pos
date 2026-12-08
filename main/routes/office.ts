@@ -6,6 +6,8 @@ import { OfficeError, explainLine, officeDay, officeToday, officeWeek } from '..
 import { undoExplanation } from '../services/office-explain';
 import { CardError, cardPage, confirmPayout, setCardFeePercent, undoPayout } from '../services/office-card';
 import { BankCheckError, setCardPayoutSenders } from '../services/bank-check';
+import { MoneyError, moneyOutDay, owedBills, spending } from '../services/office-money';
+import { PurchasingError, markPurchasePaid } from '../services/purchasing';
 import { DepositError, depositsPage, receiptPhoto, saveDeposit, setDepositsStart, undoDeposit } from '../services/office-deposits';
 
 /**
@@ -34,8 +36,12 @@ router.use((req: Request, res: Response, next) => {
 });
 
 function fail(res: Response, error: unknown): void {
-  if (error instanceof OfficeError || error instanceof DepositError || error instanceof CardError || error instanceof BankCheckError) {
+  if (error instanceof OfficeError || error instanceof DepositError || error instanceof CardError || error instanceof BankCheckError || error instanceof MoneyError) {
     res.status(error.statusCode).json({ error: error.message, code: error.code });
+    return;
+  }
+  if (error instanceof PurchasingError) {
+    res.status(error.statusCode).json({ error: error.message, code: error.code ?? 'purchasing' });
     return;
   }
   console.error('[Office]', error);
@@ -190,6 +196,30 @@ router.post('/card/:id/undo', (req: Request, res: Response) => {
     if (!Number.isInteger(id) || id <= 0) throw new OfficeError(400, 'bad_id', 'Choose a confirmation.');
     undoPayout(id, who(req));
     res.json(cardPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.get('/money', (req: Request, res: Response) => {
+  try {
+    const date = typeof req.query.date === 'string' ? req.query.date : officeToday();
+    res.json({ day: moneyOutDay(date), owed: owedBills(officeToday()), spending: spending(date) });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+// Office pays an owed bill outside the till (the owner or the bank). Paying from the drawer stays on the till.
+router.post('/owed/:id/paid', (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw new OfficeError(400, 'bad_id', 'Choose a bill.');
+    const me = who(req);
+    if (!me.id) throw new OfficeError(401, 'no_user', 'Sign in again.');
+    markPurchasePaid(getDatabase(), id, { paid_with: 'other' }, { allowed: false, reason: 'Office pays outside the till', session_id: null }, me.id);
+    const date = typeof req.query.date === 'string' ? req.query.date : officeToday();
+    res.json({ day: moneyOutDay(date), owed: owedBills(officeToday()), spending: spending(date) });
   } catch (error) {
     fail(res, error);
   }

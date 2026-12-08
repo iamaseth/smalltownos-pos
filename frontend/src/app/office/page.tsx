@@ -1,6 +1,7 @@
 'use client';
 
 import { Fragment, useEffect, useMemo, useState } from 'react';
+import { BankCheck } from '@/components/reports/BankCheck';
 import Link from 'next/link';
 import { CalendarDays, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import api from '@/lib/api';
@@ -107,6 +108,37 @@ const COPY = {
   viewWeek: 'Week',
   viewDeposits: 'Deposits',
   viewCard: 'Card',
+  viewMoney: 'Money out',
+  viewBank: 'Bank',
+  mo: {
+    fromTill: 'From the till',
+    byOwner: 'Paid by you or bank',
+    tips: 'Tips to staff',
+    owed: 'Owed to vendors',
+    overdue: (n: number) => `${n} overdue`,
+    dayTitle: 'Money out this day',
+    none: 'Nothing went out this day.',
+    inShift: 'Already counted in the shift. Nothing to add or take away.',
+    till: 'Till',
+    owner: 'You / bank',
+    owedTitle: 'Bills still owed',
+    noOwed: 'No bills owed.',
+    due: (d: string) => `Due ${d}`,
+    noDue: 'No due date',
+    received: (d: string) => `Received ${d}`,
+    markPaid: 'Paid by me or bank',
+    confirmPaid: (what: string) => `Mark ${what} as paid by you or the bank? No cash is taken from the till.`,
+    spendTitle: 'Spending by kind',
+    week: 'This week',
+    month: 'This month',
+    total: 'Total spent',
+    about: (v: string) => `about ${v}`,
+    tipsNote: 'Tips are not counted as spending.',
+    types: {
+      stock: 'Food and drink stock', cleaning: 'Cleaning', repair: 'Repairs', equipment: 'Equipment', transport: 'Transport',
+      music: 'Music', other: 'Other', till_other: 'Till pay-outs, no bill', tips: 'Tips to staff',
+    } as Record<string, string>,
+  },
   paidOutOn: (on: string) => `Paid out ${on}`,
   cd: {
     settings: 'Card agent',
@@ -839,6 +871,107 @@ function CardView({ page, onPage }: { page: CardPage; onPage: (p: CardPage) => v
 
 /* ── Page ─────────────────────────────────────────────────────────────── */
 
+interface MoneyLine {
+  key: string; time: string | null; by: string | null; kind: 'tips' | 'purchase' | 'spending'; source: 'till' | 'owner';
+  what: string; order: { id: number; number: string; vendor: string | null } | null; type: string; usdCents: number; khrRiel: number;
+}
+interface Amount { usdCents: number; khrRiel: number }
+interface SpendPeriod { from: string; to: string; rows: Array<Amount & { type: string; count: number }>; totalUsdCents: number; totalKhrRiel: number; totalAsUsdCents: number }
+interface MoneyPage {
+  day: { date: string; lines: MoneyLine[]; totals: { till: Amount; owner: Amount; tips: Amount } };
+  owed: { bills: Array<Amount & { id: number; number: string; vendor: string | null; invoice: string | null; receivedAt: string | null; dueDate: string | null; overdue: boolean }>; total: Amount; overdue: number };
+  spending: { rate: number; week: SpendPeriod; month: SpendPeriod };
+}
+
+function MoneyView({ page, date, onPage }: { page: MoneyPage; date: string; onPage: (p: MoneyPage) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const t = page.day.totals;
+  const amt = (a: Amount) => both(a.usdCents, a.khrRiel);
+  const pay = (id: number, what: string) => {
+    if (!window.confirm(COPY.mo.confirmPaid(what))) return;
+    setBusy(true); setErr(null);
+    api.post(`/office/owed/${id}/paid`, {}, { params: { date } })
+      .then(({ data }) => onPage(data))
+      .catch((x) => setErr(errorText(x)))
+      .finally(() => setBusy(false));
+  };
+  const box = 'rounded-xl border px-3 py-2';
+  const period = (title: string, p: SpendPeriod) => (
+    <div className="min-w-64 flex-1">
+      <h3 className="flex items-baseline gap-2 px-3 py-1.5 text-sm font-bold">{title}<span className="text-xs font-normal text-neutral-600">{COPY.weekLabel(dayLabel(p.from), dayLabel(p.to))}</span></h3>
+      <ul className="divide-y divide-neutral-100 text-sm">
+        {p.rows.map((r) => (
+          <li key={r.type} className={`flex justify-between gap-3 px-3 py-1 ${r.type === 'tips' ? 'text-neutral-500' : ''}`}>
+            <span>{COPY.mo.types[r.type] ?? r.type}</span><span className="tabular-nums">{amt(r)}</span>
+          </li>
+        ))}
+        <li className="flex justify-between gap-3 px-3 py-1.5 font-bold">
+          <span>{COPY.mo.total}</span>
+          <span className="text-right tabular-nums">{both(p.totalUsdCents, p.totalKhrRiel)}{p.totalKhrRiel > 0 && <span className="block text-xs font-normal text-neutral-600">{COPY.mo.about(usd(p.totalAsUsdCents / 100))}</span>}</span>
+        </li>
+      </ul>
+    </div>
+  );
+  return (
+    <div className="space-y-3">
+      <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className={`${box} border-violet-200 bg-violet-50/50`}><p className="text-xs font-semibold text-neutral-600">{COPY.mo.fromTill}</p><p className="text-lg font-bold tabular-nums">{amt(t.till)}</p></div>
+        <div className={`${box} border-blue-200 bg-blue-50/50`}><p className="text-xs font-semibold text-neutral-600">{COPY.mo.byOwner}</p><p className="text-lg font-bold tabular-nums">{amt(t.owner)}</p></div>
+        <div className={`${box} border-neutral-200 bg-white`}><p className="text-xs font-semibold text-neutral-600">{COPY.mo.tips}</p><p className="text-lg font-bold tabular-nums">{amt(t.tips)}</p></div>
+        <div className={`${box} ${page.owed.overdue ? 'border-red-200 bg-red-50 text-red-800' : 'border-amber-200 bg-amber-50/50'}`}>
+          <p className="text-xs font-semibold opacity-80">{COPY.mo.owed}</p><p className="text-lg font-bold tabular-nums">{amt(page.owed.total)}</p>
+          {page.owed.overdue > 0 && <p className="text-xs font-semibold">{COPY.mo.overdue(page.owed.overdue)}</p>}
+        </div>
+      </section>
+
+      {err && <p className="text-sm font-semibold text-red-700">{err}</p>}
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="flex flex-wrap items-baseline gap-x-3 border-b border-neutral-100 px-3 py-2 font-bold">{COPY.mo.dayTitle}<span className="text-xs font-normal text-neutral-600">{COPY.mo.inShift}</span></h2>
+        {page.day.lines.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.mo.none}</p>}
+        <ol className="divide-y divide-neutral-100 text-sm">
+          {page.day.lines.map((l) => (
+            <li key={l.key} className="grid grid-cols-[3rem_1fr_auto] gap-x-3 px-3 py-1.5 sm:grid-cols-[3rem_6rem_1fr_11rem_6rem_9rem]">
+              <span className="tabular-nums text-neutral-600">{l.time ?? ''}</span>
+              <span className="hidden truncate sm:block">{l.by ?? ''}</span>
+              <span className="min-w-0 truncate">{l.order ? <><b>{l.order.vendor || l.order.number}</b> <span className="text-neutral-500">{l.order.number}</span></> : l.what}</span>
+              <span className="hidden text-neutral-700 sm:block">{COPY.mo.types[l.type] ?? l.type}</span>
+              <span className={`hidden text-xs font-semibold sm:block ${l.source === 'till' ? 'text-violet-700' : 'text-blue-700'}`}>{l.source === 'till' ? COPY.mo.till : COPY.mo.owner}</span>
+              <span className="text-right font-semibold tabular-nums">{both(l.usdCents, l.khrRiel)}</span>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.mo.owedTitle}</h2>
+        {page.owed.bills.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.mo.noOwed}</p>}
+        <ul className="divide-y divide-neutral-100 text-sm">
+          {page.owed.bills.map((b) => (
+            <li key={b.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2">
+              <span className="min-w-40 flex-1"><b>{b.vendor || '—'}</b> <span className="text-neutral-500">{b.number}{b.invoice ? ` · ${b.invoice}` : ''}</span></span>
+              <span className="text-neutral-600">{b.receivedAt ? COPY.mo.received(dayLabel(b.receivedAt.slice(0, 10))) : ''}</span>
+              <span className={b.overdue ? 'font-bold text-red-700' : 'text-neutral-700'}>{b.dueDate ? COPY.mo.due(dayLabel(b.dueDate)) : COPY.mo.noDue}</span>
+              <span className="w-32 text-right font-bold tabular-nums">{amt(b)}</span>
+              <button type="button" disabled={busy} onClick={() => pay(b.id, `${b.vendor || b.number} ${amt(b)}`)}
+                className="rounded-md border border-neutral-300 px-3 py-1 text-sm font-semibold disabled:opacity-40">{COPY.mo.markPaid}</button>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="flex flex-wrap items-baseline gap-x-3 border-b border-neutral-100 px-3 py-2 font-bold">{COPY.mo.spendTitle}<span className="text-xs font-normal text-neutral-600">{COPY.mo.tipsNote}</span></h2>
+        <div className="flex flex-wrap divide-neutral-100 sm:divide-x">
+          {period(COPY.mo.week, page.spending.week)}
+          {period(COPY.mo.month, page.spending.month)}
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export default function OfficePage() {
   const [today, setToday] = useState<string | null>(null);
   const [date, setDate] = useState<string | null>(null);
@@ -846,7 +979,8 @@ export default function OfficePage() {
   const [day, setDay] = useState<Day | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
-  const [view, setView] = useState<'day' | 'week' | 'deposits' | 'card'>('day');
+  const [view, setView] = useState<'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank'>('day');
+  const [money, setMoney] = useState<MoneyPage | null>(null);
   const [card, setCard] = useState<CardPage | null>(null);
   const [dep, setDep] = useState<DepositsPage | null>(null);
   const [week, setWeek] = useState<Week | null>(null);
@@ -879,6 +1013,14 @@ export default function OfficePage() {
     return () => { live = false; };
   }, [date, tick, view]);
   useEffect(() => {
+    if (!date || view !== 'money') return;
+    let live = true;
+    api.get('/office/money', { params: { date } })
+      .then(({ data }) => { if (live) setMoney(data); })
+      .catch((e) => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [date, tick, view]);
+  useEffect(() => {
     if (view !== 'deposits' && view !== 'card') return;
     let live = true;
     api.get(view === 'card' ? '/office/card' : '/office/deposits')
@@ -904,20 +1046,20 @@ export default function OfficePage() {
   return (
     <main className="mx-auto max-w-6xl space-y-3 p-3 pb-10 sm:px-6 sm:py-4">
       <nav className="flex flex-wrap items-center gap-2" aria-label={COPY.pickDate}>
-        <h1 className="mr-3 text-2xl font-bold tracking-tight">{COPY.title}</h1>
-        <div className="flex h-9 rounded-lg border border-neutral-200 bg-white p-0.5" role="tablist">
-          {(['day', 'week', 'deposits', 'card'] as const).map((v) => (
+        <h1 className="mr-1 text-2xl font-bold tracking-tight">{COPY.title}</h1>
+        <div className="flex h-9 max-w-full overflow-x-auto rounded-lg border border-neutral-200 bg-white p-0.5" role="tablist">
+          {(['day', 'week', 'money', 'deposits', 'card', 'bank'] as const).map((v) => (
             <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
-              className={`rounded-md px-3 text-sm font-semibold ${view === v ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{v === 'day' ? COPY.viewDay : v === 'week' ? COPY.viewWeek : v === 'deposits' ? COPY.viewDeposits : COPY.viewCard}</button>
+              className={`shrink-0 whitespace-nowrap rounded-md px-2.5 text-sm font-semibold ${view === v ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{v === 'day' ? COPY.viewDay : v === 'week' ? COPY.viewWeek : v === 'money' ? COPY.viewMoney : v === 'deposits' ? COPY.viewDeposits : v === 'card' ? COPY.viewCard : COPY.viewBank}</button>
           ))}
         </div>
-        {view !== 'deposits' && view !== 'card' && (
+        {(view === 'day' || view === 'week' || view === 'money') && (
           <>
         <button type="button" className={dayBtn(date === today)} onClick={() => setDate(today)}>{COPY.today}</button>
         <button type="button" className={dayBtn(date === shiftDate(today, -1))} onClick={() => setDate(shiftDate(today, -1))}>{COPY.yesterday}</button>
         <div className="flex h-9 items-center rounded-lg border border-neutral-200 bg-white">
           <button type="button" aria-label={view === 'week' ? COPY.prevWeek : 'Previous day'} className="flex size-9 items-center justify-center" onClick={() => setDate(shiftDate(date, view === 'week' ? -7 : -1))}><ChevronLeft className="size-5" /></button>
-          <span className="min-w-28 text-center text-sm font-bold">{view === 'week' && week ? COPY.weekLabel(dayLabel(week.start), dayLabel(week.end)) : dayLabel(date)}</span>
+          <span className="min-w-24 text-center text-sm font-bold">{view === 'week' && week ? COPY.weekLabel(dayLabel(week.start), dayLabel(week.end)) : dayLabel(date)}</span>
           <button type="button" aria-label={view === 'week' ? COPY.nextWeek : 'Next day'} className="flex size-9 items-center justify-center disabled:opacity-30" disabled={view === 'week' ? (week ? week.end >= today : true) : date >= today} onClick={() => setDate(shiftDate(date, view === 'week' ? 7 : 1))}><ChevronRight className="size-5" /></button>
         </div>
         <label className="flex h-9 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-2 text-sm">
@@ -933,10 +1075,12 @@ export default function OfficePage() {
       </nav>
 
       {error && <p className="rounded-xl bg-red-100 p-3 font-semibold text-red-800">{error}</p>}
-      {!day && !error && <p className="text-neutral-500">{COPY.loading}</p>}
+      {view === 'day' && !day && !error && <p className="text-neutral-500">{COPY.loading}</p>}
 
       {view === 'deposits' && dep && <DepositsView page={dep} onPage={setDep} />}
       {view === 'card' && card && <CardView page={card} onPage={setCard} />}
+      {view === 'money' && money && <MoneyView page={money} date={date} onPage={setMoney} />}
+      {view === 'bank' && <BankCheck />}
 
       {view === 'week' && week && <WeekTable week={week} onPick={(d) => { setDate(d); setView('day'); }} />}
 
