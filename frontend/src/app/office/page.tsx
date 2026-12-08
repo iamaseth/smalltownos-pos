@@ -53,7 +53,7 @@ interface Deposit {
   id: number; bank: 'ABA' | 'ACLEDA'; on: string; usdCents: number; khrRiel: number; expectedUsdCents: number; expectedKhrRiel: number;
   note: string | null; by: string; at: string; shifts: { sessionId: number; cashier: string; date: string; usdCents: number; khrRiel: number }[];
 }
-interface DepositsPage { inSafe: Envelope[]; deposits: Deposit[]; today: string }
+interface DepositsPage { inSafe: Envelope[]; deposits: Deposit[]; today: string; start: string | null }
 
 /* ── Words (kept together so they are easy to translate later) ─────────── */
 
@@ -101,6 +101,7 @@ const COPY = {
   bankedOn: (on: string, bank: string) => `Banked ${on} · ${bank}`,
   inSafe: 'In safe',
   bankedShort: (on: string) => `Banked ${on}`,
+  beforeOffice: 'Banked before Office',
   dp: {
     inSafe: 'Envelopes in the safe',
     none: 'No envelopes waiting. Every closed shift has been banked.',
@@ -128,6 +129,12 @@ const COPY = {
     showOld: (n: number) => `Show ${n} older envelope${n === 1 ? '' : 's'} (more than 2 weeks old)`,
     hideOld: 'Hide older envelopes',
     close: 'Close',
+    startTitle: 'Office start date',
+    startNone: 'Every closed shift since the POS started is listed. Envelopes banked before Office have no deposit here.',
+    startSet: (d: string) => `Envelopes from ${d} on are tracked here. Earlier ones count as banked before Office.`,
+    startHint: 'Set the first day whose envelopes are still in the safe or not yet entered.',
+    startSave: 'Set start date',
+    startClear: 'Remove',
   },
   weekLabel: (a: string, b: string) => `${a} – ${b}`,
   prevWeek: 'Previous week',
@@ -257,7 +264,7 @@ function linesOf(day: Day): { lines: Line[]; people: { who: string; color: strin
     const who = sh.cashier;
     const color = colorOf(who);
     if (sh.opened) lines.push({ kind: 'open', at: dayMinutes(sh.opened) + 0.6, time: clock(sh.opened), who, color });
-    for (const t of sh.tickets) lines.push({ kind: 'ticket', at: dayMinutes(t.time), time: t.time, who: t.takenBy || who, color, t, cash: sh.cash.status, shiftExplained: !!sh.explanation, banked: sh.banked ? COPY.bankedShort(new Date(`${sh.banked.on}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })) : null });
+    for (const t of sh.tickets) lines.push({ kind: 'ticket', at: dayMinutes(t.time), time: t.time, who: t.takenBy || who, color, t, cash: sh.cash.status, shiftExplained: !!sh.explanation, banked: sh.banked?.bank === 'before' ? COPY.beforeOffice : sh.banked ? COPY.bankedShort(new Date(`${sh.banked.on}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })) : null });
     if (sh.closed) lines.push({ kind: 'close', at: dayMinutes(sh.closed) + 0.3, time: clock(sh.closed), who, color, shift: sh });
   }
   for (const b of day.bankOnly) lines.push({ kind: 'bank', at: dayMinutes(b.time), time: b.time, b });
@@ -401,7 +408,7 @@ function DayLine({ l }: { l: Line }) {
         <span className="text-neutral-700">{COPY.closed(l.shift.counts.tickets, usd(l.shift.totals.cash))}</span>
         {l.shift.cash.status !== 'open' && (
           <span className={`text-sm font-semibold ${l.shift.banked ? 'text-emerald-700' : 'text-neutral-600'}`}>
-            {l.shift.banked ? COPY.bankedOn(dayLabel(l.shift.banked.on), l.shift.banked.bank) : COPY.inSafe}
+            {l.shift.banked?.bank === 'before' ? COPY.beforeOffice : l.shift.banked ? COPY.bankedOn(dayLabel(l.shift.banked.on), l.shift.banked.bank) : COPY.inSafe}
           </span>
         )}
         <span className={`ml-auto rounded-md px-2 py-0.5 text-sm font-bold ${c.tone}`}>{c.label(l.shift.cash.differenceUsd)}</span>
@@ -533,6 +540,7 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
   const [err, setErr] = useState<string | null>(null);
   const [shown, setShown] = useState<string | null>(null);
   const [showOld, setShowOld] = useState(false);
+  const [startDraft, setStartDraft] = useState(page.start ?? '');
   const cutoff = shiftDate(page.today, -14);
   const recent = page.inSafe.filter((e) => e.date >= cutoff);
   const older = page.inSafe.filter((e) => e.date < cutoff);
@@ -572,8 +580,28 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
   };
   const field = 'h-10 w-full rounded-lg border border-neutral-300 bg-white px-3 text-base';
 
+  const setStart = (value: string | null) => {
+    setBusy(true); setErr(null);
+    api.post('/office/deposits/start', { date: value })
+      .then(({ data }) => { onPage(data); setTicked([]); })
+      .catch((x) => setErr(errorText(x)))
+      .finally(() => setBusy(false));
+  };
+
   return (
     <div className="grid gap-3 lg:grid-cols-[1fr_22rem]">
+      <section className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-neutral-200 bg-white px-3 py-2.5 lg:col-span-2">
+        <h2 className="font-bold">{COPY.dp.startTitle}</h2>
+        <p className="text-sm text-neutral-700">{page.start ? COPY.dp.startSet(dayLabel(page.start)) : COPY.dp.startNone}</p>
+        <span className="ml-auto flex items-center gap-2">
+          <input type="date" value={startDraft} max={page.today} onChange={(x) => setStartDraft(x.target.value)} aria-label={COPY.dp.startTitle}
+            className="h-9 rounded-lg border border-neutral-300 bg-white px-2 text-sm" />
+          <button type="button" disabled={!startDraft || busy || startDraft === page.start} onClick={() => setStart(startDraft)}
+            className="h-9 rounded-lg bg-neutral-900 px-3 text-sm font-semibold text-white disabled:opacity-40">{COPY.dp.startSave}</button>
+          {page.start && <button type="button" disabled={busy} onClick={() => setStart(null)} className="text-sm font-semibold text-neutral-600 underline">{COPY.dp.startClear}</button>}
+        </span>
+        {!page.start && <p className="w-full text-xs text-neutral-600">{COPY.dp.startHint}</p>}
+      </section>
       <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
         <div className="flex items-center gap-3 border-b border-neutral-100 px-3 py-2">
           <h2 className="font-bold">{COPY.dp.inSafe}</h2>

@@ -11,7 +11,7 @@
 import { dayBoundsInTimezone, getDatabase, localDateInTimezone, parseDbTimestamp, tenantBusinessDayStartTime } from '../db';
 import { tenantTimezone } from '../routes/cash-closures';
 import { BankCheckError, bankCheck, type BankCheckRow } from './bank-check';
-import { depositsBySession } from './office-deposits';
+import { depositsBySession, depositsStart } from './office-deposits';
 import { REASONS, explanationsFor, saveExplanation, type OfficeExplanation, type ProblemKind } from './office-explain';
 
 type Db = ReturnType<typeof getDatabase>;
@@ -229,6 +229,8 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
 
   const shifts: OfficeShift[] = [];
   const banked = depositsBySession(db);
+  const start = depositsStart(db);
+  const beforeOffice = !!start && date < start;
   const sessionRow = db.prepare('SELECT id, opened_by_name, opened_at, closed_at, status FROM cash_sessions WHERE id = ?');
   const recRow = db.prepare(`SELECT expected_usd_cents, actual_usd_cents, variance_usd_cents, variance_khr_riel, variance_combined_usd_cents, status FROM cash_reconciliations WHERE session_id = ?`);
   const ordered = Array.from(sessionIds).sort((a, b) => a - b);
@@ -277,7 +279,8 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
         inShiftOff: tickets.filter((t) => t.status === 'shift_short' || t.status === 'shift_over').length,
       },
       tickets,
-      ...(id !== null && banked.has(id) ? { banked: { depositId: banked.get(id)!.id, on: banked.get(id)!.on, bank: banked.get(id)!.bank } } : {}),
+      ...(id !== null && banked.has(id) ? { banked: { depositId: banked.get(id)!.id, on: banked.get(id)!.on, bank: banked.get(id)!.bank } }
+        : id !== null && beforeOffice ? { banked: { depositId: 0, on: start as string, bank: 'before' } } : {}),
       key: `s:${id ?? 'none'}`,
       ...(cashStatus === 'short' || cashStatus === 'over' ? { problem: 'shift' as ProblemKind } : {}),
     });

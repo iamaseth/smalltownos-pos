@@ -217,6 +217,17 @@ async function main() {
   const keptDep = db.prepare('SELECT COUNT(*) AS n FROM office_deposits WHERE undone_at IS NOT NULL').get() as { n: number };
   assert(keptDep.n === 1, 'an undone deposit is kept, not deleted');
 
+  console.log('\nOffice start date');
+  const setStart = (date: string | null, auth = ownerAuth) => request(app).post('/api/office/deposits/start').set('Authorization', auth).send({ date });
+  assert((await setStart('2026-12-06', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot set the start date');
+  assert((await setStart('06/12/2026')).status === 400, 'the start date must be a date');
+  const started = await setStart('2026-12-06');
+  assert(started.status === 200 && started.body.start === '2026-12-06' && started.body.inSafe.length === 0, 'envelopes before the start date are no longer listed as in the safe');
+  assert(officeDay('2026-12-05').shifts.every((sh: any) => sh.banked?.bank === 'before'), 'their shifts show "Banked before Office"');
+  assert((await post({ ...base, khrRiel: 4000 })).status === 400, 'an envelope from before the start date cannot go into a deposit');
+  const cleared = await setStart(null);
+  assert(cleared.status === 200 && cleared.body.start === null && cleared.body.inSafe.length === 2, 'removing the start date lists them again');
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
 }

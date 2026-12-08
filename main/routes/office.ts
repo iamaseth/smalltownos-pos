@@ -4,7 +4,7 @@ import { getDatabase } from '../db';
 import { requireRole } from '../middleware/security';
 import { OfficeError, explainLine, officeDay, officeToday, officeWeek } from '../services/office-day';
 import { undoExplanation } from '../services/office-explain';
-import { DepositError, depositsPage, receiptPhoto, saveDeposit, undoDeposit } from '../services/office-deposits';
+import { DepositError, depositsPage, receiptPhoto, saveDeposit, setDepositsStart, undoDeposit } from '../services/office-deposits';
 
 /**
  * BackStreet Office (/office): the owner's money pages. Owner only, checked here on the server for
@@ -115,6 +115,16 @@ router.post('/deposits', (req: Request, res: Response) => {
       bank: body.bank, on: body.on, usdCents: body.usdCents, khrRiel: body.khrRiel,
       sessionIds: body.sessionIds, photo: body.photo, note: body.note,
     }, who(req));
+    res.json(depositsPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/deposits/start', (req: Request, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    setDepositsStart(body.date ?? null);
     res.json(depositsPage());
   } catch (error) {
     fail(res, error);
