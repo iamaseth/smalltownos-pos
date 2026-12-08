@@ -1,9 +1,11 @@
 import { Router, Request, Response } from 'express';
+import QRCode from 'qrcode';
 import { getDatabase } from '../db';
 import { hasPermission, requireAnyPermission, requirePermission } from '../services/authorization';
 import { storeCashPhoto } from './cash-handover';
 import { PurchasingAiError, purchasingAiReady, understandSpoken } from '../services/purchasing-ai';
 import { createVendorLink, vendorLinkStatus } from '../services/vendor-order-link';
+import { PurchasingPhoneError, CODE_MINUTES as PHONE_CODE_MINUTES, allowedPeople as phoneAllowedPeople, createCode as createPhoneCode, listPhones, removePhone } from '../services/purchasing-phone';
 import { addLines, areaList, areaOf, isArea, managerList, markDone, moveLine, resolveLine, sendList, setAreaOf, setLineQuantity, type Area } from '../services/purchase-list';
 import {
   PurchasingError,
@@ -87,6 +89,8 @@ router.get('/me', anyPurchasing, handle((req, res) => {
     can_receive: hasPermission(me, 'purchasing.receive'),
     can_manage_vendors: hasPermission(me, 'purchasing.vendors.manage'),
     list_area: areaOf(me),
+    phone: Boolean((req as Request & { user?: { purchasingPhone?: string } }).user?.purchasingPhone),
+    can_manage_phones: hasPermission(me, 'office.manage') && !(req as Request & { user?: { purchasingPhone?: string } }).user?.purchasingPhone,
     ai: purchasingAiReady(),
     till: till(req),
   });
@@ -270,5 +274,36 @@ router.post('/list/lines/:id/move', listManager, handle((req, res) => {
 router.post('/list/send', listManager, handle((req, res) => {
   res.json(sendList(getDatabase(), userId(req)));
 }));
+
+/* ── phones (owner): approve once with a QR, then just a PIN ───────────────── */
+
+const phonesOwner = requirePermission('office.manage');
+function phonesFail(res: Response, error: unknown): void {
+  if (error instanceof PurchasingPhoneError) { res.status(error.statusCode).json({ error: error.message, code: error.code }); return; }
+  send(res, error);
+}
+const phonesPage = () => ({ people: phoneAllowedPeople(), phones: listPhones(), minutes: PHONE_CODE_MINUTES });
+
+router.get('/phones', phonesOwner, (_req: Request, res: Response) => {
+  try { res.json(phonesPage()); } catch (error) { phonesFail(res, error); }
+});
+
+/** A one-time code (10 minutes) for one person's phone, or for a shared phone (userId "shared"). */
+router.post('/phones/code', phonesOwner, async (req: Request, res: Response) => {
+  try {
+    const me = userId(req);
+    const ownerName = (getDatabase().prepare('SELECT name FROM users WHERE id = ?').get(me) as { name?: string } | undefined)?.name || 'Owner';
+    const made = createPhoneCode((req.body ?? {}).userId, ownerName);
+    const link = `${req.protocol}://${req.get('host')}/purchasing#p=${made.code}`;
+    const qr = await QRCode.toDataURL(link, { margin: 1, width: 320 });
+    res.json({ code: `${made.code.slice(0, 4)}-${made.code.slice(4)}`, link, qr, expiresMs: made.expiresMs, name: made.name });
+  } catch (error) {
+    phonesFail(res, error);
+  }
+});
+
+router.post('/phones/:id/remove', phonesOwner, (req: Request, res: Response) => {
+  try { removePhone(req.params.id); res.json(phonesPage()); } catch (error) { phonesFail(res, error); }
+});
 
 export const purchasingRoutes = router;

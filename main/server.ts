@@ -1,5 +1,7 @@
 import express, { Express, Request, Response, NextFunction } from 'express';
 import { isDepositAppPath } from './routes/deposit-app';
+import { isPurchasingAppPath } from './routes/purchasing-app';
+import { purchasingPhoneProblem } from './services/purchasing-phone';
 import cors from 'cors';
 import { WebSocketServer } from 'ws';
 import * as http from 'http';
@@ -77,6 +79,8 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
   if ((req.method === 'GET' || req.method === 'POST') && (req.path === '/api/vendor-order' || req.path === '/api/vendor-order/')) { next(); return; }
   // BackStreet deposit app: a phone token plus the person's own PIN, checked on every request (see deposit-app.ts).
   if (isDepositAppPath(req.method, req.path)) { next(); return; }
+  // BackStreet Purchasing phones: approve / PIN steps only; the PIN session they give is checked below.
+  if (isPurchasingAppPath(req.method, req.path)) { next(); return; }
   // BackStreet Register iPad: a device token, not a staff login. routes/mini.ts checks it on every request.
   if (req.path === '/api/mini' || req.path.startsWith('/api/mini/')) { next(); return; }
   // BackStreet: the laptop's daily backup fetch carries its own key (see backup-pull.ts).
@@ -119,7 +123,15 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     // BackStreet staff phones (QR card): only while their shift is open, only on the till's
     // network, and only the POS screens. Any other staff PIN session is the till: remember its
     // network so phones next to it are recognised.
-    if (decoded.phoneLink) {
+    // BackStreet Purchasing phone: only /api/purchasing, and only while the phone is still approved
+    // and the person still has Purchasing. Never counted as the till (it can be anywhere).
+    if (decoded.purchasingPhone) {
+      const problem = purchasingPhoneProblem(decoded.purchasingPhone, decoded.userId, req.method, req.path);
+      if (problem) {
+        res.status(problem.statusCode).json({ error: problem.message, code: problem.code });
+        return;
+      }
+    } else if (decoded.phoneLink) {
       const problem = phoneLinkProblem(decoded.phoneLink, req.ip || req.socket.remoteAddress)
         || phoneRequestProblem(req.method, req.path, decoded.registerSession === true);
       if (problem) {
