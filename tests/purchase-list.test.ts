@@ -168,7 +168,11 @@ async function main(): Promise<void> {
     assertEqualOrThrow(names.join(','), 'Egg Farm,Market,Sok Meat', 'one order per vendor plus the Market list');
     assertEqualOrThrow(count(db, 'SELECT COUNT(*) AS n FROM purchase_orders'), ordersBefore + 3, 'three orders');
     const marketOrder = db.prepare(`SELECT * FROM purchase_orders WHERE id = ?`).get(sent.data.orders.find((o: any) => o.vendor_name === 'Market').id);
-    assertOrThrow(marketOrder.vendor_id === null && marketOrder.vendor_name === 'Market' && marketOrder.status === 'draft', 'Market list: no vendor, draft');
+    assertOrThrow(marketOrder.vendor_id === null && marketOrder.vendor_name === 'Market' && marketOrder.status === 'ordered', 'Market list: no vendor, goes straight to the buyer (ordered)');
+    const buyerList = (await api(baseUrl, '/api/purchasing/door', { headers: K })).data.orders.find((o: any) => o.id === marketOrder.id);
+    assertOrThrow(buyerList && buyerList.is_market === true && buyerList.vendor_name === 'Market', 'the buyer sees the Market list on their phone');
+    const eggSupplier = db.prepare('SELECT status FROM purchase_orders WHERE id = ?').get(sent.data.orders.find((o: any) => o.vendor_name === 'Egg Farm').id);
+    assertEqualOrThrow(eggSupplier.status, 'draft', 'supplier orders still wait for the manager to send the link');
     const marketLines = db.prepare('SELECT supply_id, quantity, unit FROM purchase_order_lines WHERE order_id = ? ORDER BY description').all(marketOrder.id);
     assertOrThrow(marketLines.some((l: any) => l.supply_id === eggs.id && l.quantity === 12) && marketLines.some((l: any) => l.quantity === 1 && l.unit === 'kg'), 'Market: the bar’s 12 eggs and 1 kg lemongrass');
     const eggOrder = sent.data.orders.find((o: any) => o.vendor_name === 'Egg Farm');

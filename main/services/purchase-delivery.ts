@@ -107,6 +107,8 @@ export interface ArrivingOrder {
   id: number; number: string; vendor_name: string; sent_at: string | null; ready_at: string | null;
   door_checked_at: string | null; door_checked_by_name: string | null; invoices: number; lines: ArrivingLine[];
   invoice_number: string | null; paid: DoorPayment | null;
+  /** No supplier: the buyer shops at the market with this list. */
+  is_market: boolean;
 }
 
 /** What the supplier said they bring (their amount if they changed it; 0 if not available). */
@@ -132,14 +134,14 @@ function arrivingLines(db: Db, orderId: number): ArrivingLine[] {
 export function arrivingOrders(db: Db): ArrivingOrder[] {
   const orders = db.prepare(`
     SELECT o.id, o.number, COALESCE(o.vendor_name, 'Market') AS vendor_name, o.sent_at, o.door_checked_at, u.name AS door_checked_by_name,
-      o.vendor_invoice_number AS invoice_number,
+      o.vendor_invoice_number AS invoice_number, o.vendor_id IS NULL AS is_market,
       (SELECT MAX(confirmed_at) FROM purchase_vendor_links k WHERE k.order_id = o.id AND k.revoked_at IS NULL) AS ready_at,
       (SELECT COUNT(*) FROM purchase_order_invoices i WHERE i.order_id = o.id AND i.kind = 'invoice') AS invoices
     FROM purchase_orders o LEFT JOIN users u ON u.id = o.door_checked_by
     WHERE o.kind = 'order' AND o.status IN ('ordered', 'confirmed') AND o.created_at >= datetime('now', '-14 days')
     ORDER BY o.door_checked_at IS NOT NULL, o.id
-  `).all() as Array<Omit<ArrivingOrder, 'lines' | 'paid'>>;
-  return orders.map((o) => ({ ...o, lines: arrivingLines(db, o.id), paid: doorPaymentOf(db, o.id) }));
+  `).all() as Array<Omit<ArrivingOrder, 'lines' | 'paid' | 'is_market'> & { is_market: number }>;
+  return orders.map((o) => ({ ...o, is_market: o.is_market === 1, lines: arrivingLines(db, o.id), paid: doorPaymentOf(db, o.id) }));
 }
 
 /**

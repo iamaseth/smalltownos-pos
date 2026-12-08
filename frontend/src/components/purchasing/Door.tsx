@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Camera, Check, Minus, Plus, Truck } from 'lucide-react';
+import { Camera, Check, Minus, Plus, ShoppingBasket, Truck } from 'lucide-react';
 import api from '@/lib/api';
 import { shrinkPhoto } from '@/lib/receipt-photo';
 import { Btn, Card, Label, Phone, bigName, errorText, inputClass, smallName, timeText, totalsText, tr, type Lang } from './common';
@@ -17,6 +17,7 @@ export interface ArrivingOrder {
   id: number; number: string; vendor_name: string; sent_at: string | null; ready_at: string | null;
   door_checked_at: string | null; door_checked_by_name: string | null; invoices: number; lines: ArrivingLine[];
   invoice_number?: string | null; paid?: { usd_cents: number; khr_riel: number; paid_at: string; by_name: string | null } | null;
+  is_market?: boolean;
 }
 
 const unitShort = (unit: string | null) => (!unit || unit === 'each' ? '' : unit === 'pack' ? 'pk' : unit);
@@ -32,22 +33,29 @@ export function Arriving({ onOpen, lang }: { onOpen: (o: ArrivingOrder) => void;
     return () => { live = false; };
   }, []);
   if (orders.length === 0) return null;
+  const card = (o: ArrivingOrder) => (
+    <button key={o.id} type="button" onClick={() => onOpen(o)}
+      className={`flex w-full items-center gap-3 rounded-2xl p-3 text-left active:scale-[0.99] ${o.door_checked_at && !o.is_market ? 'bg-emerald-50' : 'bg-white'}`}>
+      {o.is_market ? <ShoppingBasket className="size-7 shrink-0" /> : <Truck className="size-7 shrink-0" />}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-lg font-bold">{o.is_market ? tr(lang, 'ផ្សារ', 'Market') : o.vendor_name}</span>
+        <span className="block text-xs text-neutral-500">
+          #{o.number}{o.invoice_number ? ` · inv ${o.invoice_number}` : ''} · {o.is_market
+            ? `${o.lines.filter((l) => (l.counted ?? 0) > 0).length} / ${o.lines.length} ${tr(lang, 'ទិញរួច', 'bought')}`
+            : `${o.lines.length} items`}{o.ready_at ? ' · ready' : ''}{o.paid ? ' · paid' : ''}{!o.is_market && o.door_checked_at ? ` · counted ${timeText(o.door_checked_at)}${o.door_checked_by_name ? ` by ${o.door_checked_by_name}` : ''}` : ''}
+        </span>
+      </span>
+      <span className="shrink-0 text-sm font-bold">{o.door_checked_at && !o.is_market ? <Check className="size-6 text-emerald-700" /> : `${o.is_market ? tr(lang, 'ទិញ', 'shop') : tr(lang, 'ពិនិត្យ', 'check')} ›`}</span>
+    </button>
+  );
+  const market = orders.filter((o) => o.is_market);
+  const coming = orders.filter((o) => !o.is_market);
   return (
     <div className="space-y-2">
-      <Label>{tr(lang, 'មកដល់', 'arriving')}</Label>
-      {orders.map((o) => (
-        <button key={o.id} type="button" onClick={() => onOpen(o)}
-          className={`flex w-full items-center gap-3 rounded-2xl p-3 text-left active:scale-[0.99] ${o.door_checked_at ? 'bg-emerald-50' : 'bg-white'}`}>
-          <Truck className="size-7 shrink-0" />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-lg font-bold">{o.vendor_name}</span>
-            <span className="block text-xs text-neutral-500">
-              #{o.number}{o.invoice_number ? ` · inv ${o.invoice_number}` : ''} · {o.lines.length} items{o.ready_at ? ' · ready' : ''}{o.paid ? ' · paid' : ''}{o.door_checked_at ? ` · counted ${timeText(o.door_checked_at)}${o.door_checked_by_name ? ` by ${o.door_checked_by_name}` : ''}` : ''}
-            </span>
-          </span>
-          <span className="shrink-0 text-sm font-bold">{o.door_checked_at ? <Check className="size-6 text-emerald-700" /> : `${tr(lang, 'ពិនិត្យ', 'check')} ›`}</span>
-        </button>
-      ))}
+      {market.length > 0 && <Label>{tr(lang, 'ត្រូវទិញនៅផ្សារ', 'market list')}</Label>}
+      {market.map(card)}
+      {coming.length > 0 && <Label>{tr(lang, 'មកដល់', 'arriving')}</Label>}
+      {coming.map(card)}
     </div>
   );
 }
@@ -117,6 +125,16 @@ export function DoorCheck({ order, onDone, onBack, right, lang }: { order: Arriv
       .finally(() => setSaving(false));
   };
   const short = order.lines.filter((l) => ticked[l.id] && (counts[l.id] ?? 0) < l.expected).length;
+  const market = !!order.is_market;
+  const gotWord = market ? tr(lang, 'ទិញរួច', 'Bought') : tr(lang, 'បានទទួល', 'Received');
+  /** Market: save the ticks so far and keep shopping. */
+  const saveProgress = () => {
+    setSaving(true);
+    api.post(`/purchasing/door/${order.id}`, { lines: order.lines.map((l) => ({ id: l.id, quantity: ticked[l.id] ? counts[l.id] ?? 0 : 0 })), invoice_number: invoiceNo })
+      .then(() => toast.success(tr(lang, 'បានរក្សាទុក', 'Saved. Keep shopping.')))
+      .catch((error) => toast.error(errorText(error, 'Could not save')))
+      .finally(() => setSaving(false));
+  };
 
   if (pinStage) {
     const press = (d: string) => {
@@ -142,8 +160,11 @@ export function DoorCheck({ order, onDone, onBack, right, lang }: { order: Arriv
   }
 
   return (
-    <Phone title={order.vendor_name} sub={`${tr(lang, 'ពិនិត្យអ្វីដែលមកដល់', 'tick what you received')} · #${order.number}`} onBack={onBack} right={right}
-      footer={<Btn tone="black" className="w-full text-lg" disabled={saving} onClick={save}>{saving ? '…' : tr(lang, 'បានទទួល', 'Received')}</Btn>}>
+    <Phone title={market ? tr(lang, 'ផ្សារ', 'Market') : order.vendor_name}
+      sub={`${market ? tr(lang, 'ធីកអ្វីដែលបានទិញ', 'tick what you bought') : tr(lang, 'ពិនិត្យអ្វីដែលមកដល់', 'tick what you received')} · #${order.number}`} onBack={onBack} right={right}
+      footer={market
+        ? <div className="grid grid-cols-2 gap-2"><Btn disabled={saving} onClick={saveProgress}>{tr(lang, 'រក្សាទុក', 'Save, still shopping')}</Btn><Btn tone="black" disabled={saving} onClick={save}>{saving ? '…' : tr(lang, 'ទិញរួចហើយ', 'Done shopping')}</Btn></div>
+        : <Btn tone="black" className="w-full text-lg" disabled={saving} onClick={save}>{saving ? '…' : tr(lang, 'បានទទួល', 'Received')}</Btn>}>
       <Card className="divide-y p-0">
         {order.lines.map((l) => {
           const on = !!ticked[l.id];
@@ -152,7 +173,7 @@ export function DoorCheck({ order, onDone, onBack, right, lang }: { order: Arriv
           const small = smallName(lang, l.name, l.name_km);
           return (
             <div key={l.id} className={`flex items-center gap-2 p-3 ${l.not_available && !on ? 'opacity-50' : on && q < l.expected ? 'bg-amber-50' : on ? 'bg-emerald-50' : ''}`}>
-              <button type="button" onClick={() => toggle(l)} aria-pressed={on} aria-label={tr(lang, 'បានទទួល', 'Received')}
+              <button type="button" onClick={() => toggle(l)} aria-pressed={on} aria-label={gotWord}
                 className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border-2 ${on ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-neutral-400 bg-white text-transparent'}`}>
                 <Check className="size-7" />
               </button>
@@ -160,7 +181,7 @@ export function DoorCheck({ order, onDone, onBack, right, lang }: { order: Arriv
               <button type="button" onClick={() => toggle(l)} className="min-w-0 flex-1 text-left">
                 <p className="line-clamp-2 break-words text-lg font-semibold leading-snug">{bigName(lang, l.name, l.name_km)}</p>
                 <p className="text-xs text-neutral-500">
-                  {small ? `${small} · ` : ''}{l.not_available ? tr(lang, 'អស់ស្តុក', 'supplier: not available') : `${tr(lang, 'រំពឹង', 'expected')} ${amount(l.expected, l.unit)}`}
+                  {small ? `${small} · ` : ''}{l.not_available ? tr(lang, 'អស់ស្តុក', 'supplier: not available') : `${market ? tr(lang, 'ត្រូវទិញ', 'to buy') : tr(lang, 'រំពឹង', 'expected')} ${amount(l.expected, l.unit)}`}
                 </p>
               </button>
               {on ? (
@@ -178,10 +199,10 @@ export function DoorCheck({ order, onDone, onBack, right, lang }: { order: Arriv
       {confirmUnticked && (
         <Card tone="yellow" className="space-y-1">
           <p className="font-semibold text-amber-900">{tr(lang, 'មិនទាន់ធីក', 'Not ticked')}: {waiting.map((l) => bigName(lang, l.name, l.name_km)).join(', ')}</p>
-          <p className="text-sm">{tr(lang, 'ចុច បានទទួល ម្តងទៀត បើមិនបានមកដល់', 'Tap Received again if they did not come.')}</p>
+          <p className="text-sm">{market ? tr(lang, 'ចុចម្តងទៀត បើរកមិនឃើញ', 'Tap Done shopping again if you could not get them.') : tr(lang, 'ចុច បានទទួល ម្តងទៀត បើមិនបានមកដល់', 'Tap Received again if they did not come.')}</p>
         </Card>
       )}
-      <label className="block space-y-1"><span className="px-1 text-sm font-semibold">{tr(lang, 'លេខវិក្កយបត្រ', 'Invoice number')} <span className="font-normal text-neutral-500">({tr(lang, 'នៅលើក្រដាស', 'on the paper')})</span></span>
+      <label className="block space-y-1"><span className="px-1 text-sm font-semibold">{market ? tr(lang, 'លេខបង្កាន់ដៃ', 'Receipt number') : tr(lang, 'លេខវិក្កយបត្រ', 'Invoice number')} <span className="font-normal text-neutral-500">({tr(lang, 'បើមាន', 'if there is one')})</span></span>
         <input value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} maxLength={60} className={inputClass} />
       </label>
       <Label>{tr(lang, 'ការបង់ប្រាក់', 'payment')}</Label>
@@ -190,8 +211,8 @@ export function DoorCheck({ order, onDone, onBack, right, lang }: { order: Arriv
       ) : (
         <>
           <div className="grid grid-cols-2 gap-2">
-            <button type="button" onClick={() => setPayNow(false)} className={`min-h-16 rounded-2xl px-2 text-base font-bold ${!payNow ? 'bg-neutral-900 text-white' : 'bg-white'}`}>{tr(lang, 'បង់ពេលក្រោយ', 'Pay later')}<span className="block text-xs font-normal">{tr(lang, 'វិក្កយបត្រត្រូវបង់', 'goes to bills')}</span></button>
-            <button type="button" onClick={() => setPayNow(true)} className={`min-h-16 rounded-2xl px-2 text-base font-bold ${payNow ? 'bg-neutral-900 text-white' : 'bg-white'}`}>{tr(lang, 'បង់ឥឡូវពីថតប្រាក់', 'Paid now from the till')}</button>
+            <button type="button" onClick={() => setPayNow(false)} className={`min-h-16 rounded-2xl px-2 text-base font-bold ${!payNow ? 'bg-neutral-900 text-white' : 'bg-white'}`}>{tr(lang, 'បង់ពេលក្រោយ', market ? 'Not paid yet' : 'Pay later')}<span className="block text-xs font-normal">{tr(lang, 'វិក្កយបត្រត្រូវបង់', market ? 'someone is owed' : 'goes to bills')}</span></button>
+            <button type="button" onClick={() => setPayNow(true)} className={`min-h-16 rounded-2xl px-2 text-base font-bold ${payNow ? 'bg-neutral-900 text-white' : 'bg-white'}`}>{market ? tr(lang, 'សងពីថតប្រាក់', 'Paid back from the till') : tr(lang, 'បង់ឥឡូវពីថតប្រាក់', 'Paid now from the till')}</button>
           </div>
           {payNow && (
             <Card className="space-y-2">
@@ -222,10 +243,10 @@ export function DoorCheck({ order, onDone, onBack, right, lang }: { order: Arriv
           </div>
         </Card>
       )}
-      {goods.length < 3 && <Btn className="w-full" onClick={() => goodsFile.current?.click()}><Camera className="size-5" /> {tr(lang, 'ថតរូបទំនិញដែលមកដល់', 'Photo of what arrived')}</Btn>}
+      {goods.length < 3 && <Btn className="w-full" onClick={() => goodsFile.current?.click()}><Camera className="size-5" /> {market ? tr(lang, 'ថតរូបទំនិញដែលបានទិញ', 'Photo of what you bought') : tr(lang, 'ថតរូបទំនិញដែលមកដល់', 'Photo of what arrived')}</Btn>}
       {photo
         ? <Card tone="green" className="flex items-center gap-3"><img src={photo} alt="Invoice" className="h-16 w-16 rounded-lg object-cover" /><span className="flex-1 font-semibold">{tr(lang, 'រូបវិក្កយបត្រ', 'Invoice photo')} ✓</span><button type="button" className="text-sm underline" onClick={() => setPhoto(null)}>Remove</button></Card>
-        : <Btn className="w-full" onClick={() => file.current?.click()}><Camera className="size-5" /> {tr(lang, 'ថតវិក្កយបត្រ', 'Photo of the invoice')}</Btn>}
+        : <Btn className="w-full" onClick={() => file.current?.click()}><Camera className="size-5" /> {market ? tr(lang, 'ថតបង្កាន់ដៃ', 'Photo of the receipt') : tr(lang, 'ថតវិក្កយបត្រ', 'Photo of the invoice')}</Btn>}
       {order.invoices > 0 && !photo && <p className="px-1 text-xs text-neutral-500">The supplier already sent {order.invoices} invoice photo{order.invoices === 1 ? '' : 's'} or link{order.invoices === 1 ? '' : 's'}.</p>}
     </Phone>
   );
