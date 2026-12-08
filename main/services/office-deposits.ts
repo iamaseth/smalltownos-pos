@@ -52,7 +52,7 @@ export interface Envelope {
   cashier: string;
   /** Business date of the shift (the day it opened). */
   date: string;
-  /** Morning envelope (shift opened before 15:00) or night envelope. */
+  /** Morning envelope (shift opened 05:00–16:00, as on the shift report) or night envelope. */
   part: 'morning' | 'night';
   closedAt: string | null;
   usdCents: number;
@@ -92,7 +92,7 @@ function envelopeRows(db: Db, sessionIds?: number[]): Envelope[] {
       sessionId: Number(r.id),
       cashier: r.opened_by_name || `Shift #${r.id}`,
       date: localDateInTimezone(parseDbTimestamp(r.opened_at), tz, dayStart),
-      part: localHour(r.opened_at, tz) < 15 ? 'morning' : 'night',
+      part: localHour(r.opened_at, tz) >= 5 && localHour(r.opened_at, tz) < 16 ? 'morning' : 'night',
       closedAt: r.closed_at,
       usdCents: Number(r.env_usd ?? r.rec_usd ?? 0),
       khrRiel: Number(r.env_khr ?? r.rec_khr ?? 0),

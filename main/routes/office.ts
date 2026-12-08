@@ -6,6 +6,8 @@ import { OfficeError, explainLine, officeDay, officeToday, officeWeek } from '..
 import { undoExplanation } from '../services/office-explain';
 import { CardError, cardPage, confirmPayout, setCardFeePercent, undoPayout } from '../services/office-card';
 import { BankCheckError, setCardPayoutSenders } from '../services/bank-check';
+import { BooksError, booksDay, booksMonth, booksSettings, menuGroups, saveBooksSettings } from '../services/office-books';
+import { OFFICE_ACCOUNTS } from '../../shared/office-accounts';
 import { MoneyError, moneyOutDay, owedBills, spending } from '../services/office-money';
 import { PurchasingError, markPurchasePaid } from '../services/purchasing';
 import { DepositError, depositsPage, receiptPhoto, saveDeposit, setDepositsStart, undoDeposit } from '../services/office-deposits';
@@ -36,7 +38,7 @@ router.use((req: Request, res: Response, next) => {
 });
 
 function fail(res: Response, error: unknown): void {
-  if (error instanceof OfficeError || error instanceof DepositError || error instanceof CardError || error instanceof BankCheckError || error instanceof MoneyError) {
+  if (error instanceof OfficeError || error instanceof DepositError || error instanceof CardError || error instanceof BankCheckError || error instanceof MoneyError || error instanceof BooksError) {
     res.status(error.statusCode).json({ error: error.message, code: error.code });
     return;
   }
@@ -220,6 +222,36 @@ router.post('/owed/:id/paid', (req: Request, res: Response) => {
     markPurchasePaid(getDatabase(), id, { paid_with: 'other' }, { allowed: false, reason: 'Office pays outside the till', session_id: null }, me.id);
     const date = typeof req.query.date === 'string' ? req.query.date : officeToday();
     res.json({ day: moneyOutDay(date), owed: owedBills(officeToday()), spending: spending(date) });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+function booksPage(date: string) {
+  return { day: booksDay(date), settings: booksSettings(), groups: menuGroups(), accounts: OFFICE_ACCOUNTS };
+}
+
+router.get('/books', (req: Request, res: Response) => {
+  try {
+    res.json(booksPage(typeof req.query.date === 'string' ? req.query.date : officeToday()));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.get('/books/month', (req: Request, res: Response) => {
+  try {
+    const today = officeToday();
+    res.json(booksMonth(typeof req.query.date === 'string' ? req.query.date : today, today));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/books/settings', (req: Request, res: Response) => {
+  try {
+    saveBooksSettings(req.body);
+    res.json(booksPage(typeof req.query.date === 'string' ? req.query.date : officeToday()));
   } catch (error) {
     fail(res, error);
   }

@@ -328,6 +328,63 @@ async function main() {
   assert(paidRow.paid_with === 'other' && paidRow.payment_status === 'paid' && paidRow.cash_movement_id === null, 'Office pays outside the till: no cash leaves the drawer');
   assert((await payIt()).status === 409, 'a bill cannot be paid twice');
 
+  console.log('\nBooks');
+  let catN = 0;
+  const cat = (name: string, parent: string | null) => { catN += 1; const id = `cat-${catN}`; db.prepare('INSERT INTO categories (id, name, parent_id) VALUES (?, ?, ?)').run(id, name, parent); return id; };
+  const western = cat('WESTERN', null);
+  const beer = cat('BEER', null);
+  const mystery = cat('SPECIALS', null);
+  const burgerCat = cat('Burger', western);
+  const draftCat = cat('Draft', beer);
+  const prod = (name: string, c: string) => { const id = `prod-${name}`; db.prepare('INSERT INTO products (id, name, category_id) VALUES (?, ?, ?)').run(id, name, c); return id; };
+  const burger = prod('Burger', burgerCat); const draft = prod('Draft', draftCat); const special = prod('Special', mystery);
+  const billOf = (num: string) => db.prepare('SELECT b.id, b.order_id FROM bills b WHERE b.bill_number = ?').get(num) as { id: number; order_id: number };
+  const item = (order: number, product: string, name: string, amount: number, comped = false) => db.prepare(`INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity, subtotal, total, comped_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?)`).run(order, product, name, amount, amount, amount, comped ? '2026-12-05 05:00:00' : null);
+  // Bill 1 ($9.50 QR): burger $6 + beer $3.50. Bill 4 ($20 cash): burgers $22 less a $2 discount.
+  const b1 = billOf('B-OD-1'); db.prepare('UPDATE bills SET subtotal = 9.5 WHERE id = ?').run(b1.id);
+  item(b1.order_id, burger, 'Burger', 6); item(b1.order_id, draft, 'Draft', 3.5); item(b1.order_id, draft, 'Free beer', 3.5, true);
+  const b4 = billOf('B-OD-4'); db.prepare('UPDATE bills SET subtotal = 22, discount_amount = 2 WHERE id = ?').run(b4.id);
+  item(b4.order_id, burger, 'Burger', 22);
+  const b5 = billOf('B-OD-5'); db.prepare('UPDATE bills SET subtotal = 15 WHERE id = ?').run(b5.id);
+  item(b5.order_id, special, 'Special', 15);
+  for (const num of ['B-OD-2', 'B-OD-3', 'B-OD-6', 'B-OD-7']) {
+    const b = billOf(num); const total = (db.prepare('SELECT total FROM bills WHERE id = ?').get(b.id) as { total: number }).total;
+    db.prepare('UPDATE bills SET subtotal = ? WHERE id = ?').run(total, b.id); item(b.order_id, draft, 'Draft', total);
+  }
+  assert((await request(app).get('/api/office/books?date=2026-12-05').set('Authorization', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot open the books');
+  const books = await request(app).get('/api/office/books?date=2026-12-05').set('Authorization', ownerAuth);
+  assert(books.status === 200, 'the owner can open the books');
+  const bd = books.body.day;
+  assert(bd.checks.balancedUsd && bd.checks.balancedKhr, 'debits equal credits, in dollars and in riel');
+  assert(bd.checks.matchesDay, 'cash, card and QR booked are the Day view\'s boxes');
+  const salesE = bd.entries.find((e: any) => e.key === 'sales');
+  const acct = (code: string) => salesE.lines.find((l: any) => l.code === code) ?? { debitUsd: 0, creditUsd: 0 };
+  assert(acct('10110').debitUsd === 45.25 && acct('10220').debitUsd === 15 && acct('10230').debitUsd === 27.5, 'money in: cash $45.25, card $15, QR $27.50');
+  assert(acct('40100').creditUsd === 28 && acct('49000').debitUsd === 2, 'food sales $28 (burgers), discount $2 booked on its own');
+  assert(acct('40200').creditUsd === 3.5 + 12 + 17.25 + 8 + 6, 'drink sales by menu group; a free beer is not a sale');
+  assert(acct('49999').creditUsd === 15, 'a menu group with no account yet goes to uncategorized income');
+  assert(bd.needsAccount.some((x: any) => x.code === '49999' && x.usd === 15), 'and it is listed as needing an account');
+  const revenue = salesE.lines.filter((l: any) => l.code.startsWith('4')).reduce((a: number, l: any) => a + l.creditUsd - l.debitUsd, 0);
+  assert(Math.abs(revenue - 87.75) < 0.001, 'sales booked equal the money taken ($87.75)');
+  const out = bd.entries.filter((e: any) => e.key !== 'sales');
+  assert(out.some((e: any) => e.lines.some((l: any) => l.code === '61400' && l.debitUsd === 15) && e.lines.some((l: any) => l.code === '39007')), 'the cleaning bill the owner paid: cleaning expense, paid by the owner');
+  assert(out.some((e: any) => e.lines.some((l: any) => l.code === '50000' && l.debitUsd === 20 && l.debitKhr === 8000) && e.lines.some((l: any) => l.code === '10105' && l.creditKhr === 8000)), 'the market run from the till: stock cost, dollars and riel out of the drawer');
+  assert(bd.notBooked.length === 1 && bd.notBooked[0].usd === 1.25, 'tips to staff are not booked as an expense');
+
+  const badAcct = await request(app).post('/api/office/books/settings?date=2026-12-05').set('Authorization', ownerAuth).send({ groups: { [mystery]: '61400' } });
+  assert(badAcct.status === 400, 'a menu group can only go to a sales account');
+  const setIt = await request(app).post('/api/office/books/settings?date=2026-12-05').set('Authorization', ownerAuth).send({ groups: { [mystery]: '40100' }, kinds: { till_other: '61800' } });
+  const salesAfter = setIt.body.day.entries.find((e: any) => e.key === 'sales');
+  assert(setIt.status === 200 && salesAfter.lines.find((l: any) => l.code === '40100').creditUsd === 43 && !salesAfter.lines.some((l: any) => l.code === '49999'), 'once the owner picks food sales, it moves there');
+  assert(setIt.body.day.entries.some((e: any) => e.lines.some((l: any) => l.code === '61800' && l.debitUsd === 3)), 'and the gas pay-out goes to transport once chosen');
+  const vat = await request(app).post('/api/office/books/settings?date=2026-12-05').set('Authorization', ownerAuth).send({ vat: 'included' });
+  const vs = vat.body.day.entries.find((e: any) => e.key === 'sales');
+  const vatLine = vs.lines.find((l: any) => l.code === '23300');
+  assert(vat.body.day.checks.balancedUsd && vatLine && Math.abs(vatLine.creditUsd - 87.75 / 11) < 0.011, 'with VAT included in prices, 1/11 of sales is VAT owed, and it still balances');
+  await request(app).post('/api/office/books/settings').set('Authorization', ownerAuth).send({ vat: 'none' });
+  const month = await request(app).get('/api/office/books/month?date=2026-12-05').set('Authorization', ownerAuth);
+  assert(month.status === 200 && month.body.balanced && month.body.from === '2026-12-01', 'the month adds up the days and balances');
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
 }
