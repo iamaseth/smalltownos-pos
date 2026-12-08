@@ -51,7 +51,7 @@ type WeekState = 'done' | 'to_check' | 'waiting' | 'empty' | 'future';
 interface WeekDay { date: string; sales: number; cash: number; card: number; qr: number; tickets: number; problems: number; explained: number; waiting: number; state: WeekState }
 interface Week { start: string; end: string; today: string; days: WeekDay[] }
 
-interface Envelope { sessionId: number; cashier: string; date: string; closedAt: string | null; usdCents: number; khrRiel: number }
+interface Envelope { sessionId: number; cashier: string; date: string; part?: 'morning' | 'night'; closedAt: string | null; usdCents: number; khrRiel: number }
 interface Deposit {
   id: number; bank: 'ABA' | 'ACLEDA'; on: string; usdCents: number; khrRiel: number; expectedUsdCents: number; expectedKhrRiel: number;
   note: string | null; by: string; at: string; shifts: { sessionId: number; cashier: string; date: string; usdCents: number; khrRiel: number }[];
@@ -169,6 +169,8 @@ const COPY = {
   bankedShort: (on: string) => `Banked ${on}`,
   beforeOffice: 'Banked before Office',
   dp: {
+    morning: 'Morning',
+    night: 'Night',
     inSafe: 'Envelopes in the safe',
     none: 'No envelopes waiting. Every closed shift has been banked.',
     selectAll: 'Tick all',
@@ -662,6 +664,7 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
               <label className={`flex cursor-pointer items-center gap-3 px-3 py-2.5 ${ticked.includes(e.sessionId) ? 'bg-emerald-50' : 'hover:bg-neutral-50'}`}>
                 <input type="checkbox" checked={ticked.includes(e.sessionId)} onChange={() => toggle(e.sessionId)} className="size-5" />
                 <span className="w-24 font-semibold">{dayLabel(e.date)}</span>
+                <span className="w-16 font-semibold">{e.part === 'night' ? COPY.dp.night : COPY.dp.morning}</span>
                 <span className="capitalize text-neutral-700">{e.cashier}</span>
                 <span className="ml-auto text-lg font-black tabular-nums">{both(e.usdCents, e.khrRiel)}</span>
               </label>

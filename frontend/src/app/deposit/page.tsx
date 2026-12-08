@@ -12,7 +12,7 @@ import api from '@/lib/api';
 import { shrinkPhoto } from '@/lib/receipt-photo';
 import { Btn, Card, Label, Phone, Segment, errorText, inputClass } from '@/components/purchasing/common';
 
-interface Envelope { sessionId: number; cashier: string; date: string; closedAt: string | null; usdCents: number; khrRiel: number }
+interface Envelope { sessionId: number; cashier: string; date: string; part: 'morning' | 'night'; closedAt: string | null; usdCents: number; khrRiel: number }
 interface Recent { id: number; bank: 'ABA' | 'ACLEDA'; on: string; usdCents: number; khrRiel: number; note: string | null; by: string; shifts: { sessionId: number }[] }
 interface Page { inSafe: Envelope[]; today: string; start: string | null; recent: Recent[] }
 
@@ -22,6 +22,9 @@ const COPY = {
   noAccess: 'Bank deposits are not turned on for you. Ask the owner.',
   backToPos: 'Back to the POS',
   pos: 'POS',
+  morning: 'Morning',
+  night: 'Night',
+  closedBy: (name: string) => `${name}'s shift`,
   loading: 'Loading…',
   envelopes: 'Which envelopes went to the bank?',
   noEnvelopes: 'No envelopes in the safe.',
@@ -138,7 +141,7 @@ export default function DepositApp() {
           <button key={e.sessionId} type="button" onClick={() => toggle(e.sessionId)} aria-pressed={on2}
             className={`flex w-full items-center gap-3 rounded-2xl border-2 px-3 py-3 text-left ${on2 ? 'border-emerald-600 bg-emerald-50' : 'border-transparent bg-white'}`}>
             <span className={`flex size-7 shrink-0 items-center justify-center rounded-md border-2 ${on2 ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-neutral-300'}`}>{on2 && <Check className="size-5" />}</span>
-            <span className="min-w-0 flex-1"><b>{dayText(e.date)}</b> · {e.cashier}</span>
+            <span className="min-w-0 flex-1"><b>{dayText(e.date)} · {e.part === 'morning' ? COPY.morning : COPY.night}</b><span className="block text-sm capitalize text-neutral-600">{COPY.closedBy(e.cashier)}</span></span>
             <span className="font-bold tabular-nums">{both(e.usdCents, e.khrRiel)}</span>
           </button>
         );
