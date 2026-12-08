@@ -15,7 +15,7 @@ import { resolveRegionalSnapshot } from '../countries';
 import { createSupply, getSupply, type SupplyRecord } from './supplies';
 import { convertQuantity, isSupplyUnit, roundQuantity } from './units';
 import { photoUrl, photoVersions } from './item-photos';
-import { createPurchaseOrder, MARKET_VENDOR_NAME, PurchasingError, rememberWord, suggestFromSales } from './purchasing';
+import { createPurchaseOrder, markOrdered, MARKET_VENDOR_NAME, PurchasingError, rememberWord, suggestFromSales } from './purchasing';
 import { namesLookAlike, normalizeName } from '../../shared/purchasing';
 
 type Db = ReturnType<typeof getDatabase>;
@@ -433,7 +433,11 @@ export function sendList(db: Db, actorUserId: string) {
         note: `List ${date}`,
         lines: [...merged.values()],
       }, actorUserId);
-      if (key === MARKET) db.prepare('UPDATE purchase_orders SET vendor_name = ? WHERE id = ?').run(MARKET_VENDOR_NAME, order.id);
+      if (key === MARKET) {
+        // The Market list goes straight to the buyer's phone (no supplier to send it to).
+        db.prepare('UPDATE purchase_orders SET vendor_name = ? WHERE id = ?').run(MARKET_VENDOR_NAME, order.id);
+        markOrdered(db, order.id, 'other');
+      }
       const at = now();
       for (const line of group) mark.run(order.id, actorUserId, at, line.id);
       made.push({ id: order.id, number: order.number, vendor_name: key === MARKET ? MARKET_VENDOR_NAME : group[0].vendor_name, items: merged.size });
