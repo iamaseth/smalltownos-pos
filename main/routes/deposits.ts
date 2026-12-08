@@ -59,7 +59,7 @@ router.post('/', (req: Request, res: Response) => {
     const went = typeof body.wentBy === 'string' ? body.wentBy.trim().slice(0, 40) : '';
     const note = typeof body.note === 'string' ? body.note.trim().slice(0, 300) : '';
     const fullNote = [went ? `Went to the bank: ${went}` : '', note].filter(Boolean).join(' · ') || null;
-    saveDeposit({ bank: body.bank, on: body.on, usdCents: body.usdCents, khrRiel: body.khrRiel, sessionIds: body.sessionIds, photo: body.photo, note: fullNote }, who(req));
+    saveDeposit({ bank: body.bank, on: body.on, usdCents: body.usdCents, khrRiel: body.khrRiel, sessionIds: body.sessionIds, photo: body.photo, receipts: body.receipts, note: fullNote }, who(req));
     res.json(staffPage());
   } catch (error) {
     fail(res, error);

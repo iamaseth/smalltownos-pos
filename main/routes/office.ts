@@ -161,7 +161,8 @@ router.get('/deposits/:id/receipt', (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) throw new OfficeError(400, 'bad_id', 'Choose a deposit.');
-    sendReceipt(res, receiptPhoto(id));
+    const index = Number(req.query.i ?? 0);
+    sendReceipt(res, receiptPhoto(id, Number.isInteger(index) && index >= 0 && index < 10 ? index : 0));
   } catch (error) {
     fail(res, error);
   }

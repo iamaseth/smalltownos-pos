@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16A06A"/>
+      <stop offset="1" stop-color="#0A6340"/>
+    </linearGradient>
+    <clipPath id="above"><rect x="0" y="0" width="512" height="352"/></clipPath>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <!-- arrow: into the bank -->
+  <path d="M256 150 l-38 -40 h22 v-36 h32 v36 h22 z" fill="#FFFFFF" opacity="0.95"/>
+  <!-- envelope, its bottom going into the slot -->
+  <g clip-path="url(#above)">
+    <rect x="132" y="176" width="248" height="200" rx="20" fill="#FFFFFF"/>
+    <path d="M132 196 L256 282 L380 196" fill="none" stroke="#0A6340" stroke-width="14" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="256" cy="318" r="30" fill="#F4C430"/>
+    <text x="256" y="331" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="900" font-size="38" fill="#0A6340">$</text>
+  </g>
+  <!-- bank slot -->
+  <rect x="112" y="350" width="288" height="26" rx="13" fill="#053A25"/>
+  <rect x="152" y="396" width="208" height="14" rx="7" fill="#FFFFFF" opacity="0.35"/>
+  <!-- BackStreet mark -->
+  <g transform="translate(318 132)">
+    <rect width="86" height="86" rx="20" fill="#3248FF" stroke="#FFFFFF" stroke-width="6"/>
+    <path transform="translate(4 4) scale(1.22)" d="M18 12h18c10 0 16 5 16 13 0 5-3 9-8 11 6 2 9 6 9 12 0 9-7 14-18 14H18V12zm12 10v10h6c3 0 5-2 5-5s-2-5-5-5h-6zm0 20v10h7c4 0 6-2 6-5s-2-5-6-5h-7z" fill="#fff"/>
+  </g>
+</svg>

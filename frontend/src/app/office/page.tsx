@@ -55,6 +55,7 @@ interface Envelope { sessionId: number; cashier: string; date: string; part?: 'm
 interface Deposit {
   id: number; bank: 'ABA' | 'ACLEDA'; on: string; usdCents: number; khrRiel: number; expectedUsdCents: number; expectedKhrRiel: number;
   note: string | null; by: string; at: string; shifts: { sessionId: number; cashier: string; date: string; usdCents: number; khrRiel: number }[];
+  receipts?: { index: number; usdCents: number; khrRiel: number }[];
 }
 interface Suggestion { from: string; to: string; salesCents: number; expectedCents: number; diffCents: number; matches: boolean }
 interface CardPayout {
@@ -63,7 +64,7 @@ interface CardPayout {
   suggestion?: Suggestion | null;
 }
 interface CardPage { feePercent: number; senders: string[]; payouts: CardPayout[]; waiting: { date: string; salesCents: number }[]; today: string }
-interface DepositsPage { inSafe: Envelope[]; deposits: Deposit[]; today: string; start: string | null }
+interface DepositsPage { inSafe: Envelope[]; deposits: Deposit[]; today: string; start: string | null; rate?: number }
 
 /* ── Words (kept together so they are easy to translate later) ─────────── */
 
@@ -284,6 +285,7 @@ const COPY = {
     noneYet: 'No deposits yet.',
     shifts: (n: number) => `${n} envelope${n === 1 ? '' : 's'}`,
     receipt: 'Receipt',
+    receiptN: (n: number) => `Receipt ${n}`,
     undo: 'Undo',
     photoFailed: 'Could not read that photo. Try another.',
     envelopes: (list: string) => `Envelopes: ${list}`,
@@ -710,8 +712,8 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
       .catch((x) => setErr(errorText(x)))
       .finally(() => setBusy(false));
   };
-  const openReceipt = (id: number) => {
-    api.get(`/office/deposits/${id}/receipt`, { responseType: 'blob' })
+  const openReceipt = (id: number, index = 0) => {
+    api.get(`/office/deposits/${id}/receipt`, { params: { i: index }, responseType: 'blob' })
       .then(({ data }) => {
         const reader = new FileReader();
         reader.onload = () => setShown(String(reader.result));
@@ -821,19 +823,25 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
         {page.deposits.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.dp.noneYet}</p>}
         <ul className="divide-y divide-neutral-100">
           {page.deposits.map((d) => {
-            const dd = d.usdCents - d.expectedUsdCents;
+            // Dollars and riel together (the receipt may split them differently from the envelopes).
+            const rate = page.rate || 4000;
+            const dd = Math.round((d.usdCents + (d.khrRiel / rate) * 100) - (d.expectedUsdCents + (d.expectedKhrRiel / rate) * 100));
             return (
               <li key={d.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2.5">
                 <span className="w-24 font-semibold">{dayLabel(d.on)}</span>
                 <span className="font-bold">{d.bank}</span>
                 <span className="text-lg font-black tabular-nums">{both(d.usdCents, d.khrRiel)}</span>
-                <span className={`text-sm font-semibold ${dd === 0 ? 'text-emerald-700' : 'text-red-700'}`}>
-                  {dd === 0 ? COPY.dp.matches : dd < 0 ? COPY.dp.less(usd(-dd / 100)) : COPY.dp.more(usd(dd / 100))}
+                <span className={`text-sm font-semibold ${Math.abs(dd) < 50 ? 'text-emerald-700' : 'text-red-700'}`}>
+                  {Math.abs(dd) < 50 ? COPY.dp.matches : dd < 0 ? COPY.dp.less(usd(-dd / 100)) : COPY.dp.more(usd(dd / 100))}
                 </span>
                 <span className="text-sm text-neutral-600">{COPY.dp.envelopes(d.shifts.map((x) => `${dayLabel(x.date)} ${x.cashier}`).join(', '))}</span>
                 {d.note && <span className="text-sm text-neutral-700">{COPY.quoted(d.note)}</span>}
                 <span className="ml-auto flex gap-2">
-                  <button type="button" onClick={() => openReceipt(d.id)} className="rounded-md border border-neutral-300 px-2 py-0.5 text-sm font-semibold">{COPY.dp.receipt}</button>
+                  {(d.receipts && d.receipts.length > 1 ? d.receipts : [{ index: 0 }]).map((r) => (
+                    <button key={r.index} type="button" onClick={() => openReceipt(d.id, r.index)} className="rounded-md border border-neutral-300 px-2 py-0.5 text-sm font-semibold">
+                      {d.receipts && d.receipts.length > 1 ? COPY.dp.receiptN(r.index + 1) : COPY.dp.receipt}
+                    </button>
+                  ))}
                   <button type="button" disabled={busy} onClick={() => undo(d.id)} className="rounded-md px-2 py-0.5 text-sm font-semibold text-neutral-600 underline disabled:opacity-40">{COPY.dp.undo}</button>
                 </span>
               </li>

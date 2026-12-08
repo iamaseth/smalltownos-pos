@@ -68,8 +68,12 @@ export function bankReconciliation(from: string, to: string, db: Db = getDatabas
   const lines: BankRecLine[] = [];
 
   // Cash deposits recorded in Office at ACLEDA, to recognise the bank line they made.
-  const cashDeposits = db.prepare(`SELECT id, deposited_on, usd_cents, khr_riel FROM office_deposits WHERE undone_at IS NULL AND bank = 'ACLEDA'`)
-    .all() as { id: number; deposited_on: string; usd_cents: number; khr_riel: number }[];
+  // One bank line per receipt: a deposit made in parts shows up as several bank lines.
+  const cashDeposits = db.prepare(`
+    SELECT COALESCE(r.id, -d.id) AS id, d.deposited_on, COALESCE(r.usd_cents, d.usd_cents) AS usd_cents, COALESCE(r.khr_riel, d.khr_riel) AS khr_riel
+    FROM office_deposits d LEFT JOIN office_deposit_receipts r ON r.deposit_id = d.id
+    WHERE d.undone_at IS NULL AND d.bank = 'ACLEDA'
+  `).all() as { id: number; deposited_on: string; usd_cents: number; khr_riel: number }[];
   const usedCash = new Set<number>();
 
   const explainedByDate = new Map<string, ReturnType<typeof explanationsFor>>();
