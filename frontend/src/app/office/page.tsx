@@ -1220,7 +1220,7 @@ function PlView({ data }: { data: PlData }) {
   const sales = sec('sales');
   const cost = sec('cost');
   const uncategorized = data.sections.some((x) => x.lines.some((l) => l.code === '49999' || l.code === '69999'));
-  const row = 'grid grid-cols-[4rem_1fr_3.5rem_10rem] gap-x-3 px-3 py-0.5';
+  const row = 'grid grid-cols-[4rem_1fr_3.5rem_13rem] gap-x-3 px-3 py-0.5';
   const block = (k: PlData['sections'][number]['key'], title: string) => {
     const x = sec(k);
     if (!x || (x.lines.length === 0 && k !== 'cost')) return null;
