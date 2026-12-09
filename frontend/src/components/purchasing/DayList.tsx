@@ -13,6 +13,7 @@ import { Btn, Card, ItemSearch, Label, Phone, VendorPicker, bigName, errorText, 
 import { MicCard, heardName, useHeard } from './Voice';
 import { PhotoThumb } from './ItemPhoto';
 import { Arriving, DoorCheck, type ArrivingOrder } from './Door';
+import { Count, OnHand } from './Count';
 
 type Area = 'kitchen' | 'bar';
 
@@ -150,6 +151,7 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   const [adding, setAdding] = useState(false);
   const [door, setDoor] = useState<ArrivingOrder | null>(null);
   const [doorKey, setDoorKey] = useState(0);
+  const [barTab, setBarTab] = useState<'list' | 'onhand' | 'count'>('list');
   const voice = useHeard(true, [], { ai: Boolean(me.ai) });
 
   const load = useCallback(() => {
@@ -195,6 +197,25 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
       .catch((error) => toast.error(errorText(error, 'Could not save')));
   };
 
+  const headSub = `${me.name ? `${me.name} · ` : ''}${lang === 'en' ? AREA[data.area].en : `${AREA[data.area].km} · ${AREA[data.area].en}`}`;
+  // Bar: To order (this list) · On hand · Count.
+  const barTabs = data.area === 'bar' ? (
+    <div className="grid grid-cols-3 gap-1 rounded-2xl bg-neutral-200 p-1">
+      {([['list', tr(lang, 'ត្រូវទិញ', 'To order')], ['onhand', tr(lang, 'មានក្នុងស្តុក', 'On hand')], ['count', tr(lang, 'រាប់', 'Count')]] as const).map(([v, label]) => (
+        <button key={v} type="button" onClick={() => setBarTab(v)}
+          className={`min-h-11 rounded-xl text-sm font-semibold ${barTab === v ? 'bg-white shadow-sm' : 'text-neutral-600'}`}>{label}</button>
+      ))}
+    </div>
+  ) : null;
+  if (data.area === 'bar' && barTab !== 'list') {
+    return (
+      <Phone title={lang === 'en' ? 'Bar' : 'បារ'} sub={headSub} onBack={onBack} right={right}>
+        {barTabs}
+        {barTab === 'onhand' ? <OnHand area="bar" lang={lang} /> : <Count area="bar" lang={lang} />}
+      </Phone>
+    );
+  }
+
   const open = data.lines.filter((l) => !l.sent);
   const sent = data.lines.filter((l) => l.sent);
   // Grouped by vendor (name small, just to separate them); new words last.
@@ -210,6 +231,7 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
       footer={data.done_at
         ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-50 text-base font-semibold text-emerald-800"><Check className="size-5" /> {tr(lang, 'រួចរាល់', 'Done')} {timeText(data.done_at)}</div>
         : <Btn tone="black" className="w-full text-lg" onClick={done}>{tr(lang, 'រួចរាល់', 'Done')}</Btn>}>
+      {barTabs}
       <Arriving key={doorKey} onOpen={setDoor} lang={lang} />
       <div className="rounded-2xl bg-white px-4">
         {open.length === 0 && <p className="py-4 text-neutral-500">{tr(lang, 'មិនមានអ្វីទេ', 'Nothing yet. Tap the mic.')}</p>}
