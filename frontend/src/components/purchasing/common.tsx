@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import axios from 'axios';
 import { Camera, Check, ChevronLeft, Minus, Plus, Search, Send } from 'lucide-react';
 import api from '@/lib/api';
+import { shrinkPhoto } from '@/lib/receipt-photo';
 import { guessCurrency, namesLookAlike, parseAmountMinor, type PurchaseCurrency } from '@shared/purchasing';
 
 /* ── types ────────────────────────────────────────────────────────────── */
@@ -47,6 +48,9 @@ export function LangButton({ lang, onChange }: { lang: Lang | undefined; onChang
 
 export function errorText(error: unknown, fallback: string): string {
   if (axios.isAxiosError(error) && typeof error.response?.data?.error === 'string') return error.response.data.error;
+  // No answer at all: the phone has no internet. Nothing typed is lost.
+  if (axios.isAxiosError(error) && !error.response) return NO_INTERNET;
+  if (error instanceof Error && error.message === NO_INTERNET) return NO_INTERNET;
   return fallback;
 }
 
@@ -224,44 +228,77 @@ export function PaidWith({ value, onChange, till }: { value: 'till' | 'other'; o
 
 /* ── photos ───────────────────────────────────────────────────────────── */
 
-function shrink(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
-      const ctx = canvas.getContext('2d');
-      URL.revokeObjectURL(url);
-      if (!ctx) { reject(new Error('no canvas')); return; }
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      resolve(canvas.toDataURL('image/jpeg', 0.8));
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad image')); };
-    img.src = url;
-  });
+export interface Photo { key: string; media_id: number | null; kind: 'items' | 'receipt'; preview: string }
+export interface PhotoSlot { kind: 'items' | 'receipt'; label: string; icon?: 'camera' | 'telegram'; camera?: boolean }
+type SetPhotos = React.Dispatch<React.SetStateAction<Photo[]>>;
+
+// One upload per photo, even if the background retry and Save ask at the same time.
+const sending = new Map<string, Promise<number>>();
+function upload(photo: Photo): Promise<number> {
+  const running = sending.get(photo.key);
+  if (running) return running;
+  const job = api.post('/purchasing/photos', { data: photo.preview })
+    .then((res) => Number(res.data.media.id))
+    .finally(() => sending.delete(photo.key));
+  sending.set(photo.key, job);
+  return job;
 }
 
-export interface Photo { media_id: number; kind: 'items' | 'receipt'; preview: string }
-export interface PhotoSlot { kind: 'items' | 'receipt'; label: string; icon?: 'camera' | 'telegram'; camera?: boolean }
+let photoSeq = 0;
+const newPhotoKey = () => `photo-${(photoSeq += 1)}-${Date.now()}`;
 
-/** Dashed photo boxes. A slot with camera=false picks from the gallery (e.g. a bill sent in the Telegram group). */
-export function PhotoBoxes({ photos, onChange, slots }: { photos: Photo[]; onChange: (next: Photo[]) => void; slots: PhotoSlot[] }) {
-  const [busy, setBusy] = useState<number | null>(null);
+export const NO_INTERNET = 'No internet. Everything is kept here: tap Save again when you are back online.';
+
+/** Before saving: send any photo still waiting. Throws NO_INTERNET if one cannot go yet. */
+export async function photosForSave(photos: Photo[], setPhotos: SetPhotos): Promise<Array<{ media_id: number; kind: Photo['kind'] }>> {
+  const out: Array<{ media_id: number; kind: Photo['kind'] }> = [];
+  for (const p of photos) {
+    let id = p.media_id;
+    if (id === null) {
+      try { id = await upload(p); } catch { throw new Error(NO_INTERNET); }
+      const done = id;
+      setPhotos((all) => all.map((x) => (x.key === p.key ? { ...x, media_id: done } : x)));
+    }
+    out.push({ media_id: id, kind: p.kind });
+  }
+  return out;
+}
+
+/**
+ * Dashed photo boxes. The photo is kept on the phone at once and sent in the background;
+ * with no internet it waits and is sent when the connection comes back.
+ * A slot with camera=false picks from the gallery (e.g. a bill sent in the Telegram group).
+ */
+export function PhotoBoxes({ photos, onChange, slots }: { photos: Photo[]; onChange: SetPhotos; slots: PhotoSlot[] }) {
   const inputs = useRef<Array<HTMLInputElement | null>>([]);
+  const [busy, setBusy] = useState(false);
+  const send = (p: Photo) => {
+    upload(p)
+      .then((id) => onChange((all) => all.map((x) => (x.key === p.key ? { ...x, media_id: id } : x))))
+      .catch(() => undefined); // stays waiting; tried again below
+  };
+  const waiting = photos.filter((p) => p.media_id === null);
+  const waitingKey = waiting.map((p) => p.key).join(',');
+  useEffect(() => {
+    if (!waitingKey) return undefined;
+    const again = () => { photos.filter((p) => p.media_id === null).forEach(send); };
+    window.addEventListener('online', again);
+    const timer = window.setInterval(again, 15000);
+    return () => { window.removeEventListener('online', again); window.clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waitingKey]);
   const take = async (index: number, file: File | undefined) => {
     if (!file) return;
-    setBusy(index);
+    setBusy(true);
     try {
-      const data = await shrink(file);
-      const res = await api.post('/purchasing/photos', { data });
-      onChange([...photos, { media_id: res.data.media.id, kind: slots[index].kind, preview: data }]);
-    } catch (error) {
-      toast.error(errorText(error, 'Photo did not upload. Try again.'));
+      const preview = await shrinkPhoto(file);
+      const photo: Photo = { key: newPhotoKey(), media_id: null, kind: slots[index].kind, preview };
+      onChange((all) => [...all, photo]);
+      send(photo);
+    } catch {
+      toast.error('The photo could not be read. Take it again.');
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
   return (
@@ -271,24 +308,26 @@ export function PhotoBoxes({ photos, onChange, slots }: { photos: Photo[]; onCha
           <div key={slot.label}>
             <input ref={(el) => { inputs.current[i] = el; }} type="file" accept="image/*" {...(slot.camera === false ? {} : { capture: 'environment' as const })} className="hidden"
               onChange={(e) => { void take(i, e.target.files?.[0]); e.target.value = ''; }} />
-            <button type="button" disabled={busy !== null} onClick={() => inputs.current[i]?.click()}
+            <button type="button" disabled={busy} onClick={() => inputs.current[i]?.click()}
               className="flex min-h-20 w-full flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed border-neutral-300 bg-white px-2 text-sm font-semibold disabled:opacity-50">
               {slot.icon === 'telegram' ? <Send className="size-5" /> : <Camera className="size-5" />}
-              {busy === i ? 'Uploading…' : slot.label}
+              {slot.label}
             </button>
           </div>
         ))}
       </div>
       {photos.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {photos.map((p, i) => (
-            <button key={p.media_id} type="button" onClick={() => onChange(photos.filter((_, k) => k !== i))} className="relative" aria-label="Remove photo">
-              <img src={p.preview} alt={p.kind === 'receipt' ? 'Receipt' : 'Items'} className="h-16 w-16 rounded-xl border object-cover" />
+          {photos.map((p) => (
+            <button key={p.key} type="button" onClick={() => onChange((all) => all.filter((x) => x.key !== p.key))} className="relative" aria-label="Remove photo">
+              <img src={p.preview} alt={p.kind === 'receipt' ? 'Receipt' : 'Items'} className={`h-16 w-16 rounded-xl border object-cover ${p.media_id === null ? 'opacity-60' : ''}`} />
               <span className="absolute -right-1 -top-1 rounded-full bg-black/70 px-1.5 text-xs text-white">×</span>
+              {p.media_id === null && <span className="absolute inset-x-0 bottom-0 rounded-b-xl bg-amber-500 text-[10px] font-bold text-white">…</span>}
             </button>
           ))}
         </div>
       )}
+      {waiting.length > 0 && <p className="px-1 text-xs text-amber-800">Photo kept on this phone. It sends by itself when there is internet.</p>}
     </div>
   );
 }

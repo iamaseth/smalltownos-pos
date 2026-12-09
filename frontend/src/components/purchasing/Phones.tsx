@@ -58,7 +58,7 @@ export function PhonesScreen({ onBack }: { onBack: () => void }) {
             <Btn onClick={() => { navigator.clipboard?.writeText(made.link).then(() => setCopied(true)).catch(() => undefined); }}>{copied ? 'Copied' : 'Copy link'}</Btn>
             <Btn onClick={() => setMade(null)}>Close</Btn>
           </div>
-          <p className="text-sm text-neutral-700">On the phone: scan, follow the steps, then {made.name ? 'their PIN' : 'tap a name and type that PIN'}.</p>
+          <p className="text-sm text-neutral-700">On the phone: scan, follow the steps, then {made.name ? 'their PIN' : 'each person types their own PIN'}.</p>
         </Card>
       )}
 
