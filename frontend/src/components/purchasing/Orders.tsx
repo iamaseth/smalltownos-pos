@@ -717,7 +717,7 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
 
       <InvoiceList orderId={order.id} invoices={invoices} number={order.vendor_invoice_number} />
       <Label>{T('វិក្កយបត្រ', 'The bill')}</Label>
-      <PhotoBoxes photos={photos} onChange={setPhotos} slots={[{ kind: 'receipt', label: T('ថតរូប', 'Take photo') }, { kind: 'receipt', label: T('ពីក្រុម Telegram', 'From Telegram group'), icon: 'telegram', camera: false }]} />
+      <PhotoBoxes photos={photos} onChange={setPhotos} slots={[{ kind: 'receipt', label: T('ថតរូប', 'Take photo') }, { kind: 'receipt', label: T('ផ្ទុកឡើង', 'Upload'), icon: 'upload', camera: false }]} />
       <Label>{T('បង់', 'Pay')}</Label>
       {doorPaid ? (
         <Card tone="green"><p className="font-semibold">{T('បានបង់ពីថតប្រាក់', 'Paid from the till')}: {totalsText(doorPaid.usd_cents, doorPaid.khr_riel)}</p><p className="text-sm">{doorPaid.by_name ? `${T('អ្នកគិតលុយ', 'Cashier')} ${doorPaid.by_name}` : ''} · {timeText(doorPaid.paid_at)}</p></Card>
