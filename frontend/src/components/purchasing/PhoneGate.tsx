@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { setRegisterSessionToken } from '@/lib/api';
-import { Btn, Card, Phone, inputClass } from './common';
+import { Btn, Card, Phone, Two, inputClass } from './common';
 
 const TOKEN_KEY = 'backstreet.buyPhone';
 const SESSION_FLAG = 'backstreet.buySession';
@@ -130,17 +130,17 @@ export function PhoneGate({ children }: { children: (phone: PhoneMode | null) =>
   }, [toPin]);
 
   if (stage === 'open') return <>{children(device() ? { shared, onLock: lockNow } : null)}</>;
-  if (stage === 'loading') return <Phone title="Purchasing"><p className="text-neutral-500">…</p></Phone>;
+  if (stage === 'loading') return <Phone title="ទិញ · Purchasing"><p className="text-neutral-500">…</p></Phone>;
 
   if (stage === 'login') {
     return (
-      <Phone title="Purchasing" sub="ទិញ · this phone is not set up">
+      <Phone title="ទិញ · Purchasing" sub="ទូរស័ព្ទនេះមិនទាន់រៀបចំ · this phone is not set up">
         <Card className="space-y-2">
-          <p className="text-lg font-bold">Ask the owner to approve this phone</p>
-          <p className="text-base">They show you a QR code. Scan it with the camera and follow the steps.</p>
+          <p className="text-lg font-bold"><Two km="សុំម្ចាស់ឱ្យអនុញ្ញាតទូរស័ព្ទនេះ" en="Ask the owner to approve this phone" /></p>
+          <p className="text-base"><Two km="គាត់បង្ហាញកូដ QR។ ស្កេនវាដោយកាមេរ៉ា ហើយធ្វើតាមជំហាន។" en="They show you a QR code. Scan it with the camera and follow the steps." /></p>
         </Card>
-        <Btn className="w-full" onClick={() => setStage('setup')}>I have a code</Btn>
-        <Link href="/auth/login" className="block py-3 text-center text-sm underline">Owner or manager: sign in</Link>
+        <Btn className="w-full" onClick={() => setStage('setup')}>ខ្ញុំមានកូដ · I have a code</Btn>
+        <Link href="/auth/login" className="block py-3 text-center text-sm underline">ម្ចាស់ ឬអ្នកគ្រប់គ្រង៖ ចូល · Owner or manager: sign in</Link>
       </Phone>
     );
   }
@@ -148,50 +148,50 @@ export function PhoneGate({ children }: { children: (phone: PhoneMode | null) =>
   if (stage === 'setup') {
     const form = (
       <>
-        <label className="block space-y-1"><span className="px-1 text-sm font-semibold text-neutral-700">Code from the owner</span>
+        <label className="block space-y-1"><span className="px-1 text-sm font-semibold text-neutral-700">កូដពីម្ចាស់ · Code from the owner</span>
           <input value={code} onChange={(x) => setCode(x.target.value.toUpperCase())} placeholder="ABCD-EFGH" autoCapitalize="characters" className={`${inputClass} text-center text-2xl font-bold tracking-widest`} />
         </label>
-        <label className="block space-y-1"><span className="px-1 text-sm font-semibold text-neutral-700">Name for this phone (optional)</span>
+        <label className="block space-y-1"><span className="px-1 text-sm font-semibold text-neutral-700">ឈ្មោះទូរស័ព្ទនេះ (បើចង់) · Name for this phone (optional)</span>
           <input value={label} maxLength={40} onChange={(x) => setLabel(x.target.value)} placeholder="e.g. Kitchen phone" className={inputClass} />
         </label>
-        <Btn tone="green" className="w-full" disabled={busy || code.replace(/[^A-Za-z0-9]/g, '').length !== 8} onClick={connect}>{busy ? 'Saving…' : 'Set up this phone'}</Btn>
+        <Btn tone="green" className="w-full" disabled={busy || code.replace(/[^A-Za-z0-9]/g, '').length !== 8} onClick={connect}>{busy ? 'កំពុងរក្សាទុក… · Saving…' : 'រៀបចំទូរស័ព្ទនេះ · Set up this phone'}</Btn>
       </>
     );
     // iPhone: the home-screen app does not share Safari's storage: install first, type the code inside it.
     if (!installed && ios && !browserAnyway) {
       return (
-        <Phone title="Purchasing" sub="First time on this phone">
+        <Phone title="ទិញ · Purchasing" sub="លើកដំបូងលើទូរស័ព្ទនេះ · First time on this phone">
           {msg && <Card tone="red"><p className="font-semibold">{msg}</p></Card>}
           {code && (
             <Card tone="green">
-              <p className="text-sm font-semibold">Your code</p>
+              <p className="text-sm font-semibold">កូដរបស់អ្នក · Your code</p>
               <p className="text-3xl font-black tracking-widest">{code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code}</p>
-              <p className="text-sm">Remember it: you type it in the app in step 4.</p>
+              <p className="text-sm"><Two km="ចាំវា៖ អ្នកវាយវាក្នុងកម្មវិធីនៅជំហានទី៤។" en="Remember it: you type it in the app in step 4." /></p>
             </Card>
           )}
           <Card>
-            <p className="text-lg font-bold">Put the app on your home screen first</p>
+            <p className="text-lg font-bold"><Two km="ដាក់កម្មវិធីលើអេក្រង់ដើមជាមុន" en="Put the app on your home screen first" /></p>
             <ol className="mt-2 list-decimal space-y-2 pl-5 text-base">
-              <li>Tap Share at the bottom of Safari (the square with an arrow up).</li>
-              <li>Scroll down and tap “Add to Home Screen”, then “Add”.</li>
-              <li>Close Safari and open “Purchasing” from your home screen.</li>
-              <li>Type your code there, then your PIN.</li>
+              <li><Two km="ចុច Share នៅខាងក្រោម Safari (ការ៉េមានព្រួញឡើងលើ)។" en="Tap Share at the bottom of Safari (the square with an arrow up)." /></li>
+              <li><Two km="រំកិលចុះក្រោម ហើយចុច “Add to Home Screen” បន្ទាប់មក “Add”។" en="Scroll down and tap “Add to Home Screen”, then “Add”." /></li>
+              <li><Two km="បិទ Safari ហើយបើក “Purchasing” ពីអេក្រង់ដើម។" en="Close Safari and open “Purchasing” from your home screen." /></li>
+              <li><Two km="វាយកូដរបស់អ្នកនៅទីនោះ បន្ទាប់មកលេខសម្ងាត់។" en="Type your code there, then your PIN." /></li>
             </ol>
           </Card>
-          <button type="button" onClick={() => setBrowserAnyway(true)} className="block w-full text-center text-sm text-neutral-600 underline">I cannot add it to the home screen — set up in this browser</button>
+          <button type="button" onClick={() => setBrowserAnyway(true)} className="block w-full text-center text-sm text-neutral-600 underline">ដាក់លើអេក្រង់ដើមមិនបាន · I cannot add it to the home screen — set up in this browser</button>
         </Phone>
       );
     }
     return (
-      <Phone title="Purchasing" sub={installed ? 'Set up this phone once' : 'First time on this phone'}>
+      <Phone title="ទិញ · Purchasing" sub={installed ? 'រៀបចំទូរស័ព្ទនេះម្តង · Set up this phone once' : 'លើកដំបូងលើទូរស័ព្ទនេះ · First time on this phone'}>
         {msg && <Card tone="red"><p className="font-semibold">{msg}</p></Card>}
         {!installed && !ios && (
           <Card>
-            <p className="text-lg font-bold">Save it on your phone like an app</p>
+            <p className="text-lg font-bold"><Two km="រក្សាទុកលើទូរស័ព្ទដូចកម្មវិធី" en="Save it on your phone like an app" /></p>
             {installPrompt
-              ? <Btn tone="black" className="mt-2 w-full" onClick={() => { installPrompt.prompt(); setInstallPrompt(null); }}>Install the Purchasing app</Btn>
-              : <p className="mt-1 text-sm">Tap ⋮ (top right in Chrome), then “Install app” or “Add to Home screen”.</p>}
-            <p className="mt-2 text-sm">You can type the code here now; the app keeps it.</p>
+              ? <Btn tone="black" className="mt-2 w-full" onClick={() => { installPrompt.prompt(); setInstallPrompt(null); }}>ដំឡើងកម្មវិធី · Install the Purchasing app</Btn>
+              : <p className="mt-1 text-sm"><Two km="ចុច ⋮ (ខាងលើស្តាំក្នុង Chrome) បន្ទាប់មក “Install app” ឬ “Add to Home screen”។" en="Tap ⋮ (top right in Chrome), then “Install app” or “Add to Home screen”." /></p>}
+            <p className="mt-2 text-sm"><Two km="អ្នកអាចវាយកូដនៅទីនេះឥឡូវ កម្មវិធីនឹងចាំវា។" en="You can type the code here now; the app keeps it." /></p>
           </Card>
         )}
         {form}
@@ -213,7 +213,7 @@ export function PhoneGate({ children }: { children: (phone: PhoneMode | null) =>
         {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
           <button key={d} type="button" onClick={() => press(d)} className="h-16 rounded-2xl bg-white text-2xl font-bold">{d}</button>
         ))}
-        <button type="button" onClick={() => setPin('')} className="h-16 rounded-2xl bg-white text-base font-semibold">Clear</button>
+        <button type="button" onClick={() => setPin('')} className="h-16 rounded-2xl bg-white text-base font-semibold">លុប</button>
         <button type="button" onClick={() => press('0')} className="h-16 rounded-2xl bg-white text-2xl font-bold">0</button>
         <button type="button" onClick={() => setPin(pin.slice(0, -1))} className="h-16 rounded-2xl bg-white text-base font-semibold">⌫</button>
       </div>
