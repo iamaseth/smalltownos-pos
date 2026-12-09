@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import axios from 'axios';
-import { Camera, Check, ChevronLeft, Minus, Plus, Search, Send } from 'lucide-react';
+import { Camera, Check, ChevronLeft, Minus, Plus, Search, Upload } from 'lucide-react';
 import api from '@/lib/api';
 import { shrinkPhoto } from '@/lib/receipt-photo';
 import { guessCurrency, namesLookAlike, parseAmountMinor, type PurchaseCurrency } from '@shared/purchasing';
@@ -242,7 +242,7 @@ export function PaidWith({ value, onChange, till }: { value: 'till' | 'other'; o
 /* ── photos ───────────────────────────────────────────────────────────── */
 
 export interface Photo { key: string; media_id: number | null; kind: 'items' | 'receipt'; preview: string }
-export interface PhotoSlot { kind: 'items' | 'receipt'; label: string; icon?: 'camera' | 'telegram'; camera?: boolean }
+export interface PhotoSlot { kind: 'items' | 'receipt'; label: string; icon?: 'camera' | 'upload'; camera?: boolean }
 type SetPhotos = React.Dispatch<React.SetStateAction<Photo[]>>;
 
 // One upload per photo, even if the background retry and Save ask at the same time.
@@ -323,7 +323,7 @@ export function PhotoBoxes({ photos, onChange, slots }: { photos: Photo[]; onCha
               onChange={(e) => { void take(i, e.target.files?.[0]); e.target.value = ''; }} />
             <button type="button" disabled={busy} onClick={() => inputs.current[i]?.click()}
               className="flex min-h-20 w-full flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed border-neutral-300 bg-white px-2 text-sm font-semibold disabled:opacity-50">
-              {slot.icon === 'telegram' ? <Send className="size-5" /> : <Camera className="size-5" />}
+              {slot.icon === 'upload' ? <Upload className="size-5" /> : <Camera className="size-5" />}
               {slot.label}
             </button>
           </div>

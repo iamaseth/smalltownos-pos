@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Check, TrendingUp } from 'lucide-react';
+import { Check, ChevronDown, ShoppingBasket, TrendingUp } from 'lucide-react';
 import api from '@/lib/api';
 import {
-  Btn, Card, ItemSearch, Label, MoneyInput, Pills, Segment, PaidWith, Phone, PhotoBoxes, ReviewScreen, Stepper, VendorPicker, NewVendorScreen,
-  emptyMoney, errorText, inputClass, money, moneyMinor, nowText, timeText, totalsText, unitsFor, whoText,
+  Btn, Card, ItemSearch, Label, MoneyInput, Pills, Segment, Phone, PhotoBoxes, ReviewScreen, Stepper, VendorPicker, NewVendorScreen,
+  emptyMoney, errorText, inputClass, moneyMinor, nowText, timeText, totalsText, unitsFor, whoText,
   type Item, type Me, type MoneyValue, type Order, type Photo, type Vendor,
   photosForSave, tr, T,
 } from './common';
@@ -466,13 +466,47 @@ function useOrders(status: string) {
 
 /** Receive: every delivery that is on its way. Tap Receive when it arrives. */
 export function WaitingScreen({ me, onReceive, onBack }: { me: Me; onReceive: (id: number) => void; onBack: () => void }) {
-  const { orders, load } = useOrders('ordered,confirmed');
+  const { orders } = useOrders('ordered,confirmed');
+  const [open, setOpen] = useState<Set<number>>(() => new Set());
   const lang = me.lang;
+  const toggle = (id: number) => setOpen((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   return (
     <Phone title={tr(lang, 'ទទួល', 'Receive')} onBack={onBack}>
       {orders === null && <p className="text-neutral-500">…</p>}
-      {orders !== null && orders.length === 0 && <p className="p-2 text-center text-neutral-500">{tr(lang, 'គ្មាន', 'Nothing on its way')}</p>}
-      {orders?.map((o) => <OrderCard key={o.id} o={o} me={me} receiveOnly onReceive={onReceive} onEdit={() => undefined} onChanged={load} />)}
+      {orders !== null && orders.length === 0 && <p className="p-2 text-center text-[#414844]">{tr(lang, 'គ្មាន', 'Nothing on its way')}</p>}
+      {orders?.map((o) => {
+        const shown = open.has(o.id);
+        const lines = o.lines ?? [];
+        const market = !o.vendor_id;
+        return (
+          <section key={o.id} className="overflow-hidden rounded-2xl border border-[#C1C8C2] bg-white">
+            <div className={`flex items-center gap-2 bg-[#E8F1EA] py-2.5 pe-3 ps-4 ${shown ? 'border-b border-[#C1C8C2]' : ''}`}>
+              <button type="button" onClick={() => toggle(o.id)} aria-expanded={shown} className="min-w-0 flex-1 text-left">
+                <span className="flex items-center gap-2 text-base font-bold text-[#1A1C1A]">
+                  {market && <ShoppingBasket className="size-5 shrink-0" />}
+                  <span className="truncate">{vendorTitle(o)}</span>
+                  <span className="shrink-0 rounded-full bg-[#D5E7DB] px-2.5 py-0.5 text-sm font-semibold text-[#1B4332]">{o.line_count ?? lines.length}</span>
+                  <ChevronDown className={`size-5 shrink-0 text-[#1B4332] transition-transform ${shown ? 'rotate-180' : ''}`} />
+                </span>
+                <span className="block text-xs text-[#414844]">{tr(lang, 'ផ្ញើ', 'sent')} {timeText(o.sent_at ?? o.created_at)} · #{o.number}{o.status === 'confirmed' ? ` · ${tr(lang, 'អ្នកផ្គត់ផ្គង់បានធីក', 'supplier ticked it')}` : ''}</span>
+              </button>
+              {me.can_receive && (
+                <button type="button" onClick={() => onReceive(o.id)}
+                  className="min-h-10 shrink-0 rounded-full bg-[#1B4332] px-4 text-sm font-semibold text-white active:scale-[0.98]">{tr(lang, 'ទទួល', 'Receive')}</button>
+              )}
+            </div>
+            {shown && (
+              <ul className="divide-y divide-[#E2E3E0]">
+                {lines.map((l, i) => (
+                  <li key={i} className="flex items-center justify-between gap-3 px-4 py-2.5 text-base">
+                    <span className="min-w-0">{l.name}</span><span className="shrink-0 font-bold">{qtyText(l.quantity, l.unit)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        );
+      })}
     </Phone>
   );
 }
@@ -493,20 +527,25 @@ export function HistoryScreen({ me, onBack }: { me: Me; onBack: () => void }) {
 /* ── receive ──────────────────────────────────────────────────────────── */
 
 interface RLine { lineId: number; name: string; ordered: number; unit: string; got: string; delivered: boolean; changed: boolean; price: MoneyValue }
+type Pay = 'till' | 'other' | 'later';
 
+/**
+ * Receive one delivery: the supplier on top (tap to change if someone else brought it), tick what came,
+ * the amount, and the price for each line (required). Pay: from the till (cashier PIN), owner / bank,
+ * or later (it becomes a bill). One Save, no review page.
+ */
 export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; onDone: () => void; onBack: () => void }) {
   const [order, setOrder] = useState<Order | null>(null);
   const [vendor, setVendor] = useState<Vendor | null>(null);
-  const [hint, setHint] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [newVendor, setNewVendor] = useState<string | null>(null);
-  const [remember, setRemember] = useState(true);
   const [lines, setLines] = useState<RLine[]>([]);
-  const [extras, setExtras] = useState<Array<{ key: number; id: string; name: string; unit: string; got: string }>>([]);
-  const [bill, setBill] = useState<MoneyValue>(emptyMoney());
+  const [extras, setExtras] = useState<Array<{ key: number; id: string; name: string; unit: string; got: string; price: MoneyValue }>>([]);
   const [photos, setPhotos] = useState<Photo[]>([]);
-  const [paid, setPaid] = useState<'till' | 'other'>('other');
-  const [review, setReview] = useState(false);
+  const [pay, setPay] = useState<Pay>('later');
+  const [pinStage, setPinStage] = useState(false);
+  const [pin, setPin] = useState('');
+  const [pinMsg, setPinMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
   const [door, setDoor] = useState<{ checked_at: string; by_name: string | null } | null>(null);
@@ -519,22 +558,12 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
       setInvoices(data.invoices ?? []);
       setDoor(data.door ?? null);
       setDoorPaid(data.door_payment ?? null);
-      if (o.vendor_id) {
-        setVendor({ id: o.vendor_id, name: o.vendor_name ?? '', phone: null, telegram: null, contact_name: null, address: null, send_via: null });
-        setHint(T('ពីការបញ្ជាទិញ', 'Filled in from the order'));
-      } else {
-        const usual = o.lines.find((l) => l.usual_vendor_id);
-        if (usual?.usual_vendor_id) {
-          setVendor({ id: usual.usual_vendor_id, name: usual.usual_vendor_name ?? '', phone: null, telegram: null, contact_name: null, address: null, send_via: null });
-          setHint(`${T('លើកមុន', 'Last time')}: ${usual.usual_vendor_name}`);
-        }
-      }
-      // Starts from the kitchen's count at the door when there is one (else what was ordered).
+      if (o.vendor_id) setVendor({ id: o.vendor_id, name: o.vendor_name ?? '', phone: null, telegram: null, contact_name: null, address: null, send_via: null });
+      // Nothing is ticked until the person receiving checks it (the door count ticks what it counted).
       setLines(o.lines.filter((l) => l.supply_id).map((l) => {
         const counted = data.door && l.door_quantity !== null && l.door_quantity !== undefined ? Number(l.door_quantity) : null;
         return {
           lineId: l.id, name: l.description, ordered: Number(l.quantity ?? 0), unit: l.unit ?? l.base_unit ?? 'each',
-          // Nothing is ticked until someone checks it arrived (the door count ticks what it counted).
           got: String(counted ?? l.quantity ?? ''), delivered: counted !== null && counted > 0, changed: counted !== null && counted !== Number(l.quantity ?? 0), price: emptyMoney(),
         };
       }));
@@ -543,131 +572,167 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
 
   if (newVendor !== null && order) {
     return <NewVendorScreen initialName={newVendor} fromDelivery={order.lines.filter((l) => l.supply_id).map((l) => ({ id: l.supply_id as string, name: l.description }))}
-      onBack={() => setNewVendor(null)} onSaved={(v) => { setVendor(v); setHint(null); setNewVendor(null); setPicking(false); }} />;
+      onBack={() => setNewVendor(null)} onSaved={(v) => { setVendor(v); setNewVendor(null); setPicking(false); }} />;
   }
-  if (!order) return <Phone title="Receive" onBack={onBack}><p className="text-neutral-500">Loading…</p></Phone>;
+  if (!order) return <Phone title={T('ទទួល', 'Receive')} onBack={onBack}><p className="text-neutral-500">…</p></Phone>;
 
   const upd = (lineId: number, c: Partial<RLine>) => setLines(lines.map((l) => (l.lineId === lineId ? { ...l, ...c } : l)));
-  const billMinor = moneyMinor(bill);
-  const totals = billMinor === null ? { usd: 0, khr: 0 } : { usd: bill.currency === 'USD' ? billMinor : 0, khr: bill.currency === 'KHR' ? billMinor : 0 };
+  const arrived = lines.filter((l) => l.delivered && Number(l.got) > 0);
+  const extrasIn = extras.filter((e) => Number(e.got) > 0);
+  const priced = [...arrived.map((l) => l.price), ...extrasIn.map((e) => e.price)];
+  const total = priced.reduce((t, p) => { const m = moneyMinor(p); if (m === null) return t; return p.currency === 'USD' ? { ...t, usd: t.usd + m } : { ...t, khr: t.khr + m }; }, { usd: 0, khr: 0 });
+  const market = !order.vendor_id && !vendor;
 
   const check = (): string | null => {
-    if (!lines.some((l) => l.delivered && Number(l.got) > 0) && !extras.some((e) => Number(e.got) > 0)) return T('ធីកយ៉ាងហោចណាស់មួយ', 'Tick at least one item that arrived');
-    if (bill.text.trim() && billMinor === null) return T('ពិនិត្យសរុបវិក្កយបត្រ', 'Check the bill total');
-    if (paid === 'till' && billMinor === null) return T('ត្រូវការសរុបវិក្កយបត្រ', 'Cash from till needs the bill total');
+    if (arrived.length === 0 && extrasIn.length === 0) return T('ធីកយ៉ាងហោចណាស់មួយ', 'Tick at least one item that arrived');
+    if (priced.some((p) => moneyMinor(p) === null)) return T('វាយតម្លៃសម្រាប់មុខនីមួយៗ', 'Type the price for each item that came');
+    if (pay === 'till' && !doorPaid && photos.length === 0) return T('ថតរូបវិក្កយបត្រជាមុន', 'Take a photo of the bill first (cash from the till)');
     return null;
   };
 
-  const save = async () => {
-    setSaving(true);
-    try {
-      const photoBody = await photosForSave(photos, setPhotos);
-      const res = await api.post(`/purchasing/orders/${order.id}/receive`, {
-        vendor_id: vendor?.id ?? null, remember_vendor: remember, paid_with: paid,
-        photos: photoBody,
-        ...(billMinor === null ? {} : { bill_total_minor: billMinor, bill_currency: bill.currency }),
-        lines: [
-          ...lines.map((l) => ({ line_id: l.lineId, received_quantity: l.delivered ? Number(l.got) || 0 : 0, unit: l.unit })),
-          ...extras.filter((e) => Number(e.got) > 0).map((e) => ({ supply_id: e.id, received_quantity: Number(e.got), unit: e.unit })),
-        ],
-      });
-      toast.success(T('បានទទួល ស្តុកបានធ្វើបច្ចុប្បន្នភាព', 'Received. Stock updated.'));
-      if (res.data.back_on_list > 0) toast(T(`ខ្វះ ${res.data.back_on_list} មុខ ត្រឡប់ទៅបញ្ជីវិញ`, `${res.data.back_on_list} short item${res.data.back_on_list === 1 ? '' : 's'} back on the next list`));
-      onDone();
-    } catch (error) {
-      toast.error(errorText(error, 'Could not save. Try again.'));
-      setReview(false);
-    } finally {
-      setSaving(false);
-    }
+  const receive = async () => {
+    const photoBody = await photosForSave(photos, setPhotos);
+    const res = await api.post(`/purchasing/orders/${order.id}/receive`, {
+      vendor_id: vendor?.id ?? null, remember_vendor: false, photos: photoBody,
+      // Paid from the till: already taken with the cashier's PIN, so the order keeps that payment.
+      ...(pay === 'other' ? { paid_with: 'other' } : {}),
+      lines: [
+        ...lines.map((l) => {
+          const got = l.delivered ? Number(l.got) || 0 : 0;
+          const m = got > 0 ? moneyMinor(l.price) : null;
+          return { line_id: l.lineId, received_quantity: got, unit: l.unit, ...(m === null ? {} : { price_minor: m, currency: l.price.currency }) };
+        }),
+        ...extrasIn.map((e) => ({ supply_id: e.id, received_quantity: Number(e.got), unit: e.unit, price_minor: moneyMinor(e.price), currency: e.price.currency })),
+      ],
+    });
+    toast.success(T('បានទទួល ស្តុកបានធ្វើបច្ចុប្បន្នភាព', 'Received. Stock updated.'));
+    if (res.data.back_on_list > 0) toast(T(`ខ្វះ ${res.data.back_on_list} មុខ ត្រឡប់ទៅបញ្ជីវិញ`, `${res.data.back_on_list} short item${res.data.back_on_list === 1 ? '' : 's'} back on the next list`));
+    onDone();
   };
 
-  if (review) {
+  const save = () => {
+    const p = check(); if (p) { toast.error(p); return; }
+    if (pay === 'till' && !doorPaid) { setPin(''); setPinMsg(null); setPinStage(true); return; }
+    setSaving(true);
+    receive().catch((error) => toast.error(errorText(error, 'Could not save. Try again.'))).finally(() => setSaving(false));
+  };
+
+  /** Cash from the till: the cashier types their PIN; the money goes out under their name, then stock comes in. */
+  const payWith = (value: string) => {
+    setSaving(true);
+    const photo = photos.find((x) => x.kind === 'receipt')?.preview ?? photos[0]?.preview;
+    api.post(`/purchasing/door/${order.id}/pay`, { usd_cents: total.usd, khr_riel: total.khr, photo, pin: value })
+      .then(({ data }) => { setDoorPaid(data.payment ?? data); setPinStage(false); return receive(); })
+      .catch((error) => { setPin(''); setPinMsg(errorText(error, 'Could not pay')); })
+      .finally(() => setSaving(false));
+  };
+
+  if (pinStage) {
+    const press = (d: string) => {
+      if (saving) return;
+      const next = (pin + d).slice(0, 4);
+      setPin(next);
+      if (next.length === 4) payWith(next);
+    };
     return (
-      <ReviewScreen sub={`${T('ទទួល', 'Receive')} ${order.number}`} from={vendor?.name ?? T('គ្មានអ្នកផ្គត់ផ្គង់', 'No vendor')} fromSub={`${me.name ?? ''} · ${nowText()}`} sectionTitle={T('បញ្ចូលស្តុក', 'Adds to stock')}
-        rows={[
-          ...lines.map((l) => {
-            const got = Number(l.got) || 0;
-            if (!l.delivered || got === 0) return { label: l.name, value: T('មិនបានមក', 'Not delivered'), tone: 'red' as const };
-            return { label: l.name, value: `${qtyText(got, l.unit)}${got < l.ordered ? ` · short ${Math.round((l.ordered - got) * 1000) / 1000}` : ''}` };
-          }),
-          ...extras.filter((e) => Number(e.got) > 0).map((e) => ({ label: `${e.name} (extra)`, value: qtyText(e.got, e.unit) })),
-        ]}
-        extraRows={vendor ? [{ label: `${T('ចាំ', 'Remember')} ${vendor.name}`, value: remember ? T('បាទ/ចាស', 'Yes') : T('ទេ', 'No') }] : []}
-        usd={totals.usd} khr={totals.khr} paid={paid} photos={photos}
-        onEdit={() => setReview(false)} onConfirm={() => void save()} saving={saving} />
+      <Phone title={T('អ្នកគិតលុយ', 'Cashier')} sub={`${T('វាយលេខសម្ងាត់', 'type your PIN')} · ${totalsText(total.usd, total.khr)} → ${vendor?.name ?? order.vendor_name ?? ''}`} onBack={() => setPinStage(false)}>
+        <Card tone="yellow"><p className="font-semibold">{T('ប្រាក់ចេញពីថតប្រាក់', 'Cash out of the till')}: {totalsText(total.usd, total.khr)}</p><p className="text-sm">{T('វានឹងចូលក្នុងវេនរបស់អ្នក', 'It goes into the open shift, under the cashier’s name.')}</p></Card>
+        {pinMsg && <Card tone="red"><p className="font-semibold">{pinMsg}</p></Card>}
+        <p className="py-2 text-center text-3xl font-bold tracking-[0.5em]">{'•'.repeat(pin.length).padEnd(4, '·')}</p>
+        <div className="grid grid-cols-3 gap-2">
+          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => <button key={d} type="button" onClick={() => press(d)} className="h-16 rounded-2xl border border-[#C1C8C2] bg-white text-2xl font-bold">{d}</button>)}
+          <button type="button" onClick={() => setPin('')} className="h-16 rounded-2xl border border-[#C1C8C2] bg-white text-base font-semibold">Clear</button>
+          <button type="button" onClick={() => press('0')} className="h-16 rounded-2xl border border-[#C1C8C2] bg-white text-2xl font-bold">0</button>
+          <button type="button" onClick={() => setPin(pin.slice(0, -1))} className="h-16 rounded-2xl border border-[#C1C8C2] bg-white text-base font-semibold">⌫</button>
+        </div>
+      </Phone>
     );
   }
 
+  const payOptions: Array<{ value: Pay; label: string; off?: boolean }> = [
+    { value: 'till', label: T('ពីថតប្រាក់', 'From the till'), off: !me.till.allowed },
+    { value: 'other', label: T('ម្ចាស់ / ធនាគារ', 'Owner / bank') },
+    { value: 'later', label: T('បង់ពេលក្រោយ', 'Pay later') },
+  ];
+  const n = arrived.length + extrasIn.length;
   return (
-    <Phone title={`${T('ទទួល', 'Receive')} · #${order.number}`} sub={`${order.created_by_name ?? ''} · ${timeText(order.sent_at ?? order.created_at)}`} onBack={onBack}
-      footer={<Btn tone="black" className="w-full" onClick={() => { const p = check(); if (p) toast.error(p); else setReview(true); }}>{T('ពិនិត្យ', 'Review')}</Btn>}>
-      <Label>{T('អ្នកណាដឹកមក?', 'Who delivered?')}</Label>
+    <Phone title={T('ទទួល', 'Receive')} sub={`#${order.number} · ${T('ផ្ញើ', 'sent')} ${timeText(order.sent_at ?? order.created_at)}`} onBack={onBack}
+      footer={<Btn tone="green" className="w-full text-lg" disabled={saving} onClick={save}><Check className="size-5" /> {saving ? '…' : `${T('រក្សាទុក', 'Save')} · ${n} ${T('មុខចូលស្តុក', n === 1 ? 'item into stock' : 'items into stock')}`}</Btn>}>
       {picking ? (
-        <VendorPicker canAdd={me.can_manage_vendors} onPick={(v) => { setVendor(v); setHint(null); setPicking(false); }} onNew={(name) => setNewVendor(name)} onCancel={() => setPicking(false)} />
+        <VendorPicker canAdd={me.can_manage_vendors} onPick={(v) => { setVendor(v); setPicking(false); }} onNew={(name) => setNewVendor(name)} onCancel={() => setPicking(false)} />
       ) : (
-        <Card className="space-y-2">
-          <p className="text-sm font-semibold">{T('អ្នកផ្គត់ផ្គង់', 'Vendor')}</p>
-          <div className="flex h-12 items-center rounded-xl border bg-white px-3 text-base font-semibold">{vendor?.name ?? <span className="font-normal text-neutral-400">{T('មិនទាន់ជ្រើស', 'Not chosen')}</span>}</div>
-          {hint && <p className="text-xs font-semibold text-emerald-700">{hint}</p>}
-          <div className="flex gap-2">
-            <Btn className="min-h-10 rounded-full text-sm" onClick={() => setPicking(true)}>{T('ប្តូរ', 'Change')}</Btn>
-            {me.can_manage_vendors && <Btn className="min-h-10 rounded-full text-sm text-blue-700" onClick={() => setNewVendor('')}>+ {T('អ្នកផ្គត់ផ្គង់ថ្មី', 'New vendor')}</Btn>}
+        <section className="overflow-hidden rounded-2xl border border-[#C1C8C2] bg-white">
+          <button type="button" onClick={() => setPicking(true)} className="flex w-full items-center justify-between gap-2 border-b border-[#C1C8C2] bg-[#E8F1EA] px-4 py-3 text-left">
+            <span className="min-w-0">
+              <span className="block truncate text-lg font-bold text-[#1A1C1A]">{vendor?.name ?? (market ? T('ផ្សារ', 'Market') : T('មិនទាន់ជ្រើស', 'Choose who delivered'))}</span>
+              <span className="block text-xs text-[#414844]">{vendor && order.vendor_id && vendor.id !== order.vendor_id ? `${T('ប្តូរពី', 'changed from')} ${order.vendor_name}` : T('ចុចឈ្មោះ បើអ្នកផ្សេងដឹកមក', 'tap the name if someone else delivered')}</span>
+            </span>
+            <span className="shrink-0 rounded-full bg-[#D5E7DB] px-2.5 py-0.5 text-sm font-semibold text-[#1B4332]">#{order.number}</span>
+          </button>
+          {door && <p className="border-b border-[#E2E3E0] px-4 py-2 text-sm font-semibold text-[#1B4332]">{T('រាប់នៅមាត់ទ្វារ', 'Counted at the door')}: {door.by_name ?? ''} {timeText(door.checked_at)}</p>}
+          <div className="divide-y divide-[#E2E3E0]">
+            {lines.map((l) => {
+              const got = Number(l.got) || 0;
+              const short = l.delivered && got < l.ordered ? Math.round((l.ordered - got) * 1000) / 1000 : 0;
+              const tick = () => upd(l.lineId, l.delivered ? { delivered: false, changed: false } : { delivered: true, got: l.got || String(l.ordered) });
+              return (
+                <div key={l.lineId} className="space-y-2 px-4 py-3">
+                  <div className="flex items-center gap-3">
+                    <button type="button" aria-label={l.delivered ? 'Untick' : 'Tick: it arrived'} aria-pressed={l.delivered} onClick={tick}
+                      className={`flex size-9 shrink-0 items-center justify-center rounded-lg border-2 ${l.delivered ? 'border-[#1B4332] bg-[#1B4332] text-white' : 'border-[#C1C8C2] bg-white'}`}>
+                      {l.delivered && <Check className="size-5" />}
+                    </button>
+                    <button type="button" onClick={tick} className="min-w-0 flex-1 text-left">
+                      <span className={`block text-[17px] font-semibold leading-snug ${l.delivered ? 'text-[#1A1C1A]' : 'text-[#414844]'}`}>{l.name}</span>
+                      <span className={`block text-xs ${short > 0 ? 'font-semibold text-orange-700' : 'text-[#414844]'}`}>
+                        {T('បានបញ្ជា', 'ordered')} {qtyText(l.ordered, l.unit)}{short > 0 ? ` · ${T('ខ្វះ', 'short')} ${qtyText(short, l.unit)}` : ''}
+                      </span>
+                    </button>
+                    {l.delivered && (l.changed
+                      ? <Stepper value={l.got} unit={l.unit} onChange={(v) => upd(l.lineId, { got: v })} />
+                      : <button type="button" onClick={() => upd(l.lineId, { changed: true })} className="shrink-0 rounded-full border border-[#C1C8C2] bg-[#F3F4F1] px-3 py-1.5 text-base font-bold">{qtyText(l.got, l.unit)}</button>)}
+                  </div>
+                  {l.delivered && got > 0 && (
+                    <div className="ps-12"><MoneyInput value={l.price} onChange={(v) => upd(l.lineId, { price: v })} placeholder={`${T('តម្លៃសរុប', 'Price for')} ${qtyText(got, l.unit)}`} /></div>
+                  )}
+                </div>
+              );
+            })}
+            {extras.map((e) => (
+              <div key={e.key} className="space-y-2 px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <div className="min-w-0 flex-1"><p className="text-[17px] font-semibold">{e.name}</p><p className="text-xs text-[#414844]">{T('បន្ថែម មិនមានក្នុងការបញ្ជា', 'extra, not on the order')}</p></div>
+                  <Stepper value={e.got} unit={e.unit} onChange={(v) => setExtras(extras.map((x) => (x.key === e.key ? { ...x, got: v } : x)))} />
+                </div>
+                {Number(e.got) > 0 && <MoneyInput value={e.price} onChange={(v) => setExtras(extras.map((x) => (x.key === e.key ? { ...x, price: v } : x)))} placeholder={`${T('តម្លៃសរុប', 'Price for')} ${qtyText(e.got, e.unit)}`} />}
+              </div>
+            ))}
+            <div className="px-4 py-3">
+              <ItemSearch placeholder={T('មានអ្វីផ្សេងទៀត? បន្ថែម', 'Something else came? Add it…')} onPick={(item) => setExtras([...extras, { key: Date.now(), id: item.id, name: item.name, unit: unitsFor(item.base_unit, false)[0], got: '1', price: emptyMoney() }])} />
+            </div>
+            <p className="flex justify-between px-4 py-3 text-base font-bold"><span>{T('សរុប', 'Total')}</span><span>{totalsText(total.usd, total.khr)}</span></p>
           </div>
-          {vendor && (
-            <label className="flex items-start gap-2 text-sm">
-              <input type="checkbox" className="mt-0.5 size-5" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-              <span>{T('ចាំ', 'Remember')} {vendor.name} {T('សម្រាប់មុខទំនិញទាំងនេះ', 'for these items')}</span>
-            </label>
-          )}
-        </Card>
+        </section>
       )}
 
       <InvoiceList orderId={order.id} invoices={invoices} number={order.vendor_invoice_number} />
-      <Label>{T('អ្វីបានមកដល់?', 'What arrived?')}</Label>
-      {door && <p className="px-1 text-sm font-semibold text-emerald-800">{T('រាប់នៅមាត់ទ្វារ', 'Counted at the door')}: {door.by_name ?? ''} {timeText(door.checked_at)}</p>}
-      {lines.length > 1 && lines.some((l) => !l.delivered) && (
-        <button type="button" className="px-1 text-left text-sm font-semibold text-emerald-800 underline" onClick={() => setLines(lines.map((l) => (l.delivered ? l : { ...l, delivered: true, got: String(l.ordered) })))}>{T('ធីកទាំងអស់', 'Tick all')}</button>
-      )}
-      {lines.map((l) => {
-        const got = Number(l.got) || 0;
-        const short = l.delivered && got < l.ordered ? Math.round((l.ordered - got) * 1000) / 1000 : 0;
-        const tick = () => upd(l.lineId, l.delivered ? { delivered: false, changed: false } : { delivered: true, got: l.got || String(l.ordered) });
-        return (
-          <div key={l.lineId} className="space-y-1">
-            <Card className={`flex items-center gap-2 ${l.delivered ? '' : 'bg-neutral-50'}`}>
-              <button type="button" onClick={tick} className="min-w-0 flex-1 text-left">
-                <p className={`text-lg font-semibold ${l.delivered ? '' : 'text-neutral-500'}`}>{l.name}</p>
-                <p className="text-xs text-neutral-500">{T('បានបញ្ជា', 'Ordered')} {qtyText(l.ordered, l.unit)}</p>
-              </button>
-              {l.delivered && (l.changed
-                ? <Stepper value={l.got} unit={l.unit} onChange={(v) => upd(l.lineId, { got: v })} />
-                : <button type="button" onClick={() => upd(l.lineId, { changed: true })} className="rounded-lg border px-2 py-1 text-base font-bold">{qtyText(l.got, l.unit)}</button>)}
-              <button type="button" aria-label={l.delivered ? 'Untick' : 'Tick: it arrived'} aria-pressed={l.delivered} onClick={tick}
-                className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border-2 ${l.delivered ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-neutral-400 bg-white'}`}>
-                {l.delivered && <Check className="size-6" />}
-              </button>
-            </Card>
-            {short > 0 && <p className="px-1 text-xs font-semibold text-orange-700">{T('ខ្វះ', 'Short')} {short}{l.unit === 'each' ? '' : ` ${l.unit}`}</p>}
-          </div>
-        );
-      })}
-      {extras.map((e) => (
-        <Card key={e.key} className="flex items-center gap-2">
-          <div className="min-w-0 flex-1"><p className="font-semibold">{e.name}</p><p className="text-xs text-neutral-500">{T('បន្ថែម មិនមានក្នុងការបញ្ជា', 'Extra, not on the order')}</p></div>
-          <Stepper value={e.got} unit={e.unit} onChange={(v) => setExtras(extras.map((x) => (x.key === e.key ? { ...x, got: v } : x)))} />
-        </Card>
-      ))}
-      <ItemSearch placeholder={T('មានអ្វីផ្សេងទៀត? បន្ថែម', 'Something else arrived? Add it…')} onPick={(item) => setExtras([...extras, { key: Date.now(), id: item.id, name: item.name, unit: unitsFor(item.base_unit, false)[0], got: '1' }])} />
-
       <Label>{T('វិក្កយបត្រ', 'The bill')}</Label>
-      <PhotoBoxes photos={photos} onChange={setPhotos} slots={[{ kind: 'receipt', label: T('ថតរូប', 'Take photo') }, { kind: 'receipt', label: T('ពីក្រុម Telegram', 'From Telegram group'), icon: 'telegram', camera: false }]} />
-      <p className="px-1 text-sm font-semibold">{T('សរុបវិក្កយបត្រ', 'Bill total (from the paper)')}</p>
-      <MoneyInput big value={bill} onChange={setBill} placeholder={T('សរុបលើក្រដាស', 'Total on the paper')} />
-            {doorPaid
-        ? <Card tone="green"><p className="font-semibold">{T('បានបង់នៅមាត់ទ្វារ', 'Paid at the door from the till')}: {totalsText(doorPaid.usd_cents, doorPaid.khr_riel)}</p><p className="text-sm">{doorPaid.by_name ? `Cashier ${doorPaid.by_name}` : ''} · {timeText(doorPaid.paid_at)}</p></Card>
-        : <PaidWith value={paid} onChange={setPaid} till={me.till} />}
-      {billMinor !== null && <p className="px-1 text-right text-sm text-neutral-600">{T('វិក្កយបត្រ', 'Bill')} {money(billMinor, bill.currency)}</p>}
+      <PhotoBoxes photos={photos} onChange={setPhotos} slots={[{ kind: 'receipt', label: T('ថតរូប', 'Take photo') }, { kind: 'receipt', label: T('ផ្ទុកឡើង', 'Upload'), icon: 'upload', camera: false }]} />
+      <Label>{T('បង់', 'Pay')}</Label>
+      {doorPaid ? (
+        <Card tone="green"><p className="font-semibold">{T('បានបង់ពីថតប្រាក់', 'Paid from the till')}: {totalsText(doorPaid.usd_cents, doorPaid.khr_riel)}</p><p className="text-sm">{doorPaid.by_name ? `${T('អ្នកគិតលុយ', 'Cashier')} ${doorPaid.by_name}` : ''} · {timeText(doorPaid.paid_at)}</p></Card>
+      ) : (
+        <div className="space-y-1">
+          <div className="grid grid-cols-3 gap-1 rounded-full border border-[#C1C8C2] bg-[#EEEEEB] p-1">
+            {payOptions.map((o) => (
+              <button key={o.value} type="button" disabled={o.off} onClick={() => setPay(o.value)}
+                className={`min-h-11 rounded-full px-1 text-sm font-semibold disabled:opacity-40 ${pay === o.value ? 'bg-[#1B4332] text-white' : 'text-[#414844]'}`}>{o.label}</button>
+            ))}
+          </div>
+          {pay === 'till' && <p className="px-1 text-xs text-[#414844]">{T('ចុច រក្សាទុក ហើយអ្នកគិតលុយវាយលេខសម្ងាត់', 'Tap Save, then the cashier types their PIN.')}</p>}
+          {!me.till.allowed && <p className="px-1 text-xs text-[#414844]">{T('មិនអាចយកពីថតបាន', 'Cash from till is off')}: {me.till.reason}</p>}
+        </div>
+      )}
     </Phone>
   );
 }
