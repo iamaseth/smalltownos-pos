@@ -217,7 +217,7 @@ function refresh(db: Db, id: number, area: Area): void {
     SELECT id, supply_id, quantity, source, updated_by, removed_at, order_id, updated_at FROM purchase_list_lines
     WHERE list_id = ? AND area = ? AND supply_id IS NOT NULL
   `).all(id, area) as Array<{ id: number; supply_id: string; quantity: number; source: string; updated_by: string | null; removed_at: string | null; order_id: number | null; updated_at: string }>)
-    .filter((l) => l.order_id !== null || !l.removed_at || l.updated_at >= window.from);
+    .filter((l) => l.order_id !== null || !l.removed_at || l.updated_at > window.from);
   const bySupply = new Map<string, typeof lines>();
   for (const l of lines) bySupply.set(l.supply_id, [...(bySupply.get(l.supply_id) ?? []), l]);
   const at = now();
@@ -253,21 +253,27 @@ export interface ListLine {
   quantity: number; unit: string; step: number; source: 'pos' | 'staff'; photo: string | null; sent: boolean;
   /** From the register on the list's days: how much the menu used, and which dishes (10 Hamburger, 2 Steak). */
   used: number | null; used_by: DishUse[];
+  ordered_at: string | null; edited: boolean;
   added_by_name: string | null; vendor_key: string; vendor_name: string; vendor_choice: string | null; usual_vendor_name: string | null;
 }
 
 
-function readLines(db: Db, id: number, area: Area | null, usage: Partial<Record<Area, Map<string, Usage>>> = {}): ListLine[] {
+function readLines(db: Db, id: number, area: Area | null, usage: Partial<Record<Area, Map<string, Usage>>> = {}, untilDelivered = false): ListLine[] {
+  // The kitchen's (bar's) screen keeps what was sent, from any day, until that delivery is received.
+  const which = untilDelivered
+    ? `((l.list_id = ? AND l.order_id IS NULL) OR (l.order_id IS NOT NULL AND o.status IN ('draft', 'ordered', 'confirmed')))`
+    : 'l.list_id = ?';
   const rows = db.prepare(`
     SELECT l.*, s.name, s.name_km, s.vendor_id AS usual_vendor_id, v.name AS usual_vendor_name,
-      cv.name AS chosen_vendor_name, u.name AS added_by_name
+      cv.name AS chosen_vendor_name, u.name AS added_by_name, o.created_at AS ordered_at
     FROM purchase_list_lines l
     LEFT JOIN supplies s ON s.id = l.supply_id
     LEFT JOIN vendors v ON v.id = s.vendor_id AND v.deleted_at IS NULL
     LEFT JOIN vendors cv ON cv.id = l.vendor_choice AND cv.deleted_at IS NULL
     LEFT JOIN users u ON u.id = l.added_by
-    WHERE l.list_id = ? AND l.removed_at IS NULL ${area ? 'AND l.area = ?' : ''}
-    ORDER BY l.supply_id IS NOT NULL, l.source = 'pos', COALESCE(s.name, l.said) COLLATE NOCASE
+    LEFT JOIN purchase_orders o ON o.id = l.order_id
+    WHERE ${which} AND l.removed_at IS NULL ${area ? 'AND l.area = ?' : ''}
+    ORDER BY l.supply_id IS NOT NULL, l.source = 'pos', COALESCE(s.name, l.said) COLLATE NOCASE, l.order_id IS NULL
   `).all(...(area ? [id, area] : [id])) as Array<Record<string, unknown>>;
   const photos = photoVersions(db, 'supply');
   return rows.map((r) => {
@@ -290,11 +296,46 @@ function readLines(db: Db, id: number, area: Area | null, usage: Partial<Record<
       quantity: Number(r.quantity), unit, step: stepOf(unit), source: r.source as 'pos' | 'staff',
       photo: supplyId ? photoUrl('supply', supplyId, photos.get(supplyId)) : null,
       sent: r.order_id !== null && r.order_id !== undefined,
+      ordered_at: (r.ordered_at as string | null) ?? null,
+      // The register's amount, changed by a person (e.g. 5 kg → 10 kg): show 'sales: 5 kg' with it.
+      edited: r.source === 'pos' && r.updated_by !== null && (r.order_id === null || r.order_id === undefined),
       added_by_name: (r.added_by_name as string | null) ?? null,
       used: use ? Math.round(use.used * 100) / 100 : null, used_by: use?.dishes ?? [],
       vendor_key: vendorKey, vendor_name: vendorName, vendor_choice: choice, usual_vendor_name: usualIsMarket ? null : usualName,
     };
   });
+}
+
+/**
+ * A new day: what the kitchen (bar) added or changed and has not sent yet moves onto today's list, so nothing
+ * is lost overnight (merged into today's line for the same item). The register's untouched lines from older
+ * days are dropped: today's list works them out again from all sales since the last order.
+ */
+function carryOver(db: Db, todayId: number, area: Area): void {
+  const old = db.prepare(`
+    SELECT id, supply_id, said, quantity, unit, source, updated_by FROM purchase_list_lines
+    WHERE list_id <> ? AND area = ? AND order_id IS NULL AND removed_at IS NULL
+  `).all(todayId, area) as Array<{ id: number; supply_id: string | null; said: string | null; quantity: number; unit: string; source: string; updated_by: string | null }>;
+  if (old.length === 0) return;
+  const at = now();
+  for (const l of old) {
+    if (l.source === 'pos' && l.updated_by === null) {
+      db.prepare('UPDATE purchase_list_lines SET removed_at = ?, updated_at = ? WHERE id = ?').run(at, at, l.id);
+      continue;
+    }
+    const same = l.supply_id
+      ? db.prepare(`SELECT id, quantity, unit, source, updated_by FROM purchase_list_lines WHERE list_id = ? AND area = ? AND supply_id = ? AND order_id IS NULL AND removed_at IS NULL LIMIT 1`).get(todayId, area, l.supply_id) as { id: number; quantity: number; unit: string; source: string; updated_by: string | null } | undefined
+      : undefined;
+    if (same && same.unit === l.unit) {
+      // A person's line wins over the register's guess; two people's lines add up.
+      const byPerson = same.source !== 'pos' || same.updated_by !== null;
+      db.prepare('UPDATE purchase_list_lines SET quantity = ?, updated_at = ? WHERE id = ?').run(byPerson ? same.quantity + l.quantity : l.quantity, at, same.id);
+      if (!byPerson) db.prepare('UPDATE purchase_list_lines SET source = ?, updated_by = ? WHERE id = ?').run(l.source, l.updated_by, same.id);
+      db.prepare('UPDATE purchase_list_lines SET removed_at = ?, updated_at = ? WHERE id = ?').run(at, at, l.id);
+    } else {
+      db.prepare('UPDATE purchase_list_lines SET list_id = ?, updated_at = ? WHERE id = ?').run(todayId, at, l.id);
+    }
+  }
 }
 
 /** The kitchen's (or bar's) screen: their lines only. Fills from the register the first time each day. */
@@ -304,6 +345,7 @@ export function areaList(db: Db, area: unknown, actorUserId: string) {
   const id = withTxn(() => {
     const listIdValue = listId(db, date);
     const row = areaRow(db, listIdValue, area);
+    carryOver(db, listIdValue, area);
     // Sent to the manager and everything already sent on to the suppliers: the next list starts.
     if (row.done_at) {
       const waiting = db.prepare('SELECT 1 FROM purchase_list_lines WHERE list_id = ? AND area = ? AND removed_at IS NULL AND order_id IS NULL LIMIT 1').get(listIdValue, area);
@@ -322,7 +364,7 @@ export function areaList(db: Db, area: unknown, actorUserId: string) {
   return {
     date, area, cutoff: cutoffTime(), done_at: row.done_at, done_by_name: doneBy,
     since: window.from, first: window.first,
-    lines: readLines(db, id, area, { [area]: salesUsage(db, window) }),
+    lines: readLines(db, id, area, { [area]: salesUsage(db, window) }, true),
   };
 }
 

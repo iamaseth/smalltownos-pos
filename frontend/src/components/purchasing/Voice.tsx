@@ -35,8 +35,10 @@ interface Piece { id: number; text: string; on: boolean }
  * Voice capture: each sentence you say (or type) becomes its own line first. Tick, fix or delete lines,
  * then Add sends only the ticked ones on. English or Khmer.
  */
-export function MicCard({ prompt, example, onText, single, onAdded, compact }: { prompt: string; example: string; onText: (text: string) => void; single?: boolean; onAdded?: () => void; compact?: boolean }) {
-  const [lang, setLang] = useState<Lang>(savedLang);
+export function MicCard({ prompt, example, onText, single, onAdded, compact, speak }: { prompt: string; example: string; onText: (text: string) => void; single?: boolean; onAdded?: () => void; compact?: boolean; speak?: Lang }) {
+  // speak: listen in the person's language (no switch on the card), for the kitchen.
+  const [chosen, setLang] = useState<Lang>(savedLang);
+  const lang = speak ?? chosen;
   const [listening, setListening] = useState(false);
   const [interim, setInterim] = useState('');
   const [typed, setTyped] = useState('');
@@ -117,21 +119,21 @@ export function MicCard({ prompt, example, onText, single, onAdded, compact }: {
 
   return (
     <Card className="space-y-3">
-      <div className="flex justify-end gap-1">
+      {!speak && <div className="flex justify-end gap-1">
         {(['en', 'km'] as const).map((l) => (
           <button key={l} type="button" onClick={() => chooseLang(l)}
             className={`min-h-8 rounded-full px-3 text-xs font-bold ${lang === l ? 'bg-neutral-900 text-white' : 'border bg-white'}`}>
             {l === 'en' ? 'EN' : 'ខ្មែរ'}
           </button>
         ))}
-      </div>
+      </div>}
       <button type="button" onClick={toggle} aria-label={listening ? 'Stop listening' : 'Start listening'}
         className={`mx-auto flex ${compact ? 'h-16 w-16 ring-4' : 'h-24 w-24 ring-8'} items-center justify-center rounded-full text-white shadow-lg ${listening ? 'animate-pulse bg-red-600 ring-red-200' : 'bg-red-700 ring-red-100'} ${supported ? '' : 'opacity-60'}`}>
         {supported ? <Mic className={compact ? 'size-7' : 'size-10'} /> : <MicOff className={compact ? 'size-7' : 'size-10'} />}
       </button>
       <div className="text-center">
         <p className="text-base font-bold">{listening ? (lang === 'km' ? 'កំពុងស្តាប់… Listening, tap to stop' : 'Listening… tap to stop') : prompt}</p>
-        <p className="text-sm italic text-neutral-500">{interim ? `“${interim}”` : lang === 'km' ? '“សាច់គោ ពីរ គីឡូ បួនម៉ឺនរៀល … ក្រូចឆ្មា ៥០ ដុំ”' : example}</p>
+        {(interim || !compact) && <p className="text-sm italic text-neutral-500">{interim ? `“${interim}”` : lang === 'km' ? '“សាច់គោ ពីរ គីឡូ បួនម៉ឺនរៀល … ក្រូចឆ្មា ៥០ ដុំ”' : example}</p>}
         {problem && <p className="text-sm text-rose-700">{problem}</p>}
       </div>
 

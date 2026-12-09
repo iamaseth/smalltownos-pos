@@ -23,6 +23,7 @@ export interface ListLine {
   added_by_name: string | null; vendor_key: string; vendor_name: string; vendor_choice: string | null; usual_vendor_name: string | null;
   /** What the menu used on the list's days, and which dishes. */
   used: number | null; used_by: Array<{ name: string; sold: number; used: number }>;
+  ordered_at: string | null; edited: boolean;
 }
 interface AreaListData {
   date: string; area: Area; cutoff: string; done_at: string | null; done_by_name: string | null; lines: ListLine[];
@@ -86,6 +87,9 @@ function LineRow({ line, onChange, showArea, onOpen, lang }: { line: ListLine; o
       <p className="line-clamp-2 text-xs text-neutral-500">
         {[small, showArea ? (lang === 'en' ? AREA[line.area].en : AREA[line.area].km) : null, showArea && line.added_by_name ? line.added_by_name : null].filter(Boolean).join(' · ')}
       </p>
+      {line.edited && line.used !== null && (
+        <p className="text-xs font-semibold text-amber-800">{tr(lang, 'ចុងភៅបានប្តូរ · លក់', 'Changed by the kitchen · sales')} {amountText(line.used, line.unit)}</p>
+      )}
       {line.used_by.length > 0 && (
         <p className="text-xs text-sky-800">{tr(lang, 'បានប្រើ', 'Used')} {amountText(line.used ?? 0, line.unit)}: {dishesText(lang, line.used_by)}</p>
       )}
@@ -108,21 +112,40 @@ function LineRow({ line, onChange, showArea, onOpen, lang }: { line: ListLine; o
   );
 }
 
-/** Kitchen: one line per item. Name, − amount +, and underneath what used it. */
-function KitchenRow({ line, onChange, lang }: { line: ListLine; onChange: (q: number) => void; lang?: Lang }) {
+/** Khmer only in Khmer mode (the kitchen reads one language); English after EN. */
+const one = (lang: Lang | undefined, km: string, en: string) => (lang === 'en' ? en : km);
+
+/**
+ * Kitchen: one line per item. Name, − amount +. Tap the name to see what sold.
+ * Sent (to the manager, or on to the supplier): grey with ✓ until it is delivered; + asks for more.
+ */
+function KitchenRow({ line, onChange, onMore, lang, waiting }: { line: ListLine; onChange: (q: number) => void; onMore: () => void; lang?: Lang; waiting: boolean }) {
+  const [why, setWhy] = useState(false);
+  const locked = line.sent || waiting;
   return (
-    <div className="py-3">
+    <div className={`py-3 ${locked ? 'opacity-60' : ''}`}>
       <div className="flex items-center gap-2">
-        <p className="min-w-0 flex-1 break-words text-lg font-semibold leading-snug">
-          {bigName(lang, line.name, line.name_km)}
-          {line.source === 'staff' && <span className="ms-2 text-xs font-normal text-neutral-500">{tr(lang, 'បន្ថែម', 'added')}</span>}
-          {line.is_new && <span className="ms-2 text-xs font-semibold text-violet-700">{tr(lang, 'ថ្មី', 'new')}</span>}
-        </p>
-        <RoundBtn label="Less" onClick={() => onChange(Math.max(0, Math.round((line.quantity - line.step) * 1000) / 1000))}><Minus className="size-5" /></RoundBtn>
-        <span className="min-w-[3.5rem] text-center text-lg font-bold">{amountText(line.quantity, line.unit)}</span>
-        <RoundBtn label="More" onClick={() => onChange(Math.round((line.quantity + line.step) * 1000) / 1000)}><Plus className="size-5" /></RoundBtn>
+        <button type="button" onClick={() => setWhy(!why)} className="min-w-0 flex-1 break-words text-left text-lg font-semibold leading-snug">
+          {lang === 'en' ? line.name : (line.name_km || line.name)}
+          {line.is_new && <span className="ms-2 text-xs font-semibold text-violet-700">{one(lang, 'ថ្មី', 'new')}</span>}
+        </button>
+        {locked ? (
+          <>
+            <span className="min-w-[3.5rem] text-center text-lg font-bold">{amountText(line.quantity, line.unit)}</span>
+            <span className="flex size-6 items-center justify-center rounded-full bg-emerald-600 text-white"><Check className="size-4" /></span>
+            {line.sent && <RoundBtn label="More" onClick={onMore}><Plus className="size-5" /></RoundBtn>}
+          </>
+        ) : (
+          <>
+            <RoundBtn label="Less" onClick={() => onChange(Math.max(0, Math.round((line.quantity - line.step) * 1000) / 1000))}><Minus className="size-5" /></RoundBtn>
+            <span className="min-w-[3.5rem] text-center text-lg font-bold">{amountText(line.quantity, line.unit)}</span>
+            <RoundBtn label="More" onClick={() => onChange(Math.round((line.quantity + line.step) * 1000) / 1000)}><Plus className="size-5" /></RoundBtn>
+          </>
+        )}
       </div>
-      {line.used_by.length > 0 && <p className="mt-0.5 text-xs text-neutral-500">{usedByText(line.used_by, line.unit)}</p>}
+      {line.edited && line.used !== null && <p className="mt-0.5 text-xs text-neutral-500">{one(lang, 'លក់', 'sales')}: {amountText(line.used, line.unit)}</p>}
+      {line.sent && <p className="mt-0.5 text-xs text-emerald-700">{one(lang, 'បានបញ្ជាទិញ', 'ordered')} {line.ordered_at ? timeText(line.ordered_at) : ''}</p>}
+      {why && line.used_by.length > 0 && <p className="mt-0.5 text-xs text-neutral-500">{usedByText(line.used_by, line.unit)}</p>}
     </div>
   );
 }
@@ -188,9 +211,15 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
     api.post('/purchasing/list/lines', { area: data.area, lines: [{ supply_id: item.id, quantity: 1 }] })
       .then(({ data: d }) => setData(d)).catch((error) => toast.error(errorText(error, 'Could not add')));
   };
+  /** Already sent, but more is needed: a new line for the extra (one step to start). */
+  const more = (line: ListLine) => {
+    if (!line.supply_id) return;
+    api.post('/purchasing/list/lines', { area: data.area, lines: [{ supply_id: line.supply_id, quantity: line.step, unit: line.unit }] })
+      .then(({ data: d }) => setData(d)).catch((error) => toast.error(errorText(error, 'Could not add')));
+  };
   const done = () => {
     api.post('/purchasing/list/done', { area: data.area })
-      .then(() => { toast.success(tr(lang, 'រួចរាល់', 'Done')); load(); if (afterDone) window.setTimeout(afterDone, 1500); })
+      .then(() => { toast.success(one(lang, 'បានផ្ញើទៅ Ly', 'Sent to the manager')); load(); if (afterDone) window.setTimeout(afterDone, 1500); })
       .catch((error) => toast.error(errorText(error, 'Could not save')));
   };
 
@@ -214,33 +243,34 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   }
 
   const open = data.lines.filter((l) => !l.sent);
-  const sent = data.lines.filter((l) => l.sent);
-  // Grouped by vendor (name small, just to separate them); new words last.
+  // Grouped by supplier (name small, just to separate them); sent items stay in their group until delivered.
   const groupsMap = new Map<string, ListLine[]>();
-  for (const l of open) {
-    const key = l.is_new ? tr(lang, 'ពាក្យថ្មី', 'New words') : l.vendor_name;
+  for (const l of data.lines) {
+    const key = l.is_new ? one(lang, 'ពាក្យថ្មី', 'New words') : l.vendor_name;
     groupsMap.set(key, [...(groupsMap.get(key) ?? []), l]);
   }
   const byVendor = [...groupsMap.entries()].map(([name, lines]) => ({ name, lines }));
   return (
-    <Phone title={tr(lang, 'បញ្ជី AI', 'AI list')} sub={`${lang === 'en' ? AREA[data.area].en : AREA[data.area].km} · ${sinceText(lang, data.since)}`} onBack={onBack} right={right}
-      footer={data.done_at
-        ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-50 text-base font-semibold text-emerald-800"><Check className="size-5" /> {tr(lang, 'បានផ្ញើទៅអ្នកគ្រប់គ្រង', 'Sent to the manager')} {timeText(data.done_at)}</div>
-        : <Btn tone="black" className="w-full text-lg" onClick={done}>{tr(lang, 'ផ្ញើទៅអ្នកគ្រប់គ្រង', 'Send to the manager')}</Btn>}>
+    <Phone title={one(lang, 'បញ្ជីទិញ', 'AI list')} onBack={onBack} right={right}
+      footer={open.length === 0
+        ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-neutral-100 text-base font-semibold text-neutral-600">{one(lang, 'គ្មានអ្វីថ្មីត្រូវផ្ញើ', 'Nothing new to send')}</div>
+        : data.done_at
+          ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-50 text-base font-semibold text-emerald-800"><Check className="size-5" /> {one(lang, 'បានផ្ញើទៅ Ly', 'Sent to the manager')} {timeText(data.done_at)}</div>
+          : <Btn tone="black" className="w-full text-lg" onClick={done}>{one(lang, 'ផ្ញើទៅ Ly', 'Send to the manager')}</Btn>}>
       {barTabs}
       <div className="rounded-2xl bg-white px-4">
-        {open.length === 0 && <p className="py-4 text-neutral-500">{tr(lang, 'មិនមានអ្វីទេ', 'Nothing yet. Tap the mic.')}</p>}
+        {data.lines.length === 0 && <p className="py-4 text-neutral-500">{one(lang, 'មិនទាន់មានអ្វីទេ', 'Nothing yet.')}</p>}
         {byVendor.map((g) => (
           <div key={g.name}>
             <p className="pt-3 text-[11px] text-neutral-500">{g.name}</p>
             <div className="divide-y">
-              {g.lines.map((line) => <KitchenRow key={line.id} line={line} lang={lang} onChange={(q) => change(line, q)} />)}
+              {g.lines.map((line) => <KitchenRow key={line.id} line={line} lang={lang} waiting={!line.sent && Boolean(data.done_at)} onChange={(q) => change(line, q)} onMore={() => more(line)} />)}
             </div>
           </div>
         ))}
       </div>
 
-      <MicCard compact prompt={tr(lang, 'និយាយដើម្បីបន្ថែម', 'Say it to add more')} example="“parsley one kilo”" onText={voice.addText} />
+      <MicCard compact speak={lang === 'en' ? 'en' : 'km'} prompt={one(lang, 'និយាយដើម្បីបន្ថែម', 'Say it to add more')} example="" onText={voice.addText} />
       {which && (
         <Card tone="yellow" className="space-y-2">
           <p className="font-semibold text-amber-900">“{which.parsed.name}” · {tr(lang, 'មួយណា?', 'which one?')}</p>
@@ -262,14 +292,8 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
           <Btn tone="green" className="w-full" disabled={adding} onClick={addHeard}>{tr(lang, 'បញ្ចូល', 'Add to the list')}</Btn>
         </Card>
       )}
-      <ItemSearch placeholder={tr(lang, 'ឬស្វែងរកតាមឈ្មោះ', 'or find by name…')} onPick={addItem} />
+      <ItemSearch placeholder={one(lang, 'ឬស្វែងរកតាមឈ្មោះ', 'or find by name…')} onPick={addItem} />
 
-      {sent.length > 0 && (
-        <>
-          <Label>{tr(lang, 'បានផ្ញើ', 'sent')}</Label>
-          <Card className="divide-y p-0 opacity-80">{sent.map((line) => <LineRow key={line.id} line={line} lang={lang} />)}</Card>
-        </>
-      )}
     </Phone>
   );
 }
@@ -356,8 +380,8 @@ function MoveSheet({ line, onDone, onCancel, lang }: { line: ListLine; onDone: (
   return (
     <Card className="space-y-2">
       <p className="font-bold">{line.name} → {target.name}</p>
-      <Btn className="w-full" onClick={() => move(false)}>{tr(lang, 'តែបញ្ជីនេះ', 'Only this list')}</Btn>
-      {line.supply_id && <Btn tone="black" className="w-full" onClick={() => move(true)}>{tr(lang, 'ចាប់ពីពេលនេះតទៅ', 'From now on')}</Btn>}
+      {line.supply_id && <Btn tone="black" className="w-full" onClick={() => move(true)}>{tr(lang, 'ទិញនៅទីនេះជានិច្ច', 'Always buy it here')}</Btn>}
+      <Btn className="w-full" onClick={() => move(false)}>{tr(lang, 'តែលើកនេះ', 'Only this time')}</Btn>
       <Btn tone="ghost" className="w-full" onClick={onCancel}>{tr(lang, 'បោះបង់', 'Cancel')}</Btn>
     </Card>
   );
@@ -381,6 +405,9 @@ export function ManagerList({ me, onBack, onEdit, onArea }: { me: Me; onBack: ()
   const change = (line: ListLine, quantity: number) => {
     api.put(`/purchasing/list/lines/${line.id}`, { quantity }).then(load).catch((error) => toast.error(errorText(error, 'Could not change it')));
   };
+  // After the cut-off time (3 pm) a list not sent yet shows red, so Ly knows to ask.
+  const nowHm = `${String(new Date().getHours()).padStart(2, '0')}:${String(new Date().getMinutes()).padStart(2, '0')}`;
+  const late = nowHm >= data.cutoff;
   const send = () => {
     if (data.new_count > 0) { toast.error(tr(lang, 'រៀបចំពាក្យថ្មីជាមុន', 'Tidy the new words first (tap each one)')); return; }
     setSending(true);
@@ -401,7 +428,7 @@ export function ManagerList({ me, onBack, onEdit, onArea }: { me: Me; onBack: ()
           <button key={a.area} type="button" onClick={() => onArea(a.area)} className={`rounded-2xl p-3 text-left ${a.done_at ? 'bg-emerald-50' : 'bg-white'}`}>
             <span className="block font-bold">{lang === 'en' ? AREA[a.area].en : AREA[a.area].km} ›</span>
             <span className={`block text-xs ${a.done_at ? 'text-emerald-800' : 'text-neutral-500'}`}>
-              {a.done_at ? `${tr(lang, 'រួចរាល់', 'Done')} ${timeText(a.done_at)}${a.done_by_name ? ` · ${a.done_by_name}` : ''}` : a.opened ? tr(lang, 'កំពុងធ្វើ', 'Still working on it') : tr(lang, 'មិនទាន់បើក', 'Not opened yet')}
+              {a.done_at ? `${tr(lang, 'បានផ្ញើ', 'Sent')} ${timeText(a.done_at)}${a.done_by_name ? ` · ${a.done_by_name}` : ''}` : late ? <span className="font-semibold text-rose-700">{tr(lang, 'មិនទាន់ផ្ញើ', 'Not sent yet')}</span> : a.opened ? tr(lang, 'កំពុងធ្វើ', 'Still working on it') : tr(lang, 'មិនទាន់បើក', 'Not opened yet')}
             </span>
             <span className="block text-xs text-sky-800">{sinceText(lang, a.since)}</span>
           </button>

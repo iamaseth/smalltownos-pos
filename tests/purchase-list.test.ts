@@ -234,6 +234,28 @@ async function main(): Promise<void> {
     k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
     assertOrThrow(k.done_at === null && k.lines.some((l: any) => !l.sent && l.supply_id === eggs.id && l.quantity === 4), 'a sale after the send shows on the kitchen list (4 eggs); it is not stuck on "sent"');
 
+    console.log('\n─── the kitchen sees what it ordered until it arrives ───');
+    const sentEggs = k.lines.find((l: any) => l.sent && l.supply_id === eggs.id);
+    assertOrThrow(sentEggs && sentEggs.quantity === 26 && sentEggs.ordered_at, 'the 26 eggs sent stay on the kitchen list with a tick, not yet delivered');
+    const eggsOrderId = db.prepare('SELECT order_id FROM purchase_list_lines WHERE id = ?').get(sentEggs.id).order_id;
+    await api(baseUrl, `/api/purchasing/orders/${eggsOrderId}/ordered`, { method: 'POST', headers: M, body: {} });
+    await api(baseUrl, `/api/purchasing/orders/${eggsOrderId}/receive`, { method: 'POST', headers: M, body: { paid_with: 'other' } });
+    k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
+    assertOrThrow(!k.lines.some((l: any) => l.sent && l.supply_id === eggs.id), 'delivered: the sent eggs leave the kitchen list');
+    const autoEggs = k.lines.find((l: any) => !l.sent && l.supply_id === eggs.id);
+    await api(baseUrl, `/api/purchasing/list/lines/${autoEggs.id}`, { method: 'PUT', headers: K, body: { quantity: 10 } });
+    k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
+    const raised = k.lines.find((l: any) => l.id === autoEggs.id);
+    assertOrThrow(raised.quantity === 10 && raised.edited === true && raised.used === 4, 'chef raises 4 → 10: kept, marked as changed, sales 4 shown');
+
+    console.log('\n─── nothing lost overnight ───');
+    const yesterday = db.prepare(`INSERT INTO purchase_lists (list_date, created_at) VALUES ('2000-01-01', ?)`).run(now()).lastInsertRowid;
+    db.prepare(`UPDATE purchase_list_lines SET list_id = ? WHERE id = ?`).run(yesterday, autoEggs.id);
+    db.prepare(`INSERT INTO purchase_list_lines (list_id, area, supply_id, quantity, unit, source, created_at, updated_at) VALUES (?, 'kitchen', ?, 3, 'kg', 'pos', ?, ?)`).run(yesterday, salt.id, now(), now());
+    k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
+    assertOrThrow(k.lines.some((l: any) => l.id === autoEggs.id && l.quantity === 10), 'yesterday’s unsent 10 eggs (changed by the chef) move onto today’s list');
+    assertOrThrow(!k.lines.some((l: any) => l.supply_id === salt.id && l.quantity === 3), 'yesterday’s untouched register line is dropped (worked out again from sales)');
+
     console.log('\n✅ Purchase list tests passed');
   } finally {
     server.close();
