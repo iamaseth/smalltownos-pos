@@ -4,7 +4,7 @@ import { getDatabase } from '../db';
 import { hasPermission, requireAnyPermission, requirePermission } from '../services/authorization';
 import { storeCashPhoto } from './cash-handover';
 import { PurchasingAiError, purchasingAiReady, understandSpoken } from '../services/purchasing-ai';
-import { createVendorLink, vendorLinkStatus } from '../services/vendor-order-link';
+import { createVendorLink, messageLines, vendorLinkStatus } from '../services/vendor-order-link';
 import { PurchasingPhoneError, CODE_MINUTES as PHONE_CODE_MINUTES, allowedPeople as phoneAllowedPeople, createCode as createPhoneCode, listPhones, removePhone } from '../services/purchasing-phone';
 import { arrivingOrders, doorCheck, doorPaymentOf, invoicePhoto, invoicesOf, payAtDoor } from '../services/purchase-delivery';
 import { langOf, setLangOf } from '../services/purchase-list';
@@ -133,7 +133,7 @@ router.post('/orders/:id/vendor-link', requirePermission('purchasing.order'), ha
   // order opens inside Telegram, so our web address is not in the message.
   const app = (process.env.TELEGRAM_ORDER_APP || '').trim();
   const telegram_url = /^[A-Za-z0-9_]{3,64}\/[A-Za-z0-9_]{1,64}$/.test(app) ? `https://t.me/${app}?startapp=${link.token}` : null;
-  res.status(201).json({ path: `/vendor-order?t=${link.token}`, telegram_url, expires_at: link.expires_at, order: getPurchaseOrder(getDatabase(), id) });
+  res.status(201).json({ path: `/vendor-order?t=${link.token}`, telegram_url, expires_at: link.expires_at, order: getPurchaseOrder(getDatabase(), id), message_lines: messageLines(getDatabase(), id) });
 }));
 
 router.post('/orders', requirePermission('purchasing.order'), handle((req, res) => {

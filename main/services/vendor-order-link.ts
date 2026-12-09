@@ -60,7 +60,8 @@ function loadOrder(db: Db, id: number): OrderRow {
 
 /** Makes a new 7-day link for the order (older links for it stop working) and marks the order as sent. */
 export function createVendorLink(db: Db, orderId: number): { token: string; expires_at: string } {
-  const token = randomBytes(32).toString('base64url');
+  // 16 characters (96 random bits): short enough for a tidy Telegram message, far too many to guess.
+  const token = randomBytes(12).toString('base64url');
   const createdAt = now();
   const expiresAt = daysFromNowIso(VENDOR_LINK_DAYS);
   withTxn(() => {
@@ -97,7 +98,7 @@ interface LinkRow {
 /** Finds the live link for a token, or explains in plain words why it cannot be used. */
 function liveLink(db: Db, token: unknown): { link: LinkRow; order: OrderRow } {
   const raw = typeof token === 'string' ? token.trim() : '';
-  if (!/^[A-Za-z0-9_-]{40,64}$/.test(raw)) throw new PurchasingError(404, 'This link is not valid');
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(raw)) throw new PurchasingError(404, 'This link is not valid');
   const link = db.prepare(`
     SELECT id, order_id, expires_at, opened_at, confirmed_at, vendor_note, revoked_at
     FROM purchase_vendor_links WHERE token_hash = ?
@@ -141,22 +142,40 @@ export interface VendorOrderView {
   invoices: Array<{ kind: 'photo' | 'link'; host: string | null }>;
 }
 
+/** Last price paid per unit of this line (US cents), from the item's cost: same unit, or a pack of it. */
+function lastPrice(unitCost: number | null, baseUnit: string | null, packSize: number | null, unit: string | null): { price_minor: number | null; currency: string | null } {
+  if (unitCost === null || unitCost === undefined || !(Number(unitCost) > 0)) return { price_minor: null, currency: null };
+  const per = !unit || unit === baseUnit ? Number(unitCost) : unit === 'pack' && packSize ? Number(unitCost) * Number(packSize) : null;
+  return per === null ? { price_minor: null, currency: null } : { price_minor: Math.round(per * 100), currency: 'USD' };
+}
+
 function readLines(db: Db, orderId: number): VendorOrderLine[] {
   const rows = db.prepare(`
     SELECT l.id, l.supply_id AS _supply_id, l.catalog_item_id AS _catalog_id, COALESCE(c.name, l.description) AS name, COALESCE(c.name_km, s.name_km) AS name_km,
       l.quantity, l.unit, l.price_minor, l.price_currency AS currency,
-      l.vendor_answer, l.vendor_quantity, l.vendor_price_minor
+      l.vendor_answer, l.vendor_quantity, l.vendor_price_minor,
+      s.unit_cost AS _unit_cost, s.base_unit AS _base_unit, s.pack_size AS _pack_size
     FROM purchase_order_lines l
     LEFT JOIN supplies s ON s.id = l.supply_id
     LEFT JOIN vendor_catalog_items c ON c.id = l.catalog_item_id
     WHERE l.order_id = ? ORDER BY l.sort_order, l.id
-  `).all(orderId) as Array<Omit<VendorOrderLine, 'photo_url'> & { _supply_id: string | null; _catalog_id: string | null }>;
+  `).all(orderId) as Array<Omit<VendorOrderLine, 'photo_url'> & { _supply_id: string | null; _catalog_id: string | null; _unit_cost: number | null; _base_unit: string | null; _pack_size: number | null }>;
   const catalogPhotos = photoVersions(db, 'catalog');
   const supplyPhotos = photoVersions(db, 'supply');
-  return rows.map(({ _supply_id: supplyId, _catalog_id: catalogId, ...line }) => ({
+  return rows.map(({ _supply_id: supplyId, _catalog_id: catalogId, _unit_cost: unitCost, _base_unit: baseUnit, _pack_size: packSize, ...line }) => ({
     ...line,
+    // No price on the order: what we last paid for one unit (the supplier confirms it or types theirs).
+    ...(line.price_minor === null ? lastPrice(unitCost, baseUnit, packSize, line.unit) : {}),
     photo_url: (catalogId ? photoUrl('catalog', catalogId, catalogPhotos.get(catalogId)) : null)
       ?? (supplyId ? photoUrl('supply', supplyId, supplyPhotos.get(supplyId)) : null),
+  }));
+}
+
+/** For the Telegram message: each item with its amount and price for that amount (ours, or what we last paid). */
+export function messageLines(db: Db, orderId: number): Array<{ name: string; quantity: number | null; unit: string | null; total_minor: number | null; currency: string | null }> {
+  return readLines(db, orderId).map((l) => ({
+    name: l.name, quantity: l.quantity, unit: l.unit, currency: l.currency,
+    total_minor: l.price_minor === null || l.quantity === null ? null : Math.round(l.price_minor * l.quantity),
   }));
 }
 
@@ -233,10 +252,13 @@ export function saveVendorAnswer(db: Db, token: unknown, input: VendorAnswerInpu
           if (!Number.isInteger(price) || price < 0 || price > 1_000_000_000) throw new PurchasingError(400, `${line.name}: price is not valid`);
         }
       }
+      if (ok && input.ready === true && price === null && line.price_minor === null) throw new PurchasingError(400, `${line.name}: confirm the price`);
       const sameQty = quantity === null || quantity === line.quantity;
       const samePrice = price === null || price === line.price_minor;
       const answer = !ok ? 'unavailable' : sameQty && samePrice ? 'have' : 'changed';
-      update.run(answer, ok && !sameQty ? quantity : null, ok && !samePrice ? price : null, id, order.id);
+      // The price the supplier confirmed (per unit) is kept even when it is the one we showed.
+      update.run(answer, ok && !sameQty ? quantity : null, ok ? price : null, id, order.id);
+      if (ok && price !== null) db.prepare("UPDATE purchase_order_lines SET price_currency = COALESCE(price_currency, ?) WHERE id = ?").run(line.currency ?? 'USD', id);
     }
     const at = now();
     const invoice = cleanText(input.invoice_number, MAX_INVOICE);
