@@ -98,8 +98,10 @@ async function main(): Promise<void> {
     assertOrThrow(k.cutoff === '15:00' && k.done_at === null, 'cut-off shown; not done yet');
     k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
     assertEqualOrThrow(k.lines.length, 2, 'opening again does not fill it twice');
-    const bar = (await api(baseUrl, '/api/purchasing/list', { headers: B })).data;
-    assertOrThrow(bar.lines.length === 1 && bar.lines[0].supply_id === beer.id && bar.lines[0].quantity === 10, 'bar sees only its items: Angkor 10');
+    let bar = (await api(baseUrl, '/api/purchasing/list', { headers: B })).data;
+    assertEqualOrThrow(bar.lines.length, 0, 'the bar list is not filled from sales (the bar orders by its minimum / full levels)');
+    bar = (await api(baseUrl, '/api/purchasing/list/lines', { method: 'POST', headers: B, body: { lines: [{ supply_id: beer.id, quantity: 10 }] } })).data;
+    assertOrThrow(bar.lines.length === 1 && bar.lines[0].supply_id === beer.id && bar.lines[0].quantity === 10, 'bar adds by hand: Angkor 10');
 
     console.log('\n─── − / + and adding ───');
     assertEqualOrThrow((await api(baseUrl, `/api/purchasing/list/lines/${kBeef.id}`, { method: 'PUT', headers: K, body: { quantity: 1.5 } })).status, 200, 'kitchen + on beef');
@@ -125,7 +127,7 @@ async function main(): Promise<void> {
     console.log('\n─── keeps up with sales until Done ───');
     sell('p-angkor', 6, '-1 minutes');
     let barNow = (await api(baseUrl, '/api/purchasing/list', { headers: B })).data;
-    assertOrThrow(barNow.lines.find((l: any) => l.supply_id === beer.id)?.quantity === 16, 'a new sale shows up: Angkor 10 → 16');
+    assertOrThrow(barNow.lines.find((l: any) => l.supply_id === beer.id)?.quantity === 10, 'a sale does not change the bar’s list: Angkor stays 10');
     assertOrThrow(barNow.lines.find((l: any) => l.supply_id === eggs.id)?.quantity === 12, 'a line a person added stays as it is');
     k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
     assertEqualOrThrow(k.lines.find((l: any) => l.supply_id === beef.id).quantity, 2, 'beef the kitchen changed stays 2 kg');
@@ -206,10 +208,7 @@ async function main(): Promise<void> {
     all = (await api(baseUrl, '/api/purchasing/list/all', { headers: M })).data;
     assertOrThrow(all.to_send === 1 && all.sent_orders.length === 3, 'manager: 1 new line to send; the 3 sent orders listed');
     const barAfter = (await api(baseUrl, '/api/purchasing/list', { headers: B })).data;
-    assertOrThrow(!barAfter.lines.some((l: any) => !l.sent && l.supply_id === beer.id) && barAfter.first === false, 'after the order, old sales are not counted again (Angkor gone, counting from the order)');
-    sell('p-angkor', 4, '+0 seconds');
-    const barNew = (await api(baseUrl, '/api/purchasing/list', { headers: B })).data;
-    assertEqualOrThrow(barNew.lines.find((l: any) => !l.sent && l.supply_id === beer.id)?.quantity, 4, 'a sale after the order starts the next list: Angkor 4');
+    assertOrThrow(!barAfter.lines.some((l: any) => !l.sent && l.supply_id === beer.id), 'after the order, nothing new on the bar list');
 
     console.log('\n─── short or cancelled: back on the next list ───');
     await api(baseUrl, `/api/purchasing/orders/${eggOrder.id}/ordered`, { method: 'POST', headers: M, body: {} });

@@ -92,6 +92,42 @@ async function main(): Promise<void> {
     assertEqualOrThrow(db.prepare('SELECT stock_quantity AS q FROM supplies WHERE id = ?').get(items['House red'].id).q, 2250, '3 bottles = 2250 ml');
     assertEqualOrThrow((await api(baseUrl, '/api/purchasing/count/on-hand', { headers: B })).data.counted_ever, true, 'now counted');
 
+    console.log('\n─── bottles and cases ───');
+    db.prepare('UPDATE supplies SET pack_size = 24 WHERE id = ?').run(items['Angkor can'].id);
+    let hand2 = (await api(baseUrl, '/api/purchasing/count/on-hand', { headers: B })).data.items;
+    const ang = hand2.find((i: any) => i.name === 'Angkor can');
+    assertOrThrow(ang.kind === 'case' && ang.unit_label === 'cases' && ang.on_hand === 1.5, 'Angkor counts in cases of 24: 36 cans = 1.5 cases');
+    const bc = (await api(baseUrl, '/api/purchasing/count', { method: 'POST', headers: B, body: { kind: 'full', counts: [
+      { supply_id: items['Angkor can'].id, full: 3, loose: 7, photo: 55 },
+      { supply_id: items['Jameson'].id, full: 1, part: 0.5 },
+    ] } })).data;
+    assertEqualOrThrow(db.prepare('SELECT stock_quantity AS q FROM supplies WHERE id = ?').get(items['Angkor can'].id).q, 79, '3 cases + 7 loose = 79 cans');
+    assertEqualOrThrow(db.prepare('SELECT stock_quantity AS q FROM supplies WHERE id = ?').get(items['Jameson'].id).q, 1050, '1 bottle + a half-open one = 1050 ml');
+    assertOrThrow(bc.results.find((r: any) => r.name === 'Jameson').difference === -0.5, 'Jameson: expected 2 bottles, counted 1.5 → half a bottle missing');
+    assertOrThrow(/photo #55/.test(db.prepare(`SELECT reason FROM supply_movements WHERE supply_id = ? ORDER BY id DESC LIMIT 1`).get(items['Angkor can'].id).reason), 'the photo is kept with the count');
+
+    console.log('\n─── minimum / full and To order ───');
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing/count/levels', { method: 'PUT', headers: B, body: { area: 'bar', supply_id: items['Coke'].id, min: 2, full: 6 } })).status, 403, 'bar staff cannot set levels');
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing/count/levels', { method: 'PUT', headers: M, body: { area: 'bar', supply_id: items['Coke'].id, min: 6, full: 2 } })).status, 400, 'full must be more than the minimum');
+    const sug = (await api(baseUrl, `/api/purchasing/count/suggest?area=bar&supply_id=${items['Coke'].id}`, { headers: M })).data;
+    assertOrThrow(sug.min >= 1 && sug.full > sug.min, 'a suggestion: minimum and full');
+    db.prepare(`INSERT INTO vendors (id, name, created_at, updated_at) VALUES ('v-cam', 'Cambrew', ?, ?)`).run(now(), now());
+    for (const n of ['Coke', '7-Up', 'Angkor can']) db.prepare(`UPDATE supplies SET vendor_id = 'v-cam' WHERE id = ?`).run(items[n].id);
+    await api(baseUrl, '/api/purchasing/count/levels', { method: 'PUT', headers: M, body: { area: 'bar', supply_id: items['Angkor can'].id, min: 3, full: 10 } });
+    await api(baseUrl, '/api/purchasing/count/levels', { method: 'PUT', headers: M, body: { area: 'bar', supply_id: items['7-Up'].id, min: 2, full: 20 } });
+    let plan = (await api(baseUrl, '/api/purchasing/count/to-order', { headers: B })).data;
+    assertOrThrow(!plan.needs_count && plan.groups.length === 0, 'Angkor 3.3 cases (above 3), 7-Up 8 (above 2): nothing to order');
+    await api(baseUrl, '/api/purchasing/count/levels', { method: 'PUT', headers: M, body: { area: 'bar', supply_id: items['Coke'].id, min: 12, full: 30 } });
+    plan = (await api(baseUrl, '/api/purchasing/count/to-order', { headers: B })).data;
+    const cam = plan.groups[0];
+    assertOrThrow(plan.groups.length === 1 && cam.vendor_name === 'Cambrew' && cam.low_names.join() === 'Coke', 'Coke 10 is at its minimum 12: Cambrew comes up');
+    const q = (n: string) => cam.items.find((i: any) => i.name === n)?.quantity;
+    assertOrThrow(q('Coke') === 20 && q('7-Up') === 12 && q('Angkor can') === 7, 'the whole Cambrew order is topped up to full: Coke 20, 7-Up 12, Angkor 7 cases');
+    const made = await api(baseUrl, '/api/purchasing/count/make-order', { method: 'POST', headers: B, body: { vendor_id: 'v-cam' } });
+    assertOrThrow(made.status === 201 && made.data.order.status === 'draft' && made.data.order.vendor_id === 'v-cam', 'Make order: a Cambrew order waits for the manager');
+    const angLine = made.data.order.lines.find((l: any) => l.supply_id === items['Angkor can'].id);
+    assertOrThrow(angLine.quantity === 7 && angLine.unit === 'pack', 'Angkor ordered as 7 cases');
+
     console.log('\n✅ Purchase count tests passed');
   } finally {
     server.close();

@@ -8,7 +8,7 @@ import { createVendorLink, vendorLinkStatus } from '../services/vendor-order-lin
 import { PurchasingPhoneError, CODE_MINUTES as PHONE_CODE_MINUTES, allowedPeople as phoneAllowedPeople, createCode as createPhoneCode, listPhones, removePhone } from '../services/purchasing-phone';
 import { arrivingOrders, doorCheck, doorPaymentOf, invoicePhoto, invoicesOf, payAtDoor } from '../services/purchase-delivery';
 import { langOf, setLangOf } from '../services/purchase-list';
-import { onHand, saveCounts, spotCheck } from '../services/purchase-count';
+import { makeOrder, onHand, saveCounts, setLevels, spotCheck, suggestLevels, toOrder } from '../services/purchase-count';
 import { saveTicket } from '../services/purchase-tickets';
 import { addLines, areaList, areaOf, isArea, managerList, markDone, moveLine, resolveLine, returnMissingToList, sendList, setAreaOf, setLineQuantity, type Area } from '../services/purchase-list';
 import {
@@ -286,6 +286,23 @@ router.get('/count/on-hand', listStaff, handle((req, res) => {
 router.get('/count/spot', listStaff, handle((req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json(spotCheck(getDatabase(), listArea(req, req.query.area)));
+}));
+
+router.get('/count/to-order', listStaff, handle((req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(toOrder(getDatabase(), listArea(req, req.query.area)));
+}));
+
+router.post('/count/make-order', listStaff, handle((req, res) => {
+  res.status(201).json({ order: makeOrder(getDatabase(), listArea(req, req.body?.area), req.body?.vendor_id, userId(req)) });
+}));
+
+router.get('/count/suggest', listManager, handle((req, res) => {
+  res.json(suggestLevels(getDatabase(), req.query.area, req.query.supply_id));
+}));
+
+router.put('/count/levels', listManager, handle((req, res) => {
+  res.json({ item: setLevels(getDatabase(), req.body || {}) });
 }));
 
 router.post('/count', listStaff, handle((req, res) => {

@@ -12,7 +12,7 @@ import api from '@/lib/api';
 import { Btn, Card, ItemSearch, Label, Phone, VendorPicker, bigName, errorText, smallName, timeText, tr, type Item, type Lang, type Me, type Vendor } from './common';
 import { MicCard, heardName, useHeard } from './Voice';
 import { PhotoThumb } from './ItemPhoto';
-import { Count, OnHand } from './Count';
+import { BarToOrder, Count, OnHand } from './Count';
 import { OrderCard, type OrderSummary } from './Orders';
 
 type Area = 'kitchen' | 'bar';
@@ -223,7 +223,6 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
       .catch((error) => toast.error(errorText(error, 'Could not save')));
   };
 
-  const headSub = `${me.name ? `${me.name} · ` : ''}${lang === 'en' ? AREA[data.area].en : `${AREA[data.area].km} · ${AREA[data.area].en}`}`;
   // Bar: To order (this list) · On hand · Count.
   const barTabs = data.area === 'bar' ? (
     <div className="grid grid-cols-3 gap-1 rounded-2xl bg-neutral-200 p-1">
@@ -235,9 +234,9 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   ) : null;
   if (data.area === 'bar' && barTab !== 'list') {
     return (
-      <Phone title={lang === 'en' ? 'Bar' : 'បារ'} sub={headSub} onBack={onBack} right={right}>
+      <Phone title={one(lang, 'បារ', 'Bar')} onBack={onBack} right={right}>
         {barTabs}
-        {barTab === 'onhand' ? <OnHand area="bar" lang={lang} /> : <Count area="bar" lang={lang} />}
+        {barTab === 'onhand' ? <OnHand area="bar" lang={lang} canSetLevels={Boolean(me.can_manage_vendors)} /> : <Count area="bar" lang={lang} />}
       </Phone>
     );
   }
@@ -251,13 +250,15 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   }
   const byVendor = [...groupsMap.entries()].map(([name, lines]) => ({ name, lines }));
   return (
-    <Phone title={one(lang, 'បញ្ជីទិញ', 'AI list')} onBack={onBack} right={right}
+    <Phone title={data.area === 'bar' ? one(lang, 'បារ', 'Bar') : one(lang, 'បញ្ជីទិញ', 'AI list')} onBack={onBack} right={right}
       footer={open.length === 0
         ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-neutral-100 text-base font-semibold text-neutral-600">{one(lang, 'គ្មានអ្វីថ្មីត្រូវផ្ញើ', 'Nothing new to send')}</div>
         : data.done_at
           ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-50 text-base font-semibold text-emerald-800"><Check className="size-5" /> {one(lang, 'បានផ្ញើទៅ Ly', 'Sent to the manager')} {timeText(data.done_at)}</div>
           : <Btn tone="black" className="w-full text-lg" onClick={done}>{one(lang, 'ផ្ញើទៅ Ly', 'Send to the manager')}</Btn>}>
       {barTabs}
+      {data.area === 'bar' && <BarToOrder lang={lang} onCount={() => setBarTab('count')} />}
+      {data.area === 'bar' && <p className="px-1 pt-2 text-sm font-semibold text-neutral-600">{one(lang, 'អ្វីផ្សេងទៀត (ក្រូចឆ្មា ទឹកកក…)', 'Anything else (lemons, ice…)')}</p>}
       <div className="rounded-2xl bg-white px-4">
         {data.lines.length === 0 && <p className="py-4 text-neutral-500">{one(lang, 'មិនទាន់មានអ្វីទេ', 'Nothing yet.')}</p>}
         {byVendor.map((g) => (
