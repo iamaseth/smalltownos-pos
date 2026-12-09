@@ -329,7 +329,7 @@ router.post('/list/lines/:id/move', listManager, handle((req, res) => {
 }));
 
 router.post('/list/send', listManager, handle((req, res) => {
-  res.json(sendList(getDatabase(), userId(req)));
+  res.json(sendList(getDatabase(), userId(req), req.body?.vendor));
 }));
 
 /* ── deliveries: the kitchen counts at the door; invoice photos and links ── */

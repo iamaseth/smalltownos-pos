@@ -97,9 +97,6 @@ function LineRow({ line, onChange, showArea, onOpen, lang }: { line: ListLine; o
       <p className="line-clamp-1 text-sm text-[#414844]">
         {[small, showArea ? (lang === 'en' ? AREA[line.area].en : AREA[line.area].km) : null, showArea && line.added_by_name ? line.added_by_name : null].filter(Boolean).join(' · ')}
       </p>
-      {line.edited && line.used !== null && (
-        <p className="text-sm font-semibold text-amber-800">{tr(lang, 'ចុងភៅបានប្តូរ · លក់', 'Changed by the kitchen · sales')} {amountText(line.used, line.unit)}</p>
-      )}
       {line.is_new && <p className="text-sm font-semibold text-violet-700">{tr(lang, 'ថ្មី', 'new')}{onOpen ? ` · ${tr(lang, 'ចុចដើម្បីរៀបចំ', 'tap to tidy')}` : ''}</p>}
       {line.sent && <p className="text-sm font-semibold text-[#1B4332]">{tr(lang, 'បានផ្ញើ', 'sent')}</p>}
     </div>
@@ -432,11 +429,18 @@ export function ManagerList({ me, onBack, onEdit }: { me: Me; onBack: () => void
   const [data, setData] = useState<ManagerData | null>(null);
   const [toCopy, setToCopy] = useState<OrderSummary[]>([]);
   const [sheet, setSheet] = useState<Sheet>(null);
-  const [sending, setSending] = useState(false);
+  const [sending, setSending] = useState<string | null>(null);
   const load = useCallback(() => {
     api.get('/purchasing/list/all').then(({ data: d }) => setData(d)).catch((error) => toast.error(errorText(error, 'Could not open the list')));
-    // Orders made by Send that still need to go to the supplier (Send · Copy into their Telegram group).
-    api.get('/purchasing/orders', { params: { status: 'draft', limit: 100 } }).then(({ data: d }) => setToCopy(d.orders || [])).catch(() => setToCopy([]));
+    // Sent today (Copy or Telegram again), plus any order still not sent.
+    const today = new Date().toDateString();
+    Promise.all([
+      api.get('/purchasing/orders', { params: { status: 'draft', limit: 100 } }),
+      api.get('/purchasing/orders', { params: { status: 'ordered', limit: 100 } }),
+    ]).then(([a, b]) => setToCopy([
+      ...((a.data.orders || []) as OrderSummary[]),
+      ...((b.data.orders || []) as OrderSummary[]).filter((o) => { const at = o.sent_at ?? o.created_at; return new Date(at.replace(' ', 'T') + (at.includes('Z') ? '' : 'Z')).toDateString() === today; }),
+    ])).catch(() => setToCopy([]));
   }, []);
   useEffect(() => { load(); }, [load]);
   const lang = me.lang;
@@ -448,21 +452,22 @@ export function ManagerList({ me, onBack, onEdit }: { me: Me; onBack: () => void
   // After the cut-off time (3 pm) a list not sent yet shows red, so Ly knows to ask.
   const nowHm = `${String(new Date().getHours()).padStart(2, '0')}:${String(new Date().getMinutes()).padStart(2, '0')}`;
   const late = nowHm >= data.cutoff;
-  const send = () => {
-    if (data.new_count > 0) { toast.error(tr(lang, 'រៀបចំពាក្យថ្មីជាមុន', 'Tidy the new words first (tap each one)')); return; }
-    setSending(true);
-    api.post('/purchasing/list/send', {})
-      .then(({ data: d }) => { toast.success(`${tr(lang, 'បានផ្ញើ', 'Sent')}: ${d.orders.map((o: { vendor_name: string }) => o.vendor_name).join(', ')}`); load(); })
+  /** One supplier at a time. A supplier's order is marked sent; Market goes to Receive as the shopping list. */
+  const sendOne = (key: string, name: string) => {
+    setSending(key);
+    api.post('/purchasing/list/send', { vendor: key })
+      .then(async ({ data: d }) => {
+        for (const o of d.orders as Array<{ id: number }>) if (key !== 'market') await api.post(`/purchasing/orders/${o.id}/ordered`, {}).catch(() => undefined);
+        toast.success(`${tr(lang, 'បានផ្ញើ', 'Sent')}: ${name}`);
+        load();
+      })
       .catch((error) => toast.error(errorText(error, 'Could not send')))
-      .finally(() => setSending(false));
+      .finally(() => setSending(null));
   };
   const closeSheet = () => { setSheet(null); load(); };
 
   return (
-    <Phone title={tr(lang, 'បញ្ជាទិញ', 'Ordering')} sub={`${tr(lang, 'ផ្ទះបាយ និងបារ មុន', 'Kitchen and bar by')} ${cutoffText(data.cutoff)}`} onBack={onBack}
-      footer={data.to_send > 0 && (
-        <Btn tone="black" className="w-full" disabled={sending} onClick={send}><Send className="size-5" /> {tr(lang, `ផ្ញើ ${data.to_send}`, `Send ${data.to_send} item${data.to_send === 1 ? '' : 's'}`)}</Btn>
-      )}>
+    <Phone title={tr(lang, 'បញ្ជាទិញ', 'Ordering')} sub={`${tr(lang, 'ផ្ទះបាយ និងបារ មុន', 'Kitchen and bar by')} ${cutoffText(data.cutoff)}`} onBack={onBack}>
       {late && data.areas.some((a) => !a.done_at) && (
         <p className="text-sm font-semibold text-rose-700">
           {tr(lang, 'មិនទាន់ផ្ញើ', 'Not sent yet')}: {data.areas.filter((a) => !a.done_at).map((a) => (lang === 'en' ? AREA[a.area].en : AREA[a.area].km)).join(', ')}
@@ -473,15 +478,23 @@ export function ManagerList({ me, onBack, onEdit }: { me: Me; onBack: () => void
       {sheet?.kind === 'move' && <MoveSheet line={sheet.line} lang={lang} onDone={closeSheet} onCancel={() => setSheet(null)} />}
 
       {data.groups.length > 0 && <Label>{tr(lang, 'ត្រូវពិនិត្យ', 'To check')}</Label>}
-      {data.groups.length === 0 && toCopy.length === 0 && <Card><p className="text-neutral-500">{tr(lang, 'គ្មានអ្វីត្រូវពិនិត្យ', 'Nothing to check. Kitchen and bar lists show here when they tap Done.')}</p></Card>}
+      {data.groups.length === 0 && toCopy.length === 0 && <Card><p className="text-[#414844]">{tr(lang, 'គ្មានអ្វីត្រូវពិនិត្យ', 'Nothing to check. Kitchen and bar lists show here when they tap Send.')}</p></Card>}
       {data.groups.map((g) => (
         <section key={g.key} className={`overflow-hidden rounded-2xl border bg-white ${g.key === 'new' ? 'border-violet-300' : 'border-[#C1C8C2]'}`}>
-          <div className={`flex items-center justify-between gap-2 border-b px-4 py-2.5 ${g.key === 'new' ? 'border-violet-200 bg-violet-50' : 'border-[#C1C8C2] bg-[#F3F4F1]'}`}>
+          <div className={`flex items-center justify-between gap-2 border-b py-2.5 pe-3 ps-4 ${g.key === 'new' ? 'border-violet-200 bg-violet-50' : 'border-[#C1C8C2] bg-[#E8F1EA]'}`}>
             <div className="min-w-0">
-              <h2 className="truncate text-base font-bold text-[#1A1C1A]">{g.key === 'new' ? tr(lang, 'ពាក្យថ្មី', 'New words to tidy') : g.name}</h2>
-              <p className="text-xs text-[#414844]">{g.key === 'new' ? tr(lang, 'ចុចដើម្បីរៀបចំ', 'tap to tidy') : tr(lang, 'ចុចឈ្មោះដើម្បីប្តូរ', 'tap a name to move it')}</p>
+              <h2 className="flex items-center gap-2 text-base font-bold text-[#1A1C1A]">
+                <span className="truncate">{g.key === 'new' ? tr(lang, 'ពាក្យថ្មី', 'New words to tidy') : g.name}</span>
+                <span className="shrink-0 rounded-full bg-[#D5E7DB] px-2.5 py-0.5 text-sm font-semibold text-[#1B4332]">{g.lines.length}</span>
+              </h2>
+              <p className="text-xs text-[#414844]">{g.key === 'new' ? tr(lang, 'ចុចដើម្បីរៀបចំ', 'tap to tidy') : g.key === 'market' ? tr(lang, 'ទៅ ទទួល ជាបញ្ជីទិញ', 'goes to Receive as the shopping list') : tr(lang, 'ចុចឈ្មោះដើម្បីប្តូរ', 'tap a name to move it')}</p>
             </div>
-            <span className="shrink-0 rounded-full bg-[#D5E7DB] px-2.5 py-0.5 text-sm font-semibold text-[#1B4332]">{g.lines.length}</span>
+            {g.key !== 'new' && (
+              <button type="button" disabled={sending !== null} onClick={() => sendOne(g.key, g.name)}
+                className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-full bg-[#1B4332] px-4 text-sm font-semibold text-white active:scale-[0.98] disabled:opacity-50">
+                <Send className="size-4" /> {sending === g.key ? '…' : tr(lang, 'ផ្ញើ', 'Send')}
+              </button>
+            )}
           </div>
           <div className="divide-y divide-[#E2E3E0]">
             {g.lines.map((line) => (
@@ -494,8 +507,8 @@ export function ManagerList({ me, onBack, onEdit }: { me: Me; onBack: () => void
 
       {toCopy.length > 0 && (
         <>
-          <Label right={tr(lang, 'ផ្ញើ · ចម្លង ទៅ Telegram', 'Send · Copy, then paste in Telegram')}>{tr(lang, 'ទៅអ្នកផ្គត់ផ្គង់', 'To the suppliers')}</Label>
-          {toCopy.map((o) => <OrderCard key={o.id} o={o} me={me} onReceive={() => undefined} onEdit={onEdit} onChanged={load} />)}
+          <Label right={tr(lang, 'ចម្លង ឬ Telegram', 'Copy or Telegram to their group')}>{tr(lang, 'បានផ្ញើថ្ងៃនេះ', 'Sent today')}</Label>
+          {toCopy.map((o) => <OrderCard key={o.id} o={o} me={me} noReceive onReceive={() => undefined} onEdit={onEdit} onChanged={load} />)}
         </>
       )}
 
