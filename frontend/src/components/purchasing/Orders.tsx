@@ -280,29 +280,37 @@ async function copyWhenReady(text: Promise<string>): Promise<boolean> {
 }
 
 /** What the supplier gets in their Telegram group: the items, then their link (tick, change, add invoice). */
-function supplierText(o: OrderSummary, link: string): string {
-  return supplierMessage(o, link);
-}
+
+type MsgLine = { name: string; quantity: number | null; unit: string | null; total_minor: number | null; currency: string | null };
+const msgMoney = (minor: number, currency: string | null) => (currency === 'KHR' ? `${Math.round(minor).toLocaleString()}៛` : `$${(minor / 100).toFixed(2)}`);
 
 /**
- * The Telegram message: the order in plain words, then one line saying what to do and the link last.
- * The whole message goes in Telegram's "url" field, so nothing is added above it.
+ * The Telegram message, kept to what the supplier needs: each item with amount and price, the total,
+ * and the link last, short and without "https://".
  */
-function supplierMessage(o: { number: string; lines?: Array<{ name: string; quantity: number | null; unit: string | null }> }, link: string): string {
+function supplierMessage(number: string, lines: MsgLine[], link: string): string {
+  const usd = lines.reduce((t, l) => t + (l.total_minor !== null && l.currency !== 'KHR' ? l.total_minor : 0), 0);
+  const khr = lines.reduce((t, l) => t + (l.total_minor !== null && l.currency === 'KHR' ? l.total_minor : 0), 0);
+  const total = [usd ? msgMoney(usd, 'USD') : null, khr ? msgMoney(khr, 'KHR') : null].filter(Boolean).join(' + ');
   return [
-    `BackStreet · order ${o.number}`,
-    ...(o.lines ?? []).map((l) => `${l.name} — ${qtyText(l.quantity, l.unit)}`.trimEnd()),
+    `BackStreet · ${number}`,
+    ...lines.map((l) => `${l.name} ${qtyText(l.quantity, l.unit)}`.trimEnd() + (l.total_minor !== null ? ` · ${msgMoney(l.total_minor, l.currency)}` : '')),
+    ...(total ? [`Total ${total}`] : []),
     '',
-    'សូមធីកអ្វីដែលអ្នកនឹងដឹកមក · Tick what you will bring:',
-    link,
+    `ធីក · Tick: ${link.replace(/^https?:\/\//, '')}`,
   ].join('\n');
 }
-function telegramUrl(o: OrderSummary, link: string): string {
-  return `https://t.me/share/url?url=${encodeURIComponent(supplierMessage(o, link))}`;
+function telegramUrl(message: string): string {
+  return `https://t.me/share/url?url=${encodeURIComponent(message)}`;
 }
 /** The supplier's link: inside Telegram (Mini App) when the server has one, else our web page. */
 function supplierLink(data: { path: string; telegram_url?: string | null }): string {
   return data.telegram_url || `${window.location.origin}${data.path}`;
+}
+type LinkReply = { path: string; telegram_url?: string | null; message_lines?: MsgLine[]; order: Order };
+function messageFor(data: LinkReply): string {
+  const lines = data.message_lines ?? data.order.lines.map((l) => ({ name: l.description, quantity: l.quantity, unit: l.unit, total_minor: null, currency: null }));
+  return supplierMessage(data.order.number, lines, supplierLink(data));
 }
 
 /**
@@ -310,12 +318,8 @@ function supplierLink(data: { path: string; telegram_url?: string | null }): str
  * tap (phones block it later) and pointed at Telegram once the order and its supplier link are ready.
  */
 export async function openTelegram(orderId: number, win: Window | null): Promise<void> {
-  const [{ data: d }, { data: link }] = await Promise.all([
-    api.get(`/purchasing/orders/${orderId}`),
-    api.post(`/purchasing/orders/${orderId}/vendor-link`),
-  ]);
-  const o: Order = d.order;
-  const url = telegramUrl({ number: o.number, lines: o.lines.map((l) => ({ name: l.description, quantity: l.quantity, unit: l.unit })) } as OrderSummary, supplierLink(link));
+  const { data } = await api.post(`/purchasing/orders/${orderId}/vendor-link`);
+  const url = telegramUrl(messageFor(data as LinkReply));
   if (win) win.location.href = url; else window.location.href = url;
 }
 
@@ -338,7 +342,7 @@ export function OrderCard({ o, me, onReceive, onEdit, onChanged, receiveOnly, no
     const text = (async () => {
       if (markSent) await api.post(`/purchasing/orders/${o.id}/ordered`, {});
       const { data } = await api.post(`/purchasing/orders/${o.id}/vendor-link`);
-      return supplierText(o, supplierLink(data));
+      return messageFor(data as LinkReply);
     })();
     void copyWhenReady(text).then(async (ok) => {
       if (ok) { setCopied(true); toast.success(tr(lang, 'បានចម្លង · បិទភ្ជាប់ក្នុង Telegram', 'Copied. Paste it in their Telegram group.')); }
@@ -354,7 +358,7 @@ export function OrderCard({ o, me, onReceive, onEdit, onChanged, receiveOnly, no
     (async () => {
       if (o.status === 'draft') await api.post(`/purchasing/orders/${o.id}/ordered`, {});
       const { data } = await api.post(`/purchasing/orders/${o.id}/vendor-link`);
-      const url = telegramUrl(o, supplierLink(data));
+      const url = telegramUrl(messageFor(data as LinkReply));
       if (w) w.location.href = url; else window.location.href = url;
     })().catch((error) => { if (w) w.close(); toast.error(errorText(error, 'Did not work. Try again.')); })
       .finally(() => { setBusy(false); if (o.status === 'draft') onChanged(); });

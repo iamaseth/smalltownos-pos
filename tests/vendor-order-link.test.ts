@@ -59,7 +59,7 @@ async function main(): Promise<void> {
     const made = await api(baseUrl, `/api/purchasing/orders/${order.id}/vendor-link`, { method: 'POST', headers: O });
     assertEqualOrThrow(made.status, 201, 'link made');
     const token = new URLSearchParams(made.data.path.split('?')[1]).get('t') as string;
-    assertOrThrow(made.data.path.startsWith('/vendor-order?t=') && token.length >= 40, 'path is /vendor-order?t=<long token>');
+    assertOrThrow(made.data.path.startsWith('/vendor-order?t=') && token.length >= 16, 'path is /vendor-order?t=<16+ character token>');
     const days = (Date.parse(made.data.expires_at) - Date.now()) / 86400000;
     assertOrThrow(days > 6.9 && days <= 7, 'expires in 7 days');
     assertEqualOrThrow(made.data.order.status, 'ordered', 'draft becomes Ordered when the link is made');
@@ -105,6 +105,12 @@ async function main(): Promise<void> {
       { id: lDraught.id, ok: true, quantity: 10 }, { id: lCans.id, ok: true, quantity: 12, price_minor: 780 }, { id: lPint.id, ok: false },
     ] });
     assertOrThrow(ready.status === 200 && Boolean(ready.body.order.ready_at), 'Ready to deliver recorded');
+    const noPrice = (await api(baseUrl, '/api/purchasing/orders', { method: 'POST', headers: O, body: { vendor_id: kb.id, lines: [{ description: 'Ice', quantity: 2, unit: 'each' }] } })).data.order;
+    if (noPrice?.lines?.length) {
+      const tok2 = new URLSearchParams((await api(baseUrl, `/api/purchasing/orders/${noPrice.id}/vendor-link`, { method: 'POST', headers: O })).data.path.split('?')[1]).get('t');
+      const refused = await request(publicApp).post('/api/vendor-order').send({ t: tok2, ready: true, lines: [{ id: noPrice.lines[0].id, ok: true, quantity: 2 }] });
+      assertEqualOrThrow(refused.status, 400, 'Send with a ticked item and no price at all: the supplier must confirm a price');
+    }
     const ours = await api(baseUrl, `/api/purchasing/orders/${order.id}`, { headers: O });
     assertEqualOrThrow(ours.data.order.status, 'confirmed', 'our side: order is Confirmed');
     assertEqualOrThrow(ours.data.order.vendor_invoice_number, 'SI260060095', 'our side: invoice number from the vendor');

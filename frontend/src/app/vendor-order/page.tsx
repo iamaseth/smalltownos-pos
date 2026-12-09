@@ -23,14 +23,14 @@ type Draft = { ok: boolean; qty: number; price: number | null };
 
 const WORDS = {
   km: {
-    order: 'ការបញ្ជាទិញ', tick: 'ធីកអ្វីដែលអ្នកនឹងដឹកមក', none: 'មិនធីក = អ្នកមិនមាន', addPrice: 'ដាក់តម្លៃ (បើចង់)',
+    order: 'ការបញ្ជាទិញ', tick: 'ធីកអ្វីដែលអ្នកនឹងដឹកមក', none: 'មិនធីក = អ្នកមិនមាន', price: 'តម្លៃ', per: '/', fix: 'កែ', needPrice: 'ដាក់តម្លៃ', poNumber: 'លេខវិក្កយបត្រ / PO របស់អ្នក', total: 'សរុបត្រូវបង់', confirmTotal: 'សរុបនេះត្រឹមត្រូវ', confirmFirst: 'ធីក «សរុបនេះត្រឹមត្រូវ» ជាមុន', priceFirst: 'ដាក់តម្លៃសម្រាប់មុខទំនិញដែលបានធីក', cash: 'បង់ប្រាក់សុទ្ធពេលដឹក', credit: (d: number, by: string) => `ឥណទាន ${d} ថ្ងៃ · បង់មុន ${by}`, terms: 'ការបង់ប្រាក់',
     photo: 'រូបវិក្កយបត្ររបស់អ្នក (បើមាន)', photoReady: 'រូបថតរួចរាល់', remove: 'លុប', send: (n: number) => `ផ្ញើទៅ BackStreet · ${n} មុខ`,
     sent: 'បានផ្ញើ។ អ្នកនៅតែអាចកែបានរហូតដល់ពេលដឹក។', tickOne: 'ធីកយ៉ាងហោចណាស់មួយ', newPrice: 'តម្លៃថ្មី', ok: 'យល់ព្រម', cancel: 'បោះបង់',
     loading: 'កំពុងបើក…', noLink: 'តំណនេះមិនពេញលេញ។ សូមបើកតំណចុងក្រោយក្នុងក្រុម Telegram។', badPhoto: 'មិនអាចអានរូបថតបានទេ។ សូមថតម្តងទៀត។',
     sentPhoto: 'បានផ្ញើរូបវិក្កយបត្រ', other: 'English',
   },
   en: {
-    order: 'Order', tick: 'Tick what you will bring', none: 'not ticked = you don’t have it', addPrice: 'add your price (optional)',
+    order: 'Order', tick: 'Tick what you will bring', none: 'not ticked = you don’t have it', price: 'Price', per: '/', fix: 'change', needPrice: 'add price', poNumber: 'Your invoice / PO number', total: 'Total to be paid', confirmTotal: 'This total is correct', confirmFirst: 'Tick “This total is correct” first', priceFirst: 'Add a price for each ticked item', cash: 'Cash on delivery', credit: (d: number, by: string) => `Credit ${d} days · pay by ${by}`, terms: 'Payment',
     photo: 'Photo of your bill (if you have it)', photoReady: 'Photo ready', remove: 'Remove', send: (n: number) => `Send to BackStreet · ${n} item${n === 1 ? '' : 's'}`,
     sent: 'Sent. You can still change it until you deliver.', tickOne: 'Tick at least one item', newPrice: 'New price', ok: 'OK', cancel: 'Cancel',
     loading: 'Opening…', noLink: 'This link is not complete. Open the latest link in the Telegram group.', badPhoto: 'The photo could not be read. Take it again.',
@@ -87,6 +87,8 @@ export default function VendorOrderPage() {
   const [flash, setFlash] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
   const [invoicePhoto, setInvoicePhoto] = useState<string | null>(null);
+  const [invoice, setInvoice] = useState('');
+  const [totalOk, setTotalOk] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -95,17 +97,36 @@ export default function VendorOrderPage() {
     if (!t) { queueMicrotask(() => setError(WORDS.km.noLink)); return; }
     fetch(`/api/vendor-order?t=${encodeURIComponent(t)}`, { cache: 'no-store' })
       .then(async (res) => { if (!res.ok) throw new Error(await readError(res, 'This link is not valid')); return res.json(); })
-      .then((data: { order: Order }) => { setOrder(data.order); setDrafts(draftsFrom(data.order)); setLang(data.order.language); })
+      .then((data: { order: Order }) => { setOrder(data.order); setDrafts(draftsFrom(data.order)); setLang(data.order.language); setInvoice(data.order.invoice_number ?? ''); })
       .catch((e: Error) => setError(e.message));
   }, []);
 
   const w = WORDS[lang];
   const ticked = useMemo(() => (order ? order.lines.filter((l) => drafts[l.id]?.ok).length : 0), [order, drafts]);
+  const total = useMemo(() => {
+    if (!order) return { usd: 0, khr: 0 };
+    return order.lines.reduce((sum, l) => {
+      const d = drafts[l.id];
+      if (!d?.ok || d.price === null) return sum;
+      const amount = Math.round(d.price * d.qty);
+      return l.currency === 'KHR' ? { ...sum, khr: sum.khr + amount } : { ...sum, usd: sum.usd + amount };
+    }, { usd: 0, khr: 0 });
+  }, [order, drafts]);
+  const totalText = [total.usd ? money(total.usd, 'USD') : null, total.khr ? money(total.khr, 'KHR') : null].filter(Boolean).join(' + ') || '—';
+  /** Terms come from the supplier's settings: cash, or credit with the date to pay by. */
+  const termsText = (() => {
+    if (!order || order.terms_days === null) return null;
+    if (order.terms_days === 0) return w.cash;
+    const by = new Date(Date.parse(`${order.date}T00:00:00Z`) + order.terms_days * 86400000).toISOString().slice(0, 10);
+    return w.credit(order.terms_days, by);
+  })();
   const setDraft = (id: number, change: Partial<Draft>) => setDrafts((cur) => ({ ...cur, [id]: { ...cur[id], ...change } }));
 
   const send = async () => {
     if (!order || !token) return;
     if (ticked === 0) { setError(w.tickOne); return; }
+    if (order.lines.some((l) => drafts[l.id].ok && drafts[l.id].price === null)) { setError(w.priceFirst); return; }
+    if (!totalOk) { setError(w.confirmFirst); return; }
     setSaving(true);
     setError(null);
     try {
@@ -113,7 +134,7 @@ export default function VendorOrderPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          t: token, ready: true,
+          t: token, ready: true, invoice_number: invoice,
           ...(invoicePhoto ? { invoice_photo: invoicePhoto } : {}),
           lines: order.lines.map((l) => ({ id: l.id, ok: drafts[l.id].ok, quantity: drafts[l.id].qty, price_minor: drafts[l.id].price })),
         }),
@@ -185,15 +206,35 @@ export default function VendorOrderPage() {
               </div>
               {d.ok && (
                 <button type="button" onClick={() => setEditing({ id: l.id, text: d.price === null ? '' : l.currency === 'KHR' ? String(d.price) : (d.price / 100).toFixed(2) })}
-                  className="ms-[3.25rem] mt-1 block text-left text-sm text-[#414844]">
+                  className="ms-[3.25rem] mt-2 flex items-center gap-2 text-left">
                   {d.price === null
-                    ? <span className="border-b border-dashed border-[#9AA19C]">+ {w.addPrice}</span>
-                    : <span className={`border-b border-dashed border-[#9AA19C] ${priceChanged ? 'font-semibold text-amber-700' : ''}`}>{money(d.price, l.currency)}{unitText(l.unit) ? ` / ${unitText(l.unit)}` : ''} ✎</span>}
+                    ? <span className="rounded-full border-2 border-dashed border-orange-400 px-3 py-1 text-base font-semibold text-orange-700">+ {w.needPrice}</span>
+                    : <>
+                        <span className={`text-base font-semibold ${priceChanged ? 'text-amber-700' : ''}`}>{money(d.price, l.currency)}{unitText(l.unit) ? ` ${w.per} ${unitText(l.unit)}` : ''}</span>
+                        <span className="text-base text-[#414844]">= {money(Math.round(d.price * d.qty), l.currency)}</span>
+                        <span className="text-sm text-[#414844] underline">{w.fix}</span>
+                      </>}
                 </button>
               )}
             </div>
           );
         })}
+      </section>
+
+      <section className="mx-3 mt-3 overflow-hidden rounded-2xl border border-[#C1C8C2] bg-white">
+        <div className="flex items-center justify-between bg-[#E8F1EA] px-4 py-3">
+          <span className="text-lg font-bold">{w.total}</span>
+          <span className="text-2xl font-bold tabular-nums">{totalText}</span>
+        </div>
+        {termsText && <p className="border-t border-[#E2E3E0] px-4 py-2.5 text-base"><span className="text-[#414844]">{w.terms}:</span> <b>{termsText}</b></p>}
+        <label className="flex items-center gap-3 border-t border-[#E2E3E0] px-4 py-3">
+          <input type="checkbox" checked={totalOk} onChange={(e) => setTotalOk(e.target.checked)} className="size-6 accent-[#1B4332]" />
+          <span className="text-base font-semibold">{w.confirmTotal}</span>
+        </label>
+        <label className="block border-t border-[#E2E3E0] px-4 py-3">
+          <span className="text-sm text-[#414844]">{w.poNumber}</span>
+          <input value={invoice} onChange={(e) => setInvoice(e.target.value)} maxLength={60} className="mt-1 w-full rounded-xl border border-[#C1C8C2] px-3 py-2.5 text-lg" />
+        </label>
       </section>
 
       <div className="mx-3 mt-3">

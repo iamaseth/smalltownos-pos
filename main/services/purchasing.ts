@@ -615,7 +615,9 @@ export function receivePurchaseOrder(db: Db, id: number, input: ReceiveInput, ti
       const typed = optionalPrice(raw, `${supply.name} price`);
       // No price typed: the supplier's price (if they changed it on their link), else the order's.
       const lineWithVendor = line as PurchaseLineRow & { vendor_price_minor?: number | null };
-      const fallback = lineWithVendor.vendor_price_minor ?? line.price_minor;
+      // The supplier's price is for one unit; the line's price is for what arrived.
+      const vendorTotal = lineWithVendor.vendor_price_minor === null || lineWithVendor.vendor_price_minor === undefined ? null : Math.round(lineWithVendor.vendor_price_minor * quantity);
+      const fallback = vendorTotal ?? line.price_minor;
       const price = typed.price ?? (fallback ?? null);
       const cur = typed.price !== null ? typed.currency : (fallback !== null && fallback !== undefined ? line.price_currency : typed.currency);
       received.push({ lineId: line.id, supply, quantity, unit, baseQty: quantity > 0 ? baseQuantity(db, supply, quantity, unit, vendor?.id ?? null) : 0, price, currency: cur });
