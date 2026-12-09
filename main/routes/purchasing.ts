@@ -9,6 +9,7 @@ import { PurchasingPhoneError, CODE_MINUTES as PHONE_CODE_MINUTES, allowedPeople
 import { arrivingOrders, doorCheck, doorPaymentOf, invoicePhoto, invoicesOf, payAtDoor } from '../services/purchase-delivery';
 import { langOf, setLangOf } from '../services/purchase-list';
 import { onHand, saveCounts, spotCheck } from '../services/purchase-count';
+import { saveTicket } from '../services/purchase-tickets';
 import { addLines, areaList, areaOf, isArea, managerList, markDone, moveLine, resolveLine, returnMissingToList, sendList, setAreaOf, setLineQuantity, type Area } from '../services/purchase-list';
 import {
   PurchasingError,
@@ -173,6 +174,13 @@ router.post('/market', requirePermission('purchasing.receive'), handle((req, res
 router.post('/other', requirePermission('purchasing.receive'), handle((req, res) => {
   res.status(201).json({ order: createOtherPurchase(getDatabase(), req.body || {}, till(req), userId(req)) });
 }));
+
+/** Bought: one receipt = one ticket (Market / Staff food / Other), finished with the cashier's PIN. */
+router.post('/ticket', anyPurchasing, (req: Request, res: Response) => {
+  saveTicket(getDatabase(), req.body || {}, userId(req))
+    .then((order) => res.status(201).json({ order }))
+    .catch((error) => send(res, error));
+});
 
 router.post('/photos', anyPurchasing, handle((req, res) => {
   const body = req.body || {};

@@ -25,14 +25,24 @@ const amount = (q: number, unit: string | null) => `${Math.round(q * 1000) / 100
 const stepOf = (unit: string | null) => (unit === 'g' || unit === 'ml' ? 100 : unit === 'kg' || unit === 'l' ? 0.5 : 1);
 
 /** "Arriving" cards for the kitchen list. Hidden when nothing is on its way. */
-export function Arriving({ onOpen, lang }: { onOpen: (o: ArrivingOrder) => void; lang?: Lang }) {
+export function Arriving({ onOpen, lang, compact }: { onOpen: (o: ArrivingOrder) => void; lang?: Lang; compact?: boolean }) {
   const [orders, setOrders] = useState<ArrivingOrder[]>([]);
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     let live = true;
     api.get('/purchasing/door').then(({ data }) => { if (live) setOrders(data.orders); }).catch(() => undefined);
     return () => { live = false; };
   }, []);
   if (orders.length === 0) return null;
+  // On the AI list: one small button; the deliveries open only when tapped.
+  if (compact && !open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="flex w-full items-center justify-between rounded-2xl bg-white px-4 py-3 text-left">
+        <span className="flex items-center gap-2 font-semibold"><Truck className="size-5" /> {tr(lang, 'ទទួលទំនិញ', 'Deliveries')}</span>
+        <span className="text-sm font-bold">{orders.length} ›</span>
+      </button>
+    );
+  }
   const card = (o: ArrivingOrder) => (
     <button key={o.id} type="button" onClick={() => onOpen(o)}
       className={`flex w-full items-center gap-3 rounded-2xl p-3 text-left active:scale-[0.99] ${o.door_checked_at && !o.is_market ? 'bg-emerald-50' : 'bg-white'}`}>

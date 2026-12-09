@@ -450,7 +450,11 @@ function payOutReason(order: { number: string; kind: OrderKind; vendor_name: str
   return reason.length > 120 ? `${reason.slice(0, 117)}...` : reason;
 }
 
-export interface TillCheck { allowed: boolean; reason: string | null; session_id: number | null }
+export interface TillCheck {
+  allowed: boolean; reason: string | null; session_id: number | null;
+  /** The cashier who gave the cash (found by their PIN); the pay-out goes under their name. */
+  cashier_id?: string;
+}
 
 export function tillCheck(db: Db, canMoveCash: boolean): TillCheck {
   if (!canMoveCash) return { allowed: false, reason: 'You are not allowed to take cash from the till', session_id: null };
@@ -462,7 +466,7 @@ export function tillCheck(db: Db, canMoveCash: boolean): TillCheck {
 function payFromTill(db: Db, till: TillCheck, totals: { usd: number; khr: number }, reason: string, mediaId: number | null, userId: string): number {
   if (!till.allowed || till.session_id === null) throw new PurchasingError(409, `Cash from till is not possible: ${till.reason}`, 'till_not_allowed');
   if (totals.usd === 0 && totals.khr === 0) throw new PurchasingError(400, 'Enter how much was paid');
-  return recordTillPayOut(db, { sessionId: till.session_id, usdCents: totals.usd, khrRiel: totals.khr, reason, mediaId, userId });
+  return recordTillPayOut(db, { sessionId: till.session_id, usdCents: totals.usd, khrRiel: totals.khr, reason, mediaId, userId: till.cashier_id ?? userId });
 }
 
 function receiptPhotoId(list: Array<{ media_id: number; kind: PhotoKind }>): number | null {
