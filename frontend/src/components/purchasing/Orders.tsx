@@ -12,6 +12,7 @@ import {
 } from './common';
 import { AskSheet, MicCard, heardName, nextQuestion, useHeard, type Heard } from './Voice';
 import { InvoiceList, type InvoiceRow } from './Door';
+import { PayBill } from './Pay';
 
 const STATUS: Record<Order['status'], { label: string; cls: string }> = {
   draft: { label: 'Draft', cls: 'bg-neutral-100 text-neutral-700' },
@@ -579,8 +580,9 @@ export function WaitingScreen({ me, onReceive, onBack }: { me: Me; onReceive: (i
 /** History: everything finished (received deliveries, market tickets) and cancelled orders. */
 /** History: one card per order, by date. Green heading with paid / not paid on the right; tap for the items. */
 export function HistoryScreen({ me, onBack }: { me: Me; onBack: () => void }) {
-  const { orders } = useOrders('received,cancelled');
+  const { orders, load } = useOrders('received,cancelled');
   const [open, setOpen] = useState<Set<number>>(() => new Set());
+  const [paying, setPaying] = useState<OrderSummary | null>(null);
   const lang = me.lang;
   const toggle = (id: number) => setOpen((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const dayOf = (o: OrderSummary) => {
@@ -600,6 +602,10 @@ export function HistoryScreen({ me, onBack }: { me: Me; onBack: () => void }) {
     if (last && last.label === label) last.list.push(o); else days.push({ label, list: [o] });
   }
   const money = (minor: number, cur?: string | null) => (cur === 'KHR' ? `${Math.round(minor).toLocaleString()}៛` : `$${(minor / 100).toFixed(2)}`);
+  if (paying) {
+    return <PayBill me={me} orderId={paying.id} vendorId={paying.vendor_id ?? null} vendorName={vendorTitle(paying)} usd={paying.total_usd_cents} khr={paying.total_khr_riel}
+      onPaid={() => { setPaying(null); load(); }} onBack={() => setPaying(null)} />;
+  }
   return (
     <Phone title={tr(lang, 'ប្រវត្តិ', 'History')} onBack={onBack}>
       {orders === null && <p className="text-neutral-500">…</p>}
@@ -624,10 +630,18 @@ export function HistoryScreen({ me, onBack }: { me: Me; onBack: () => void }) {
                     </span>
                     <span className="block text-xs text-[#414844]">#{o.number} · {timeText(o.received_at ?? o.created_at)}{total !== '—' ? ` · ${total}` : ''}</span>
                   </span>
-                  <span className={`shrink-0 rounded-full px-3 py-1 text-sm font-semibold ${cancelled ? 'bg-neutral-200 text-neutral-700' : unpaid ? 'bg-amber-100 text-amber-800' : 'bg-[#1B4332] text-white'}`}>
-                    {cancelled ? tr(lang, 'បោះបង់', 'Cancelled') : unpaid ? tr(lang, 'មិនទាន់បង់', 'Not paid') : tr(lang, 'បានបង់', 'Paid')}
-                  </span>
+                  {!(unpaid && !cancelled && me.can_receive) && (
+                    <span className={`shrink-0 rounded-full px-3 py-1 text-sm font-semibold ${cancelled ? 'bg-neutral-200 text-neutral-700' : unpaid ? 'bg-amber-100 text-amber-800' : 'bg-[#1B4332] text-white'}`}>
+                      {cancelled ? tr(lang, 'បោះបង់', 'Cancelled') : unpaid ? tr(lang, 'មិនទាន់បង់', 'Not paid') : tr(lang, 'បានបង់', 'Paid')}
+                    </span>
+                  )}
                 </button>
+                {unpaid && !cancelled && me.can_receive && (
+                  <div className="flex items-center justify-between gap-2 border-b border-[#E2E3E0] bg-amber-50 px-4 py-2">
+                    <span className="text-sm font-semibold text-amber-800">{tr(lang, 'មិនទាន់បង់', 'Not paid')}</span>
+                    <button type="button" onClick={() => setPaying(o)} className="min-h-10 rounded-full bg-[#1B4332] px-5 text-sm font-semibold text-white">{tr(lang, 'បង់', 'Pay')}</button>
+                  </div>
+                )}
                 {shown && (
                   <ul className="divide-y divide-[#E2E3E0]">
                     {lines.map((l, i) => {
@@ -655,7 +669,7 @@ export function HistoryScreen({ me, onBack }: { me: Me; onBack: () => void }) {
 /* ── receive ──────────────────────────────────────────────────────────── */
 
 interface RLine { lineId: number; name: string; ordered: number; unit: string; got: string; delivered: boolean; changed: boolean; price: MoneyValue }
-type Pay = 'till' | 'other' | 'later';
+type Pay = 'till' | 'qr' | 'later';
 
 /**
  * Receive one delivery: the supplier on top (tap to change if someone else brought it), tick what came,
@@ -674,6 +688,7 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
   const [pinStage, setPinStage] = useState(false);
   const [pin, setPin] = useState('');
   const [pinMsg, setPinMsg] = useState<string | null>(null);
+  const [payNow, setPayNow] = useState(false);
   const [saving, setSaving] = useState(false);
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
   const [door, setDoor] = useState<{ checked_at: string; by_name: string | null } | null>(null);
@@ -723,7 +738,7 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
     const res = await api.post(`/purchasing/orders/${order.id}/receive`, {
       vendor_id: vendor?.id ?? null, remember_vendor: false, photos: photoBody,
       // Paid from the till: already taken with the cashier's PIN, so the order keeps that payment.
-      ...(pay === 'other' ? { paid_with: 'other' } : {}),
+      // QR and Pay later: received as a bill owed; QR is paid on the next screen, with the screenshot.
       lines: [
         ...lines.map((l) => {
           const got = l.delivered ? Number(l.got) || 0 : 0;
@@ -735,7 +750,7 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
     });
     toast.success(T('បានទទួល ស្តុកបានធ្វើបច្ចុប្បន្នភាព', 'Received. Stock updated.'));
     if (res.data.back_on_list > 0) toast(T(`ខ្វះ ${res.data.back_on_list} មុខ ត្រឡប់ទៅបញ្ជីវិញ`, `${res.data.back_on_list} short item${res.data.back_on_list === 1 ? '' : 's'} back on the next list`));
-    onDone();
+    if (pay === 'qr' && !doorPaid) setPayNow(true); else onDone();
   };
 
   const save = () => {
@@ -754,6 +769,11 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
       .catch((error) => { setPin(''); setPinMsg(errorText(error, 'Could not pay')); })
       .finally(() => setSaving(false));
   };
+
+  if (payNow) {
+    return <PayBill me={me} orderId={order.id} vendorId={vendor?.id ?? order.vendor_id} vendorName={vendor?.name ?? order.vendor_name ?? T('ផ្សារ', 'Market')}
+      usd={total.usd} khr={total.khr} onPaid={onDone} onBack={() => { toast(T('មិនទាន់បង់ · នៅក្នុង ប្រវត្តិ', 'Not paid yet · it waits in History')); onDone(); }} />;
+  }
 
   if (pinStage) {
     const press = (d: string) => {
@@ -779,7 +799,7 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
 
   const payOptions: Array<{ value: Pay; label: string; off?: boolean }> = [
     { value: 'till', label: T('ពីថតប្រាក់', 'From the till'), off: !me.till.allowed },
-    { value: 'other', label: T('ម្ចាស់ / ធនាគារ', 'Owner / bank') },
+    { value: 'qr', label: T('QR / ធនាគារ', 'QR / bank') },
     { value: 'later', label: T('បង់ពេលក្រោយ', 'Pay later') },
   ];
   const n = arrived.length + extrasIn.length;
@@ -858,6 +878,7 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
             ))}
           </div>
           {pay === 'till' && <p className="px-1 text-xs text-[#414844]">{T('ចុច រក្សាទុក ហើយអ្នកគិតលុយវាយលេខសម្ងាត់', 'Tap Save, then the cashier types their PIN.')}</p>}
+          {pay === 'qr' && <p className="px-1 text-xs text-[#414844]">{T('ចុច រក្សាទុក បន្ទាប់មកបង់ ហើយបន្ថែមរូបថតអេក្រង់', 'Tap Save, then pay in the bank app and add the screenshot.')}</p>}
           {!me.till.allowed && <p className="px-1 text-xs text-[#414844]">{T('មិនអាចយកពីថតបាន', 'Cash from till is off')}: {me.till.reason}</p>}
         </div>
       )}

@@ -153,6 +153,40 @@ async function main(): Promise<void> {
     await api(baseUrl, `/api/purchasing/orders/${o3.id}/ordered`, { method: 'POST', headers: O, body: { sent_via: 'telegram' } });
     await api(baseUrl, `/api/purchasing/orders/${o3.id}/receive`, { method: 'POST', headers: O, body: { lines: [{ line_id: o3.lines[0].id, received_quantity: 1, unit: 'kg' }] } });
     assertEqualOrThrow(db.prepare('SELECT payment_status FROM purchase_orders WHERE id = ?').get(o3.id).payment_status, 'unpaid', 'not paid at the door → an unpaid bill (accounts payable)');
+    console.log('\n─── paying a bill later: QR or cash from the till ───');
+    const payBill = (id: number, body: Record<string, unknown>, h = O) => api(baseUrl, `/api/purchasing/orders/${id}/pay-bill`, { method: 'POST', headers: h, body });
+    assertEqualOrThrow(Number(db.prepare("SELECT COUNT(*) AS n FROM purchase_payments WHERE order_id = ? AND method = 'till'").get(o2.id).n), 1, 'the door payment is kept as a payment record too');
+    assertEqualOrThrow((await payBill(o3.id, { method: 'qr', photo: PHOTO }, K)).status, 403, 'kitchen staff (no Receive permission) cannot pay bills');
+    assertEqualOrThrow((await payBill(o3.id, { method: 'qr' })).status, 400, 'QR needs the screenshot');
+    assertEqualOrThrow((await payBill(o3.id, { method: 'card', photo: PHOTO })).status, 400, 'only QR or till');
+    const qr = await payBill(o3.id, { method: 'qr', photo: PHOTO, reference: ' ACL 12345 ' });
+    assertOrThrow(qr.status === 200 && qr.data.payment.method === 'qr' && qr.data.payment.status === 'recorded' && qr.data.payment.source === 'manual' && qr.data.payment.reference === 'ACL 12345' && qr.data.payment.usd_cents === 900, 'QR payment recorded ($9.00, reference kept, waiting for the bank to confirm)');
+    const b3 = db.prepare('SELECT payment_status, paid_with FROM purchase_orders WHERE id = ?').get(o3.id);
+    assertOrThrow(b3.payment_status === 'paid' && b3.paid_with === 'other', 'the bill is paid (not from the till)');
+    assertEqualOrThrow((await payBill(o3.id, { method: 'qr', photo: PHOTO })).status, 409, 'cannot pay twice');
+    const proof = await api(baseUrl, `/api/purchasing/orders/${o3.id}/payments/${qr.data.payment.id}/photo`, { headers: O });
+    assertEqualOrThrow(proof.data.photo, PHOTO, 'the owner can see the screenshot');
+    const { confirmPayment } = require('../main/services/purchase-payments');
+    confirmPayment(db, qr.data.payment.id, { reference: 'BANK-REF-1' });
+    const confirmed = db.prepare('SELECT status, source, bank_reference FROM purchase_payments WHERE id = ?').get(qr.data.payment.id);
+    assertOrThrow(confirmed.status === 'confirmed' && confirmed.source === 'bank' && confirmed.bank_reference === 'BANK-REF-1', 'later, the bank can confirm the same record');
+
+    const o4 = (await api(baseUrl, '/api/purchasing/orders', { method: 'POST', headers: O, body: { vendor_id: sok.id, lines: [{ supply_id: pork.id, quantity: 1, unit: 'kg', price_minor: 600, currency: 'USD' }] } })).data.order;
+    await api(baseUrl, `/api/purchasing/orders/${o4.id}/ordered`, { method: 'POST', headers: O, body: {} });
+    await api(baseUrl, `/api/purchasing/orders/${o4.id}/receive`, { method: 'POST', headers: O, body: { lines: [{ line_id: o4.lines[0].id, received_quantity: 1, unit: 'kg' }] } });
+    assertEqualOrThrow((await payBill(o4.id, { method: 'till', photo: PHOTO, pin: '1111' })).data.code, 'wrong_pin', 'till cash needs a cashier PIN');
+    const tillPaid = await payBill(o4.id, { method: 'till', photo: PHOTO, pin: '4321' });
+    assertOrThrow(tillPaid.status === 200 && tillPaid.data.payment.method === 'till' && tillPaid.data.payment.paid_by_name === 'cashier1', 'paid from the till by cashier1');
+    const mv4 = db.prepare('SELECT * FROM cash_drawer_movements ORDER BY id DESC LIMIT 1').get();
+    assertOrThrow(mv4.amount_cents === 600 && /Pay bill/.test(mv4.reason) && mv4.created_by === 'cashier1', 'a pay-out in the shift, under the cashier');
+
+    console.log('\n─── each supplier’s QR code ───');
+    assertEqualOrThrow((await api(baseUrl, `/api/purchasing/vendors/${sok.id}/pay-qr`, { headers: K })).data.qr, null, 'no QR saved yet');
+    assertEqualOrThrow((await api(baseUrl, `/api/purchasing/vendors/${sok.id}/pay-qr`, { method: 'PUT', headers: O, body: {} })).status, 400, 'a photo is needed');
+    await api(baseUrl, `/api/purchasing/vendors/${sok.id}/pay-qr`, { method: 'PUT', headers: O, body: { photo: PHOTO } });
+    assertEqualOrThrow((await api(baseUrl, `/api/purchasing/vendors/${sok.id}/pay-qr`, { headers: K })).data.qr.photo, PHOTO, 'saved once, shown when paying');
+    assertEqualOrThrow((await api(baseUrl, `/api/purchasing/orders/${o4.id}`, { headers: O })).data.vendor_qr, true, 'the order says the supplier has a QR');
+
     console.log('\n✅ Purchase delivery tests passed');
   } finally {
     server.close();

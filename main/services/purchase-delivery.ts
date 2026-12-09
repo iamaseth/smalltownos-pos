@@ -16,6 +16,7 @@ import { recordTillPayOut } from './till-payout';
 import { photoUrl, photoVersions } from './item-photos';
 import { PurchasingError } from './purchasing';
 import { roundQuantity } from './units';
+import { recordDoorPayment } from './purchase-payments';
 
 type Db = ReturnType<typeof getDatabase>;
 export type InvoiceSource = 'vendor' | 'door';
@@ -27,7 +28,7 @@ const MAX_URL = 500;
 const OPEN = ['ordered', 'confirmed'];
 
 /** A photo as a data URL (jpeg/png/webp) from our own shrink step; anything else is refused. */
-function cleanPhoto(value: unknown): string | null {
+export function cleanPhoto(value: unknown): string | null {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value !== 'string' || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value)) {
     throw new PurchasingError(400, 'The photo could not be read. Take it again.');
@@ -262,6 +263,7 @@ export async function payAtDoor(db: Db, orderId: number, input: { usd_cents?: un
       UPDATE purchase_orders SET paid_with = 'till', cash_movement_id = ?, payment_status = 'paid', paid_at = ?, paid_by = ?,
         payment_photo = ?, updated_at = ? WHERE id = ?
     `).run(movementId, at, cashier.id, JSON.stringify([{ media_id: media.id, kind: 'receipt' }]), at, orderId);
+    recordDoorPayment(db, orderId, { usd, khr, movementId, paidBy: cashier.id, at, photo: input.photo as string });
     void actorUserId;
     return { usd_cents: usd, khr_riel: khr, paid_at: at, by_name: cashier.name };
   });

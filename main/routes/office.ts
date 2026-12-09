@@ -13,7 +13,8 @@ import { DepositAppError, CODE_MINUTES, allowedPeople, createCode, listPhones, r
 import QRCode from 'qrcode';
 import { OFFICE_ACCOUNTS } from '../../shared/office-accounts';
 import { MoneyError, moneyOutDay, owedBills, spending } from '../services/office-money';
-import { PurchasingError, markPurchasePaid } from '../services/purchasing';
+import { PurchasingError } from '../services/purchasing';
+import { payBill } from '../services/purchase-payments';
 import { DepositError, depositsPage, receiptPhoto, saveDeposit, setDepositsStart, undoDeposit } from '../services/office-deposits';
 
 /**
@@ -217,19 +218,19 @@ router.get('/money', (req: Request, res: Response) => {
   }
 });
 
-// Office pays an owed bill outside the till (the owner or the bank). Paying from the drawer stays on the till.
+// Office pays an owed bill by QR from the bank app: the screenshot is the proof (a reference is optional).
+// Cash from the till is paid on the phone (Purchasing), where the cashier types their PIN.
 router.post('/owed/:id/paid', (req: Request, res: Response) => {
-  try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) throw new OfficeError(400, 'bad_id', 'Choose a bill.');
-    const me = who(req);
-    if (!me.id) throw new OfficeError(401, 'no_user', 'Sign in again.');
-    markPurchasePaid(getDatabase(), id, { paid_with: 'other' }, { allowed: false, reason: 'Office pays outside the till', session_id: null }, me.id);
-    const date = typeof req.query.date === 'string' ? req.query.date : officeToday();
-    res.json({ day: moneyOutDay(date), owed: owedBills(officeToday()), spending: spending(date) });
-  } catch (error) {
-    fail(res, error);
-  }
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) { fail(res, new OfficeError(400, 'bad_id', 'Choose a bill.')); return; }
+  const me = who(req);
+  if (!me.id) { fail(res, new OfficeError(401, 'no_user', 'Sign in again.')); return; }
+  payBill(getDatabase(), id, { method: 'qr', reference: req.body?.reference, photo: req.body?.photo }, me.id)
+    .then(() => {
+      const date = typeof req.query.date === 'string' ? req.query.date : officeToday();
+      res.json({ day: moneyOutDay(date), owed: owedBills(officeToday()), spending: spending(date) });
+    })
+    .catch((error) => fail(res, error));
 });
 
 function booksPage(date: string) {
