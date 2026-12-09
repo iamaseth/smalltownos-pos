@@ -210,6 +210,8 @@ const fitsArea = (u: Usage, area: Area) => (area === 'bar' ? u.bar : u.kitchen);
  * time, and a long list is hard to read. Lines a person typed, changed, added or took off are never touched.
  */
 function refresh(db: Db, id: number, area: Area): void {
+  // The bar orders by its minimum and full levels (Bar → To order), not by what was sold.
+  if (area === 'bar') return;
   const window = salesWindow(db, area);
   const usage = salesUsage(db, window);
   // Only this list's lines count: anything changed or taken off before the last order belongs to the old list.
