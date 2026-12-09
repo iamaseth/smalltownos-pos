@@ -266,7 +266,9 @@ function refresh(db: Db, id: number, area: Area): void {
   const setQty = db.prepare('UPDATE purchase_list_lines SET quantity = ?, removed_at = NULL, updated_at = ? WHERE id = ?');
   const drop = db.prepare('UPDATE purchase_list_lines SET removed_at = ?, updated_at = ? WHERE id = ?');
   const wanted = new Map<string, { quantity: number; unit: string }>();
+  const alreadySent = new Set(partialSent()[area] ?? []);
   for (const [supplyId, u] of usage) {
+    if (alreadySent.has(supplyId)) continue; // sent with its supplier while the rest of this list waits
     const d = drinkInfo(db, supplyId);
     if (area === 'kitchen' && (d.drink || !fitsArea(u, area))) continue;
     if (area === 'bar' && (!d.drink || d.counted)) continue;
@@ -601,7 +603,7 @@ export function resolveLine(db: Db, lineId: unknown, input: { supply_id?: unknow
 }
 
 /** Another vendor for this line: only this list, or from now on (the item's usual vendor). */
-export function moveLine(db: Db, lineId: unknown, vendor: unknown, always: unknown, actorUserId: string) {
+export function moveLine(db: Db, lineId: unknown, vendor: unknown, always: unknown, _actorUserId: string) {
   withTxn(() => {
     const line = loadLine(db, lineId);
     if (line.order_id) throw new PurchasingError(409, 'Already sent to the vendor');
@@ -616,20 +618,33 @@ export function moveLine(db: Db, lineId: unknown, vendor: unknown, always: unkno
     if (always === true) {
       if (!line.supply_id) throw new PurchasingError(409, 'Tidy the new word first');
       db.prepare('UPDATE supplies SET vendor_id = ?, updated_at = ? WHERE id = ?').run(target === MARKET ? null : target, at, line.supply_id);
-      db.prepare(`UPDATE purchase_list_lines SET vendor_choice = NULL, updated_by = ?, updated_at = ?
-        WHERE list_id = ? AND supply_id = ? AND order_id IS NULL AND removed_at IS NULL`).run(actorUserId, at, line.list_id, line.supply_id);
+      // Moving to another supplier is not changing the amount: the line keeps following sales.
+      db.prepare(`UPDATE purchase_list_lines SET vendor_choice = NULL, updated_at = ?
+        WHERE list_id = ? AND supply_id = ? AND order_id IS NULL AND removed_at IS NULL`).run(at, line.list_id, line.supply_id);
     } else {
-      db.prepare('UPDATE purchase_list_lines SET vendor_choice = ?, updated_by = ?, updated_at = ? WHERE id = ?').run(target, actorUserId, at, line.id);
+      db.prepare('UPDATE purchase_list_lines SET vendor_choice = ?, updated_at = ? WHERE id = ?').run(target, at, line.id);
     }
   });
 }
 
 /** One draft order per vendor, and one Market list. New words must be tidied first. */
-export function sendList(db: Db, actorUserId: string) {
+/**
+ * Sent one supplier at a time: items already sent while the rest of that list waits. Sales keep counting
+ * from the same starting point until the whole list is sent, so these must not be put back on it.
+ * { kitchen: [supply_id, …], bar: […] }; cleared for an area when its list is all sent.
+ */
+const PARTIAL_KEY = 'purchase_list_partial';
+function partialSent(): Partial<Record<Area, string[]>> {
+  try { const v = JSON.parse(getSettingValue(PARTIAL_KEY) || '{}'); return v && typeof v === 'object' ? v as Partial<Record<Area, string[]>> : {}; } catch { return {}; }
+}
+
+/** Send: one supplier (vendor = its key, or 'market'), or everything when no vendor is given. */
+export function sendList(db: Db, actorUserId: string, vendor?: unknown) {
   return withTxn(() => {
     const date = businessToday(db);
     const id = listId(db, date);
-    const lines = readLines(db, id, null).filter((l) => !l.sent);
+    const only = typeof vendor === 'string' && vendor ? vendor : null;
+    const lines = readLines(db, id, null).filter((l) => !l.sent && (only === null || l.vendor_key === only));
     if (lines.length === 0) throw new PurchasingError(400, 'Nothing new to send');
     const unknown = lines.filter((l) => l.is_new);
     if (unknown.length) throw new PurchasingError(409, `Tidy the new words first: ${unknown.map((l) => l.name).slice(0, 5).join(', ')}`);
@@ -643,9 +658,20 @@ export function sendList(db: Db, actorUserId: string) {
     // The next list starts where this one stopped counting: when the kitchen (or bar) tapped Send to the
     // manager, else now. Sales after that go on the next list, so nothing is missed or counted twice.
     // The area's list opens again (not 'sent to the manager' any more) and keeps up with sales.
-    const sentAreas = [...new Set(lines.map((l) => l.area))];
+    // Sent one supplier at a time: an area starts its next list only when nothing of it is left to send.
+    const leftAfter = readLines(db, id, null).filter((l) => !l.sent && !lines.some((x) => x.id === l.id));
+    const touchedAreas = [...new Set(lines.map((l) => l.area))];
+    const sentAreas = touchedAreas.filter((a) => !leftAfter.some((l) => l.area === a));
     const doneAt = (area: Area) => (db.prepare('SELECT done_at FROM purchase_list_areas WHERE list_id = ? AND area = ?').get(id, area) as { done_at: string | null } | undefined)?.done_at ?? null;
-    upsertSettings({ [CUT_KEY]: JSON.stringify({ ...cuts(), ...Object.fromEntries(sentAreas.map((a) => [a, doneAt(a) ?? now()])) }) });
+    const partial = partialSent();
+    for (const a of touchedAreas) {
+      if (sentAreas.includes(a)) delete partial[a];
+      else partial[a] = [...new Set([...(partial[a] ?? []), ...lines.filter((l) => l.area === a && l.supply_id).map((l) => l.supply_id as string)])];
+    }
+    upsertSettings({
+      [CUT_KEY]: JSON.stringify({ ...cuts(), ...Object.fromEntries(sentAreas.map((a) => [a, doneAt(a) ?? now()])) }),
+      [PARTIAL_KEY]: JSON.stringify(partial),
+    });
     for (const a of sentAreas) db.prepare('UPDATE purchase_list_areas SET done_at = NULL, done_by = NULL WHERE list_id = ? AND area = ?').run(id, a);
     const mark = db.prepare('UPDATE purchase_list_lines SET order_id = ?, updated_by = ?, updated_at = ? WHERE id = ?');
     for (const [key, group] of byVendor) {

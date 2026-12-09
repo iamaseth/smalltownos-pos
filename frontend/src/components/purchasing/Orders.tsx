@@ -289,12 +289,18 @@ function supplierText(o: OrderSummary, link: string): string {
   ].join('\n');
 }
 
+/** Opens Telegram with the order typed in; the person picks the supplier's group and taps send. */
+function telegramUrl(o: OrderSummary, link: string): string {
+  const items = [`BackStreet order #${o.number}`, ...(o.lines ?? []).map((l) => `- ${l.name} ${qtyText(l.quantity, l.unit)}`.trimEnd()), '', 'Tick what you bring + invoice:'].join('\n');
+  return `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(items)}`;
+}
+
 type Tab = 'draft' | 'sent' | 'received' | 'history';
 const vendorTitle = (o: OrderSummary) =>
   o.kind === 'market' ? T('ផ្សារ', 'Market') : o.kind === 'other' ? (o.items_summary ?? T('ផ្សេង', 'Other')) : o.vendor_name ?? o.usual_vendor_name ?? T('មិនទាន់មានអ្នកផ្គត់ផ្គង់', 'No vendor yet');
 
 /** One order: the vendor big, then its items, then one or two buttons. */
-export function OrderCard({ o, me, onReceive, onEdit, onChanged, receiveOnly }: { o: OrderSummary; me: Me; onReceive: (id: number) => void; onEdit: (id: number) => void; onChanged: () => void; receiveOnly?: boolean }) {
+export function OrderCard({ o, me, onReceive, onEdit, onChanged, receiveOnly, noReceive }: { o: OrderSummary; me: Me; onReceive: (id: number) => void; onEdit: (id: number) => void; onChanged: () => void; receiveOnly?: boolean; noReceive?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [shown, setShown] = useState<string | null>(null);
@@ -316,6 +322,18 @@ export function OrderCard({ o, me, onReceive, onEdit, onChanged, receiveOnly }: 
     });
     text.catch((error) => toast.error(errorText(error, 'Did not work. Try again.')))
       .finally(() => { setBusy(false); if (markSent) onChanged(); });
+  };
+  /** Telegram: open it with the order typed in (the window opens on the tap, so the phone allows it). */
+  const telegram = () => {
+    const w = window.open('', '_blank');
+    setBusy(true);
+    (async () => {
+      if (o.status === 'draft') await api.post(`/purchasing/orders/${o.id}/ordered`, {});
+      const { data } = await api.post(`/purchasing/orders/${o.id}/vendor-link`);
+      const url = telegramUrl(o, `${window.location.origin}${data.path}`);
+      if (w) w.location.href = url; else window.location.href = url;
+    })().catch((error) => { if (w) w.close(); toast.error(errorText(error, 'Did not work. Try again.')); })
+      .finally(() => { setBusy(false); if (o.status === 'draft') onChanged(); });
   };
   /** The supplier cannot deliver: cancel it; its items go back on the next list. */
   const cancel = () => {
@@ -363,19 +381,22 @@ export function OrderCard({ o, me, onReceive, onEdit, onChanged, receiveOnly }: 
       )}
 
       {o.status === 'draft' && me.can_order && (
-        <div className="grid grid-cols-2 gap-2">
+        <div className={`grid gap-2 ${canLink ? 'grid-cols-3' : 'grid-cols-2'}`}>
           <Btn disabled={busy} onClick={() => onEdit(o.id)}>{tr(lang, 'កែ', 'Edit')}</Btn>
           {canLink
             ? <Btn tone="black" disabled={busy} onClick={() => copy(true)}>{tr(lang, 'ផ្ញើ · ចម្លង', 'Send · Copy')}</Btn>
             : <Btn tone="black" disabled={busy} onClick={markSent}>{tr(lang, 'ផ្ញើ', 'Send')}</Btn>}
+          {canLink && <Btn tone="blue" disabled={busy} onClick={telegram}>Telegram</Btn>}
         </div>
       )}
-      {sent && (
-        <div className={`grid gap-2 ${canLink && me.can_receive && !receiveOnly ? 'grid-cols-2' : 'grid-cols-1'}`}>
-          {canLink && !receiveOnly && <Btn tone="blue" disabled={busy} onClick={() => copy(false)}>{copied ? tr(lang, 'បានចម្លង ✓', 'Copied ✓') : tr(lang, 'ចម្លង', 'Copy')}</Btn>}
-          {me.can_receive && <Btn tone="green" disabled={busy} onClick={() => onReceive(o.id)}>{tr(lang, 'ទទួល', 'Receive')}</Btn>}
+      {sent && (canLink && !receiveOnly || (me.can_receive && !noReceive)) && (
+        <div className={`grid gap-2 ${(canLink && !receiveOnly ? 2 : 0) + (me.can_receive && !noReceive ? 1 : 0) > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+          {canLink && !receiveOnly && <Btn disabled={busy} onClick={() => copy(false)}>{copied ? tr(lang, 'បានចម្លង ✓', 'Copied ✓') : tr(lang, 'ចម្លង', 'Copy')}</Btn>}
+          {canLink && !receiveOnly && <Btn tone="blue" disabled={busy} onClick={telegram}>Telegram</Btn>}
+          {me.can_receive && !noReceive && <Btn tone="green" disabled={busy} onClick={() => onReceive(o.id)}>{tr(lang, 'ទទួល', 'Receive')}</Btn>}
         </div>
       )}
+      {sent && o.kind === 'market' && noReceive && <p className="text-sm text-[#414844]">{tr(lang, 'នៅក្នុង ទទួល ជាបញ្ជីទិញ', 'In Receive, as the shopping list')}</p>}
       {(sent || o.status === 'draft') && o.kind === 'order' && me.can_order && !o.paid_with && (
         <button type="button" disabled={busy} onClick={cancel} className="block w-full text-center text-sm text-rose-700 underline">{T('អ្នកផ្គត់ផ្គង់មិនអាចដឹកបាន · បោះបង់', 'Supplier can’t deliver · Cancel')}</button>
       )}

@@ -285,6 +285,29 @@ async function main(): Promise<void> {
     barList = (await api(baseUrl, '/api/purchasing/list', { headers: B })).data;
     assertOrThrow(!barList.lines.some((l: any) => l.supply_id === oj.id && l.source === 'pos'), 'a drink the bar counts (has a minimum) stays in Bar → To order, not on the list too');
 
+    console.log('\n─── send one supplier at a time ───');
+    db.prepare('UPDATE purchase_list_areas SET done_at = NULL').run();
+    sell('p-burger', 10, '+0 seconds');
+    await api(baseUrl, '/api/purchasing/vendors', { method: 'POST', headers: M, body: { name: 'Sok Meat' } });
+    const sok = db.prepare(`SELECT id FROM vendors WHERE name = 'Sok Meat'`).get().id;
+    k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
+    const beefOpen = k.lines.find((l: any) => !l.sent && l.supply_id === beef.id);
+    const eggsOpen = k.lines.find((l: any) => !l.sent && l.supply_id === eggs.id);
+    assertOrThrow(beefOpen && eggsOpen, 'burgers sold: beef and eggs on the kitchen list');
+    await api(baseUrl, `/api/purchasing/list/lines/${beefOpen.id}/move`, { method: 'POST', headers: M, body: { vendor: sok, always: false } });
+    const cutBefore = db.prepare(`SELECT value FROM settings WHERE key = 'purchase_list_cut'`).get()?.value;
+    const one = (await api(baseUrl, '/api/purchasing/list/send', { method: 'POST', headers: M, body: { vendor: sok } })).data;
+    assertOrThrow(one.orders.length === 1 && one.orders[0].vendor_name === 'Sok Meat', 'Send for one supplier makes only that order');
+    sell('p-burger', 2, '+0 seconds');
+    k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
+    assertOrThrow(k.lines.some((l: any) => l.sent && l.supply_id === beef.id), 'the beef shows as sent');
+    assertOrThrow(!k.lines.some((l: any) => !l.sent && l.supply_id === beef.id), 'the beef is not put back on the list while the rest waits');
+    assertOrThrow(k.lines.some((l: any) => !l.sent && l.supply_id === eggs.id), 'the eggs (another supplier) are still waiting to be sent');
+    assertEqualOrThrow(db.prepare(`SELECT value FROM settings WHERE key = 'purchase_list_cut'`).get()?.value, cutBefore, 'the list keeps counting from the same start until all of it is sent');
+    await api(baseUrl, '/api/purchasing/list/send', { method: 'POST', headers: M, body: {} });
+    const partialAfter = JSON.parse(db.prepare(`SELECT value FROM settings WHERE key = 'purchase_list_partial'`).get()?.value || '{}');
+    assertOrThrow(!partialAfter.kitchen, 'all sent: the next list starts fresh');
+
     console.log('\n✅ Purchase list tests passed');
   } finally {
     server.close();
