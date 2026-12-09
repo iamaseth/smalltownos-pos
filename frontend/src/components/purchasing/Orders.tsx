@@ -262,7 +262,7 @@ export interface OrderSummary {
   created_at: string; sent_at: string | null; received_at: string | null; total_usd_cents: number; total_khr_riel: number;
   line_count: number; items_summary: string | null; created_by_name: string | null; created_by_role: string | null;
   vendor_id?: string | null; payment_status?: string | null; paid_with?: string | null;
-  lines?: Array<{ name: string; quantity: number | null; unit: string | null }>;
+  lines?: Array<{ name: string; quantity: number | null; unit: string | null; received?: number | null; price?: number | null; currency?: string | null }>;
 }
 
 /**
@@ -328,7 +328,8 @@ const vendorTitle = (o: OrderSummary) =>
   o.kind === 'market' ? T('ផ្សារ', 'Market') : o.kind === 'other' ? (o.items_summary ?? T('ផ្សេង', 'Other')) : o.vendor_name ?? o.usual_vendor_name ?? T('មិនទាន់មានអ្នកផ្គត់ផ្គង់', 'No vendor yet');
 
 /** One order: the vendor big, then its items, then one or two buttons. */
-export function OrderCard({ o, me, onReceive, onEdit, onChanged, receiveOnly, noReceive }: { o: OrderSummary; me: Me; onReceive: (id: number) => void; onEdit: (id: number) => void; onChanged: () => void; receiveOnly?: boolean; noReceive?: boolean }) {
+export function OrderCard({ o, me, onReceive, onEdit, onChanged, receiveOnly, noReceive, fold }: { o: OrderSummary; me: Me; onReceive: (id: number) => void; onEdit: (id: number) => void; onChanged: () => void; receiveOnly?: boolean; noReceive?: boolean; fold?: boolean }) {
+  const [unfolded, setUnfolded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [shown, setShown] = useState<string | null>(null);
@@ -379,6 +380,42 @@ export function OrderCard({ o, me, onReceive, onEdit, onChanged, receiveOnly, no
 
   const when = o.status === 'received' ? o.received_at : sent ? o.sent_at ?? o.created_at : o.created_at;
   const lines = o.lines ?? [];
+  // Ordering → Sent today: green heading (tap to see the items), Telegram on the right.
+  if (fold) {
+    return (
+      <section className="overflow-hidden rounded-2xl border border-[#C1C8C2] bg-white">
+        <div className={`flex items-center gap-2 bg-[#E8F1EA] py-2.5 pe-3 ps-4 ${unfolded ? 'border-b border-[#C1C8C2]' : ''}`}>
+          <button type="button" onClick={() => setUnfolded(!unfolded)} aria-expanded={unfolded} className="min-w-0 flex-1 text-left">
+            <span className="flex items-center gap-2 text-base font-bold text-[#1A1C1A]">
+              <span className="truncate">{vendorTitle(o)}</span>
+              <span className="shrink-0 rounded-full bg-[#D5E7DB] px-2.5 py-0.5 text-sm font-semibold text-[#1B4332]">{o.line_count ?? lines.length}</span>
+              <ChevronDown className={`size-5 shrink-0 text-[#1B4332] transition-transform ${unfolded ? 'rotate-180' : ''}`} />
+            </span>
+            <span className="block text-xs text-[#414844]">#{o.number}{when ? ` · ${timeText(when)}` : ''}{copied ? ` · ${tr(lang, 'បានចម្លង', 'copied')}` : ''}</span>
+          </button>
+          {canLink
+            ? <button type="button" disabled={busy} onClick={telegram} className="min-h-10 shrink-0 rounded-full bg-[#229ED9] px-4 text-sm font-semibold text-white active:scale-[0.98] disabled:opacity-50">Telegram</button>
+            : <span className="shrink-0 text-xs text-[#414844]">{tr(lang, 'នៅក្នុង ទទួល', 'in Receive')}</span>}
+        </div>
+        {unfolded && (
+          <div>
+            <ul className="divide-y divide-[#E2E3E0]">
+              {lines.map((l, i) => (
+                <li key={i} className="flex items-center justify-between gap-3 px-4 py-2.5 text-base"><span className="min-w-0">{l.name}</span><span className="shrink-0 font-bold">{qtyText(l.quantity, l.unit)}</span></li>
+              ))}
+            </ul>
+            <div className="flex items-center justify-between gap-2 border-t border-[#E2E3E0] px-4 py-2.5">
+              {canLink ? <button type="button" disabled={busy} onClick={() => copy(o.status === 'draft')} className="text-sm font-semibold text-[#1B4332] underline">{copied ? tr(lang, 'បានចម្លង ✓', 'Copied ✓') : tr(lang, 'ចម្លង', 'Copy')}</button> : <span />}
+              {o.kind === 'order' && me.can_order && !o.paid_with && (
+                <button type="button" disabled={busy} onClick={cancel} className="text-sm text-rose-700 underline">{T('អ្នកផ្គត់ផ្គង់មិនអាចដឹកបាន · បោះបង់', 'Supplier can’t deliver · Cancel')}</button>
+              )}
+            </div>
+          </div>
+        )}
+        {shown && <textarea readOnly value={shown} rows={6} onFocus={(e) => e.currentTarget.select()} className="block w-full border-t border-[#E2E3E0] p-3 text-sm" />}
+      </section>
+    );
+  }
   return (
     <Card className="space-y-3">
       <div>
@@ -540,14 +577,77 @@ export function WaitingScreen({ me, onReceive, onBack }: { me: Me; onReceive: (i
 }
 
 /** History: everything finished (received deliveries, market tickets) and cancelled orders. */
+/** History: one card per order, by date. Green heading with paid / not paid on the right; tap for the items. */
 export function HistoryScreen({ me, onBack }: { me: Me; onBack: () => void }) {
-  const { orders, load } = useOrders('received,cancelled');
+  const { orders } = useOrders('received,cancelled');
+  const [open, setOpen] = useState<Set<number>>(() => new Set());
   const lang = me.lang;
+  const toggle = (id: number) => setOpen((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const dayOf = (o: OrderSummary) => {
+    const at = o.received_at ?? o.created_at;
+    return new Date(at.replace(' ', 'T') + (at.includes('Z') ? '' : 'Z'));
+  };
+  const dayLabel = (d: Date) => {
+    const today = new Date(); const y = new Date(); y.setDate(today.getDate() - 1);
+    if (d.toDateString() === today.toDateString()) return tr(lang, 'ថ្ងៃនេះ', 'Today');
+    if (d.toDateString() === y.toDateString()) return tr(lang, 'ម្សិលមិញ', 'Yesterday');
+    return d.toLocaleDateString(lang === 'en' ? 'en-GB' : 'km-KH', { weekday: 'short', day: 'numeric', month: 'short' });
+  };
+  const days: Array<{ label: string; list: OrderSummary[] }> = [];
+  for (const o of orders ?? []) {
+    const label = dayLabel(dayOf(o));
+    const last = days[days.length - 1];
+    if (last && last.label === label) last.list.push(o); else days.push({ label, list: [o] });
+  }
+  const money = (minor: number, cur?: string | null) => (cur === 'KHR' ? `${Math.round(minor).toLocaleString()}៛` : `$${(minor / 100).toFixed(2)}`);
   return (
     <Phone title={tr(lang, 'ប្រវត្តិ', 'History')} onBack={onBack}>
       {orders === null && <p className="text-neutral-500">…</p>}
-      {orders !== null && orders.length === 0 && <p className="p-2 text-center text-neutral-500">{tr(lang, 'គ្មាន', 'Nothing yet')}</p>}
-      {orders?.map((o) => <OrderCard key={o.id} o={o} me={me} onReceive={() => undefined} onEdit={() => undefined} onChanged={load} />)}
+      {orders !== null && orders.length === 0 && <p className="p-2 text-center text-[#414844]">{tr(lang, 'គ្មាន', 'Nothing yet')}</p>}
+      {days.map((d) => (
+        <div key={d.label} className="space-y-2">
+          <p className="px-1 pt-1 text-sm font-semibold text-[#414844]">{d.label}</p>
+          {d.list.map((o) => {
+            const shown = open.has(o.id);
+            const lines = o.lines ?? [];
+            const cancelled = o.status === 'cancelled';
+            const unpaid = o.payment_status === 'unpaid';
+            const total = totalsText(o.total_usd_cents, o.total_khr_riel);
+            return (
+              <section key={o.id} className="overflow-hidden rounded-2xl border border-[#C1C8C2] bg-white">
+                <button type="button" onClick={() => toggle(o.id)} aria-expanded={shown}
+                  className={`flex w-full items-center gap-2 bg-[#E8F1EA] px-4 py-2.5 text-left ${shown ? 'border-b border-[#C1C8C2]' : ''}`}>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2 text-base font-bold text-[#1A1C1A]">
+                      <span className="truncate">{vendorTitle(o)}</span>
+                      <ChevronDown className={`size-5 shrink-0 text-[#1B4332] transition-transform ${shown ? 'rotate-180' : ''}`} />
+                    </span>
+                    <span className="block text-xs text-[#414844]">#{o.number} · {timeText(o.received_at ?? o.created_at)}{total !== '—' ? ` · ${total}` : ''}</span>
+                  </span>
+                  <span className={`shrink-0 rounded-full px-3 py-1 text-sm font-semibold ${cancelled ? 'bg-neutral-200 text-neutral-700' : unpaid ? 'bg-amber-100 text-amber-800' : 'bg-[#1B4332] text-white'}`}>
+                    {cancelled ? tr(lang, 'បោះបង់', 'Cancelled') : unpaid ? tr(lang, 'មិនទាន់បង់', 'Not paid') : tr(lang, 'បានបង់', 'Paid')}
+                  </span>
+                </button>
+                {shown && (
+                  <ul className="divide-y divide-[#E2E3E0]">
+                    {lines.map((l, i) => {
+                      const q = l.received ?? l.quantity;
+                      return (
+                        <li key={i} className="flex items-center justify-between gap-3 px-4 py-2.5 text-base">
+                          <span className="min-w-0">{l.name}{q !== null && q !== undefined ? <span className="ms-2 text-[#414844]">{qtyText(q, l.unit)}</span> : null}</span>
+                          <span className="shrink-0 font-semibold">{l.price !== null && l.price !== undefined ? money(l.price, l.currency) : ''}</span>
+                        </li>
+                      );
+                    })}
+                    {total !== '—' && <li className="flex justify-between px-4 py-2.5 text-base font-bold"><span>{tr(lang, 'សរុប', 'Total')}</span><span>{total}</span></li>}
+                    {o.paid_with && <li className="px-4 py-2 text-sm text-[#414844]">{o.paid_with === 'till' ? tr(lang, 'បង់ពីថតប្រាក់', 'Paid from the till') : tr(lang, 'ម្ចាស់ / ធនាគារ', 'Owner / bank')}</li>}
+                  </ul>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      ))}
     </Phone>
   );
 }

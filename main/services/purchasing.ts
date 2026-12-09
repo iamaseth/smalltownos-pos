@@ -279,8 +279,8 @@ export function listPurchaseOrders(db: Db, filters: { status?: unknown; kind?: u
         SELECT l.description || CASE WHEN l.quantity IS NULL THEN '' ELSE ' ' || printf('%g', l.quantity) END
           || CASE WHEN l.unit IS NULL OR l.unit = 'each' THEN '' ELSE ' ' || l.unit END AS item
         FROM purchase_order_lines l WHERE l.order_id = o.id ORDER BY l.sort_order, l.id LIMIT 6) x) AS items_summary,
-      (SELECT json_group_array(json_object('name', y.description, 'quantity', y.quantity, 'unit', y.unit)) FROM (
-        SELECT l.description, l.quantity, l.unit FROM purchase_order_lines l WHERE l.order_id = o.id ORDER BY l.sort_order, l.id LIMIT 60) y) AS lines_json,
+      (SELECT json_group_array(json_object('name', y.description, 'quantity', y.quantity, 'unit', y.unit, 'received', y.received_quantity, 'price', y.price_minor, 'currency', y.price_currency)) FROM (
+        SELECT l.description, l.quantity, l.unit, l.received_quantity, l.price_minor, l.price_currency FROM purchase_order_lines l WHERE l.order_id = o.id ORDER BY l.sort_order, l.id LIMIT 60) y) AS lines_json,
       (SELECT v.name FROM purchase_order_lines l JOIN supplies s ON s.id = l.supply_id JOIN vendors v ON v.id = s.vendor_id AND v.deleted_at IS NULL
         WHERE l.order_id = o.id ORDER BY l.sort_order, l.id LIMIT 1) AS usual_vendor_name
     FROM purchase_orders o LEFT JOIN users u ON u.id = o.created_by
@@ -289,7 +289,7 @@ export function listPurchaseOrders(db: Db, filters: { status?: unknown; kind?: u
   `).all(...params, limit) as Array<Record<string, unknown> & { lines_json?: string | null }>;
   // The items of each order, so the list can show them without opening every order.
   return rows.map(({ lines_json: json, ...row }) => {
-    let lines: Array<{ name: string; quantity: number | null; unit: string | null }> = [];
+    let lines: Array<{ name: string; quantity: number | null; unit: string | null; received?: number | null; price?: number | null; currency?: string | null }> = [];
     try { lines = JSON.parse(json || '[]'); } catch { lines = []; }
     return { ...row, lines };
   });

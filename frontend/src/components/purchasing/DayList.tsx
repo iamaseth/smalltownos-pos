@@ -430,6 +430,8 @@ export function ManagerList({ me, onBack, onEdit }: { me: Me; onBack: () => void
   const [toCopy, setToCopy] = useState<OrderSummary[]>([]);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [sending, setSending] = useState<string | null>(null);
+  /** Supplier groups opened to check (tap the heading). New words always stay open. */
+  const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set());
   const load = useCallback(() => {
     api.get('/purchasing/list/all').then(({ data: d }) => setData(d)).catch((error) => toast.error(errorText(error, 'Could not open the list')));
     // Sent today (Copy or Telegram again), plus any order still not sent.
@@ -486,14 +488,16 @@ export function ManagerList({ me, onBack, onEdit }: { me: Me; onBack: () => void
       {data.groups.length === 0 && toCopy.length === 0 && <Card><p className="text-[#414844]">{tr(lang, 'គ្មានអ្វីត្រូវពិនិត្យ', 'Nothing to check. Kitchen and bar lists show here when they tap Send.')}</p></Card>}
       {data.groups.map((g) => (
         <section key={g.key} className={`overflow-hidden rounded-2xl border bg-white ${g.key === 'new' ? 'border-violet-300' : 'border-[#C1C8C2]'}`}>
-          <div className={`flex items-center justify-between gap-2 border-b py-2.5 pe-3 ps-4 ${g.key === 'new' ? 'border-violet-200 bg-violet-50' : 'border-[#C1C8C2] bg-[#E8F1EA]'}`}>
-            <div className="min-w-0">
+          <div className={`flex items-center justify-between gap-2 py-2.5 pe-3 ps-4 ${g.key === 'new' ? 'border-b border-violet-200 bg-violet-50' : `bg-[#E8F1EA] ${openGroups.has(g.key) ? 'border-b border-[#C1C8C2]' : ''}`}`}>
+            <button type="button" disabled={g.key === 'new'} aria-expanded={g.key === 'new' || openGroups.has(g.key)}
+              onClick={() => setOpenGroups((c) => { const n = new Set(c); if (n.has(g.key)) n.delete(g.key); else n.add(g.key); return n; })} className="min-w-0 flex-1 text-left">
               <h2 className="flex items-center gap-2 text-base font-bold text-[#1A1C1A]">
                 <span className="truncate">{g.key === 'new' ? tr(lang, 'ពាក្យថ្មី', 'New words to tidy') : g.name}</span>
                 <span className="shrink-0 rounded-full bg-[#D5E7DB] px-2.5 py-0.5 text-sm font-semibold text-[#1B4332]">{g.lines.length}</span>
+                {g.key !== 'new' && <ChevronDown className={`size-5 shrink-0 text-[#1B4332] transition-transform ${openGroups.has(g.key) ? 'rotate-180' : ''}`} />}
               </h2>
-              <p className="text-xs text-[#414844]">{g.key === 'new' ? tr(lang, 'ចុចដើម្បីរៀបចំ', 'tap to tidy') : g.key === 'market' ? tr(lang, 'ទៅ ទទួល ជាបញ្ជីទិញ', 'goes to Receive as the shopping list') : tr(lang, 'ចុចឈ្មោះដើម្បីប្តូរ', 'tap a name to move it')}</p>
-            </div>
+              <p className="text-xs text-[#414844]">{g.key === 'new' ? tr(lang, 'ចុចដើម្បីរៀបចំ', 'tap to tidy') : g.key === 'market' ? tr(lang, 'ទៅ ទទួល ជាបញ្ជីទិញ', 'goes to Receive as the shopping list') : openGroups.has(g.key) ? tr(lang, 'ចុចឈ្មោះមុខទំនិញដើម្បីប្តូរ', 'tap an item to move it') : tr(lang, 'ចុចដើម្បីមើល', 'tap to check')}</p>
+            </button>
             {g.key !== 'new' && (
               <button type="button" disabled={sending !== null} onClick={() => sendOne(g.key, g.name)}
                 className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-full bg-[#1B4332] px-4 text-sm font-semibold text-white active:scale-[0.98] disabled:opacity-50">
@@ -501,19 +505,21 @@ export function ManagerList({ me, onBack, onEdit }: { me: Me; onBack: () => void
               </button>
             )}
           </div>
-          <div className="divide-y divide-[#E2E3E0]">
-            {g.lines.map((line) => (
-              <LineRow key={line.id} line={line} lang={me.lang} showArea onChange={(q) => change(line, q)}
-                onOpen={() => setSheet({ kind: line.is_new ? 'tidy' : 'move', line })} />
-            ))}
-          </div>
+          {(g.key === 'new' || openGroups.has(g.key)) && (
+            <div className="divide-y divide-[#E2E3E0]">
+              {g.lines.map((line) => (
+                <LineRow key={line.id} line={line} lang={me.lang} showArea onChange={(q) => change(line, q)}
+                  onOpen={() => setSheet({ kind: line.is_new ? 'tidy' : 'move', line })} />
+              ))}
+            </div>
+          )}
         </section>
       ))}
 
       {toCopy.length > 0 && (
         <>
           <Label right={tr(lang, 'ចម្លង ឬ Telegram', 'Copy or Telegram to their group')}>{tr(lang, 'បានផ្ញើថ្ងៃនេះ', 'Sent today')}</Label>
-          {toCopy.map((o) => <OrderCard key={o.id} o={o} me={me} noReceive onReceive={() => undefined} onEdit={onEdit} onChanged={load} />)}
+          {toCopy.map((o) => <OrderCard key={o.id} o={o} me={me} fold noReceive onReceive={() => undefined} onEdit={onEdit} onChanged={load} />)}
         </>
       )}
 
