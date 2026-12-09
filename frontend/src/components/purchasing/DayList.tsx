@@ -74,11 +74,11 @@ function DishList({ dishes }: { dishes: Array<{ name: string; sold: number }> })
 }
 
 /** − amount + in one pill. */
-function Stepper({ line, onChange }: { line: ListLine; onChange: (q: number) => void }) {
+function Stepper({ line, onChange, plus }: { line: ListLine; onChange: (q: number) => void; plus?: boolean }) {
   return (
     <div className="flex shrink-0 items-center rounded-full border border-[#C1C8C2] bg-[#F3F4F1] p-0.5">
       <RoundBtn label="Less" onClick={() => onChange(Math.max(0, Math.round((line.quantity - line.step) * 1000) / 1000))}><Minus className="size-5" /></RoundBtn>
-      <span className="min-w-[3.25rem] text-center text-base font-bold">{amountText(line.quantity, line.unit)}</span>
+      <span className="min-w-[3.25rem] text-center text-base font-bold">{plus ? '+' : ''}{amountText(line.quantity, line.unit)}</span>
       <RoundBtn label="More" onClick={() => onChange(Math.round((line.quantity + line.step) * 1000) / 1000)}><Plus className="size-5" /></RoundBtn>
     </div>
   );
@@ -124,37 +124,62 @@ function LineRow({ line, onChange, showArea, onOpen, lang }: { line: ListLine; o
 /** Khmer only in Khmer mode (the kitchen reads one language); English after EN. */
 const one = (lang: Lang | undefined, km: string, en: string) => (lang === 'en' ? en : km);
 
+/** One item on the kitchen list: what is already ordered (✓) and the extra still to send, side by side. */
+interface KitchenItem { key: string; name: string; name_km: string | null; is_new: boolean; unit: string; ordered: number; ordered_at: string | null; sentLine: ListLine | null; open: ListLine | null }
+
+function kitchenItems(lines: ListLine[]): KitchenItem[] {
+  const map = new Map<string, KitchenItem>();
+  for (const l of lines) {
+    const key = l.supply_id ? `s${l.supply_id}` : `l${l.id}`;
+    const it = map.get(key) ?? { key, name: l.name, name_km: l.name_km, is_new: l.is_new, unit: l.unit, ordered: 0, ordered_at: null, sentLine: null, open: null };
+    if (l.sent) {
+      it.ordered = Math.round((it.ordered + l.quantity) * 1000) / 1000;
+      if (l.ordered_at && (!it.ordered_at || l.ordered_at > it.ordered_at)) it.ordered_at = l.ordered_at;
+      it.sentLine = it.sentLine ?? l;
+    } else if (!it.open) it.open = l;
+    else { map.set(`l${l.id}`, { key: `l${l.id}`, name: l.name, name_km: l.name_km, is_new: l.is_new, unit: l.unit, ordered: 0, ordered_at: null, sentLine: null, open: l }); continue; }
+    map.set(key, it);
+  }
+  return [...map.values()];
+}
+
 /**
- * Kitchen: one line per item. Name, − amount +. Tap the name to see what sold.
- * Sent (to the manager, or on to the supplier): grey with ✓ until it is delivered; + asks for more.
+ * Kitchen: one row per item. ✓ amount = already ordered (on its way); the pill next to it = the extra to send.
+ * Nothing extra: ✓ and + only. Tap the name to see the dishes sold.
  */
-function KitchenRow({ line, onChange, onMore, lang, waiting }: { line: ListLine; onChange: (q: number) => void; onMore: () => void; lang?: Lang; waiting: boolean }) {
+function KitchenRow({ item, onChange, onMore, lang, waiting }: { item: KitchenItem; onChange: (line: ListLine, q: number) => void; onMore: () => void; lang?: Lang; waiting: boolean }) {
   const [open, setOpen] = useState(false);
-  const locked = line.sent || waiting;
-  const dishes = line.used_by.filter((d) => d.sold > 0);
+  const line = item.open;
+  const dishes = (line ?? item.sentLine)?.used_by.filter((d) => d.sold > 0) ?? [];
+  const extra = line?.quantity ?? 0;
+  const total = Math.round((item.ordered + extra) * 1000) / 1000;
+  const sub: string[] = [];
+  if (item.ordered > 0) sub.push(`${line ? `${amountText(item.ordered, item.unit)} ` : ''}${one(lang, 'បានបញ្ជាទិញ', 'ordered')}${item.ordered_at ? ` ${timeText(item.ordered_at)}` : ''}`);
+  if (item.ordered > 0 && line) sub.push(`${amountText(extra, item.unit)} ${waiting ? one(lang, 'បានផ្ញើទៅ Ly', 'sent to the manager') : one(lang, 'ទៀតត្រូវផ្ញើ', 'more to send')}`, `${amountText(total, item.unit)} ${one(lang, 'សរុប', 'in all')}`);
+  if (!item.ordered && line && waiting) sub.push(one(lang, 'បានផ្ញើទៅ Ly', 'sent to the manager'));
+  if (line?.edited && line.used !== null) sub.push(`${one(lang, 'លក់', 'sales')} ${amountText(line.used, line.unit)}`);
   return (
     <div className="px-4 py-3">
-      <div className="flex items-center gap-3">
+      <div className={`flex items-center gap-2 ${item.ordered > 0 && line ? 'flex-wrap' : ''}`}>
         <button type="button" onClick={() => dishes.length > 0 && setOpen(!open)} aria-expanded={open}
-          className="flex min-w-0 flex-1 items-center gap-1 text-left">
-          <span className={`min-w-0 break-words text-lg font-semibold leading-snug ${locked ? 'text-[#414844]' : 'text-[#1A1C1A]'}`}>
-            {lang === 'en' ? line.name : (line.name_km || line.name)}
-            {line.is_new && <span className="ms-2 text-xs font-semibold text-violet-700">{one(lang, 'ថ្មី', 'new')}</span>}
+          className={`flex min-w-0 items-center gap-1 text-left ${item.ordered > 0 && line ? 'w-full' : 'flex-1'}`}>
+          <span className="min-w-0 break-words text-lg font-semibold leading-snug text-[#1A1C1A]">
+            {lang === 'en' ? item.name : (item.name_km || item.name)}
+            {item.is_new && <span className="ms-2 text-xs font-semibold text-violet-700">{one(lang, 'ថ្មី', 'new')}</span>}
           </span>
           {dishes.length > 0 && <ChevronDown className={`size-5 shrink-0 text-[#414844] transition-transform ${open ? 'rotate-180' : ''}`} />}
         </button>
-        {locked ? (
-          <div className="flex shrink-0 items-center gap-2">
-            <span className="text-base font-bold text-[#414844]">{amountText(line.quantity, line.unit)}</span>
-            <span className="flex size-7 items-center justify-center rounded-full bg-[#1B4332] text-white"><Check className="size-4" /></span>
-            {line.sent && <RoundBtn label="More" onClick={onMore}><Plus className="size-5" /></RoundBtn>}
-          </div>
-        ) : (
-          <Stepper line={line} onChange={onChange} />
+        {item.ordered > 0 && (
+          <span className={`flex shrink-0 items-center gap-1 text-base font-bold text-[#414844] ${line ? 'ms-auto' : ''}`}>
+            <span className="flex size-6 items-center justify-center rounded-full bg-[#1B4332] text-white"><Check className="size-4" /></span>
+            {amountText(item.ordered, item.unit)}
+          </span>
         )}
+        {line && !waiting && <Stepper line={line} plus={item.ordered > 0} onChange={(q) => onChange(line, q)} />}
+        {line && waiting && <span className="shrink-0 rounded-full bg-[#F3F4F1] px-3 py-2 text-base font-bold text-[#414844]">{item.ordered > 0 ? '+' : ''}{amountText(extra, item.unit)}</span>}
+        {!line && item.ordered > 0 && <RoundBtn label="More" onClick={onMore}><Plus className="size-5" /></RoundBtn>}
       </div>
-      {line.sent && <p className="mt-1 text-sm text-[#1B4332]">{one(lang, 'បានបញ្ជាទិញ', 'ordered')} {line.ordered_at ? timeText(line.ordered_at) : ''}</p>}
-      {line.edited && line.used !== null && <p className="mt-1 text-sm text-[#414844]">{one(lang, 'លក់', 'sales')}: {amountText(line.used, line.unit)}</p>}
+      {sub.length > 0 && <p className="mt-1 text-sm text-[#414844]">{sub.join(' · ')}</p>}
       {open && <DishList dishes={dishes} />}
     </div>
   );
@@ -256,7 +281,7 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   const groups = [
     ...(data.lines.some((l) => l.is_new) ? [{ key: 'new', name: one(lang, 'ពាក្យថ្មី', 'New words'), lines: data.lines.filter((l) => l.is_new) }] : []),
     ...GROUPS.map(([g, km, en]) => ({ key: g, name: one(lang, km, en), lines: data.lines.filter((l) => !l.is_new && (l.group ?? 'other') === g) })),
-  ].filter((g) => g.lines.length > 0);
+  ].filter((g) => g.lines.length > 0).map((g) => ({ ...g, items: kitchenItems(g.lines) }));
   return (
     <Phone title={data.area === 'bar' ? one(lang, 'បារ', 'Bar') : one(lang, 'បញ្ជីទិញ', 'AI list')} onBack={onBack} right={right}
       footer={open.length === 0
@@ -272,10 +297,10 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
         <section key={g.key} className="overflow-hidden rounded-2xl border border-[#C1C8C2] bg-white">
           <div className="flex items-center justify-between border-b border-[#C1C8C2] bg-[#F3F4F1] px-4 py-2.5">
             <h2 className="text-base font-bold text-[#1A1C1A]">{g.name}</h2>
-            <span className="rounded-full bg-[#D5E7DB] px-2.5 py-0.5 text-sm font-semibold text-[#1B4332]">{g.lines.length}</span>
+            <span className="rounded-full bg-[#D5E7DB] px-2.5 py-0.5 text-sm font-semibold text-[#1B4332]">{g.items.length}</span>
           </div>
           <div className="divide-y divide-[#E2E3E0]">
-            {g.lines.map((line) => <KitchenRow key={line.id} line={line} lang={lang} waiting={!line.sent && Boolean(data.done_at)} onChange={(q) => change(line, q)} onMore={() => more(line)} />)}
+            {g.items.map((item) => <KitchenRow key={item.key} item={item} lang={lang} waiting={Boolean(data.done_at)} onChange={change} onMore={() => item.sentLine && more(item.sentLine)} />)}
           </div>
         </section>
       ))}
