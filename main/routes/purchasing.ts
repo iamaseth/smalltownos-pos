@@ -8,6 +8,7 @@ import { createVendorLink, vendorLinkStatus } from '../services/vendor-order-lin
 import { PurchasingPhoneError, CODE_MINUTES as PHONE_CODE_MINUTES, allowedPeople as phoneAllowedPeople, createCode as createPhoneCode, listPhones, removePhone } from '../services/purchasing-phone';
 import { arrivingOrders, doorCheck, doorPaymentOf, invoicePhoto, invoicesOf, payAtDoor } from '../services/purchase-delivery';
 import { langOf, setLangOf } from '../services/purchase-list';
+import { onHand, saveCounts, spotCheck } from '../services/purchase-count';
 import { addLines, areaList, areaOf, isArea, managerList, markDone, moveLine, resolveLine, sendList, setAreaOf, setLineQuantity, type Area } from '../services/purchase-list';
 import {
   PurchasingError,
@@ -259,6 +260,22 @@ router.put('/list/lines/:id', listStaff, handle((req, res) => {
   const manager = hasPermission(me, 'purchasing.vendors.manage');
   setLineQuantity(getDatabase(), req.params.id, req.body?.quantity, me, manager ? null : listArea(req, undefined));
   res.json({ ok: true });
+}));
+
+/* ── stock on hand and counts (phone) ── */
+
+router.get('/count/on-hand', listStaff, handle((req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(onHand(getDatabase(), listArea(req, req.query.area)));
+}));
+
+router.get('/count/spot', listStaff, handle((req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(spotCheck(getDatabase(), listArea(req, req.query.area)));
+}));
+
+router.post('/count', listStaff, handle((req, res) => {
+  res.json(saveCounts(getDatabase(), { ...(req.body || {}), area: listArea(req, req.body?.area) }, userId(req)));
 }));
 
 router.post('/list/done', listStaff, handle((req, res) => {
