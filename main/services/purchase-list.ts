@@ -153,7 +153,7 @@ export function salesWindow(db: Db, area: Area): { from: string; to: string; fir
 
 export type ItemGroup = 'meat' | 'veg' | 'bread' | 'dairy' | 'dry' | 'sauce' | 'drinks' | 'other';
 const GROUP_WORDS: Array<[ItemGroup, RegExp]> = [
-  ['drinks', /(juice|water|soda|coke|fanta|beer|\bale\b|cider|kölsch|lager|stout|wine|\bgin\b|\brum\b|vodka|whisk|curacao|liqueur|spiced|squeezed|\btea\b)/i],
+  ['drinks', /(juice|\bwater\b|soda|coke|fanta|beer|\bale\b|cider|kölsch|lager|stout|wine|\bgin\b|\brum\b|vodka|whisk|curacao|liqueur|spiced|squeezed|\btea\b)/i],
   ['dairy', /(\beggs?\b|milk|cheese|butter|cream|yog|mozzarella|parmesan|cheddar)/i],
   ['sauce', /(sauce|ketchup|mayo|mustard|vinegar|\bjam\b|honey|dressing|paste|syrup)/i],
   ['meat', /(beef|pork|chicken|duck|lamb|frog|mince|bacon|ham\b|sausage|hot ?dog|pepperoni|steak|fish|salmon|tuna|prawn|shrimp|lobster|squid|crab|clam|mussel|seafood|meat|ribs|liver)/i],
@@ -167,6 +167,22 @@ export function itemGroup(name: string, groupName: string | null | undefined): I
   for (const [g, re] of GROUP_WORDS) if (set && re.test(set)) return g;
   for (const [g, re] of GROUP_WORDS) if (re.test(name)) return g;
   return 'other';
+}
+
+/**
+ * Drinks belong to the bar, not the kitchen (orange juice, soda water…), even when a kitchen dish uses them.
+ * Counted: the bar already orders it by its levels (Bar → To order), so it is not put on the bar's list too.
+ */
+/** Cans, bottles and alcohol: bar stock, ordered by counting (Bar → To order), never from sales. */
+const BAR_STOCK = /(beer|\bale\b|cider|stout|lager|kölsch|draft|wine|\bgin\b|\brum\b|vodka|whisk|tequila|brandy|liqueur|curacao|\(can\)|bottle|\bbtl\b|coke|soda|tonic|fanta|sprite)/i;
+function drinkInfo(db: Db, supplyId: string): { drink: boolean; counted: boolean } {
+  const row = db.prepare('SELECT name, group_name, low_stock_threshold FROM supplies WHERE id = ?').get(supplyId) as
+    { name: string; group_name: string | null; low_stock_threshold: number | null } | undefined;
+  if (!row) return { drink: false, counted: false };
+  let full: Record<string, unknown> = {};
+  try { full = JSON.parse(getSettingValue('purchase_full_levels') || '{}') as Record<string, unknown>; } catch { full = {}; }
+  const stock = BAR_STOCK.test(row.name);
+  return { drink: itemGroup(row.name, row.group_name) === 'drinks', counted: stock || row.low_stock_threshold !== null || full[supplyId] !== undefined };
 }
 
 export interface DishUse { name: string; sold: number; used: number }
@@ -230,8 +246,8 @@ const fitsArea = (u: Usage, area: Area) => (area === 'bar' ? u.bar : u.kitchen);
  * time, and a long list is hard to read. Lines a person typed, changed, added or took off are never touched.
  */
 function refresh(db: Db, id: number, area: Area): void {
-  // The bar orders by its minimum and full levels (Bar → To order), not by what was sold.
-  if (area === 'bar') return;
+  // The bar orders counted bottles and cases by its levels (Bar → To order); from sales it only gets the
+  // drinks nobody counts (juice, soda water…). The kitchen never gets drinks.
   const window = salesWindow(db, area);
   const usage = salesUsage(db, window);
   // Only this list's lines count: anything changed or taken off before the last order belongs to the old list.
@@ -251,7 +267,9 @@ function refresh(db: Db, id: number, area: Area): void {
   const drop = db.prepare('UPDATE purchase_list_lines SET removed_at = ?, updated_at = ? WHERE id = ?');
   const wanted = new Map<string, { quantity: number; unit: string }>();
   for (const [supplyId, u] of usage) {
-    if (!fitsArea(u, area)) continue;
+    const d = drinkInfo(db, supplyId);
+    if (area === 'kitchen' && (d.drink || !fitsArea(u, area))) continue;
+    if (area === 'bar' && (!d.drink || d.counted)) continue;
     const step = u.unit === 'each' ? 1 : 0.5;
     if (u.used < stepOf(u.unit) / 2) continue;
     wanted.set(supplyId, { quantity: Math.max(step, Math.ceil(u.used / step - 1e-9) * step), unit: u.unit });
@@ -475,19 +493,23 @@ export function addLines(db: Db, area: unknown, input: unknown, actorUserId: str
   withTxn(() => {
     const id = listId(db, date);
     areaRow(db, id, area);
+    const touched = new Set<Area>([area]);
     for (const raw of input as Array<Record<string, unknown>>) {
       const quantity = quantityOf(raw?.quantity ?? 1) || 1;
       if (raw?.supply_id) {
         let supply: SupplyRecord;
         try { supply = getSupply(db, String(raw.supply_id)); } catch { throw new PurchasingError(400, 'Item not found'); }
-        addOne(db, id, area, supply, null, quantity, fitUnit(raw.unit, supply), actorUserId);
+        // A drink asked for in the kitchen goes on the bar's list.
+        const target: Area = area === 'kitchen' && drinkInfo(db, supply.id).drink ? 'bar' : area;
+        if (!touched.has(target)) { areaRow(db, id, target); touched.add(target); }
+        addOne(db, id, target, supply, null, quantity, fitUnit(raw.unit, supply), actorUserId);
       } else {
         const said = saidText(raw?.said);
         if (!said) throw new PurchasingError(400, 'Say or type the item');
         addOne(db, id, area, null, said, quantity, fitUnit(raw.unit, null), actorUserId);
       }
     }
-    db.prepare('UPDATE purchase_list_areas SET done_at = NULL, done_by = NULL WHERE list_id = ? AND area = ?').run(id, area);
+    for (const a of touched) db.prepare('UPDATE purchase_list_areas SET done_at = NULL, done_by = NULL WHERE list_id = ? AND area = ?').run(id, a);
   });
 }
 

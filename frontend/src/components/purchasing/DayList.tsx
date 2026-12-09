@@ -202,6 +202,8 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   const [needsArea, setNeedsArea] = useState(false);
   const [adding, setAdding] = useState(false);
   const [barTab, setBarTab] = useState<'list' | 'onhand' | 'count'>('list');
+  /** Groups the kitchen folded away (tap the heading). */
+  const [closed, setClosed] = useState<Set<string>>(() => new Set());
   const voice = useHeard(true, [], { ai: Boolean(me.ai) });
 
   const load = useCallback(() => {
@@ -287,17 +289,26 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
       {data.area === 'bar' && <BarToOrder lang={lang} onCount={() => setBarTab('count')} />}
       {data.area === 'bar' && <p className="px-1 pt-2 text-sm font-semibold text-neutral-600">{one(lang, 'អ្វីផ្សេងទៀត (ក្រូចឆ្មា ទឹកកក…)', 'Anything else (lemons, ice…)')}</p>}
       {data.lines.length === 0 && <Card><p className="text-[#414844]">{one(lang, 'មិនទាន់មានអ្វីទេ', 'Nothing yet.')}</p></Card>}
-      {groups.map((g) => (
-        <section key={g.key} className="overflow-hidden rounded-2xl border border-[#C1C8C2] bg-white">
-          <div className="flex items-center justify-between border-b border-[#C1C8C2] bg-[#F3F4F1] px-4 py-2.5">
-            <h2 className="text-base font-bold text-[#1A1C1A]">{g.name}</h2>
-            <span className="rounded-full bg-[#D5E7DB] px-2.5 py-0.5 text-sm font-semibold text-[#1B4332]">{g.items.length}</span>
-          </div>
-          <div className="divide-y divide-[#E2E3E0]">
-            {g.items.map((item) => <KitchenRow key={item.key} item={item} lang={lang} waiting={Boolean(data.done_at)} onChange={change} onMore={() => item.sentLine && more(item.sentLine)} />)}
-          </div>
-        </section>
-      ))}
+      {groups.map((g) => {
+        const shut = closed.has(g.key);
+        return (
+          <section key={g.key} className="overflow-hidden rounded-2xl border border-[#C1C8C2] bg-white">
+            <button type="button" aria-expanded={!shut} onClick={() => setClosed((c) => { const n = new Set(c); if (n.has(g.key)) n.delete(g.key); else n.add(g.key); return n; })}
+              className={`flex w-full items-center justify-between gap-2 bg-[#E8F1EA] px-4 py-2.5 text-left ${shut ? '' : 'border-b border-[#C1C8C2]'}`}>
+              <h2 className="text-base font-bold text-[#1A1C1A]">{g.name}</h2>
+              <span className="flex items-center gap-2">
+                <span className="rounded-full bg-[#D5E7DB] px-2.5 py-0.5 text-sm font-semibold text-[#1B4332]">{g.items.length}</span>
+                <ChevronDown className={`size-5 text-[#1B4332] transition-transform ${shut ? '-rotate-90' : ''}`} />
+              </span>
+            </button>
+            {!shut && (
+              <div className="divide-y divide-[#E2E3E0]">
+                {g.items.map((item) => <KitchenRow key={item.key} item={item} lang={lang} waiting={Boolean(data.done_at)} onChange={change} onMore={() => item.sentLine && more(item.sentLine)} />)}
+              </div>
+            )}
+          </section>
+        );
+      })}
 
       <MicCard compact speak={lang === 'en' ? 'en' : 'km'} prompt={one(lang, 'និយាយដើម្បីបន្ថែម', 'Say it to add more')} example="" onText={voice.addText} />
       {which && (

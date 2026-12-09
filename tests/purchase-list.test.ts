@@ -263,6 +263,28 @@ async function main(): Promise<void> {
     assertOrThrow(itemGroup('Napkins', 'Seafood') === 'meat', 'a group set on the ingredient wins over the name');
     assertOrThrow(k.lines.every((l: any) => typeof l.group === 'string'), 'every kitchen line carries its group');
 
+    console.log('\n─── drinks go to the bar, not the kitchen ───');
+    const oj = createSupply(db, { name: 'Orange juice', baseUnit: 'l', stockQuantity: 0, actorUserId: ownerId });
+    db.prepare(`INSERT INTO products (id, category_id, name, price, is_active, sort_order) VALUES ('p-brekkie', 'c-burgers', 'Big breakfast', 8, 1, 9)`).run();
+    db.prepare(`INSERT INTO recipes (id, product_id, yield_quantity, is_active) VALUES ('r-brekkie', 'p-brekkie', 1, 1)`).run();
+    db.prepare(`INSERT INTO recipe_items (id, recipe_id, supply_id, quantity, unit) VALUES ('ri-oj', 'r-brekkie', ?, 0.25, 'l')`).run(oj.id);
+    sell('p-brekkie', 6, '+0 seconds');
+    db.prepare('UPDATE purchase_list_areas SET done_at = NULL').run();
+    k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
+    assertOrThrow(!k.lines.some((l: any) => l.supply_id === oj.id), 'a breakfast sold with juice: the juice is not on the kitchen list');
+    let barList = (await api(baseUrl, '/api/purchasing/list', { headers: B })).data;
+    assertOrThrow(barList.lines.some((l: any) => l.supply_id === oj.id && l.source === 'pos'), 'the juice is on the bar list, from sales');
+    await api(baseUrl, '/api/purchasing/list/lines', { method: 'POST', headers: K, body: { area: 'kitchen', lines: [{ supply_id: oj.id, quantity: 2, unit: 'l' }] } });
+    k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
+    barList = (await api(baseUrl, '/api/purchasing/list', { headers: B })).data;
+    assertOrThrow(!k.lines.some((l: any) => l.supply_id === oj.id), 'the kitchen asks for juice: not on the kitchen list');
+    assertOrThrow(barList.lines.some((l: any) => l.supply_id === oj.id && l.area === 'bar' && l.quantity >= 3), '…it is added to the bar list (2 l on top of the 1.5 l from sales)');
+    db.prepare('UPDATE supplies SET low_stock_threshold = 2 WHERE id = ?').run(oj.id);
+    db.prepare(`UPDATE purchase_list_lines SET removed_at = datetime('now') WHERE supply_id = ?`).run(oj.id);
+    sell('p-brekkie', 6, '+0 seconds');
+    barList = (await api(baseUrl, '/api/purchasing/list', { headers: B })).data;
+    assertOrThrow(!barList.lines.some((l: any) => l.supply_id === oj.id && l.source === 'pos'), 'a drink the bar counts (has a minimum) stays in Bar → To order, not on the list too');
+
     console.log('\n✅ Purchase list tests passed');
   } finally {
     server.close();
