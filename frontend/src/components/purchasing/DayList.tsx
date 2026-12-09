@@ -14,6 +14,7 @@ import { MicCard, heardName, useHeard } from './Voice';
 import { PhotoThumb } from './ItemPhoto';
 import { Arriving, DoorCheck, type ArrivingOrder } from './Door';
 import { Count, OnHand } from './Count';
+import { OrderCard, type OrderSummary } from './Orders';
 
 type Area = 'kitchen' | 'bar';
 
@@ -369,15 +370,18 @@ function MoveSheet({ line, onDone, onCancel }: { line: ListLine; onDone: () => v
 }
 
 /** Manager: everyone's list by vendor. Tidy new words, move a line, change an amount, Send. */
-export function ManagerList({ me, onBack, onOrders, onArea }: { me: Me; onBack: () => void; onOrders: () => void; onArea: (area: Area) => void }) {
+export function ManagerList({ me, onBack, onEdit, onArea }: { me: Me; onBack: () => void; onEdit: (id: number) => void; onArea: (area: Area) => void }) {
   const [data, setData] = useState<ManagerData | null>(null);
+  const [toCopy, setToCopy] = useState<OrderSummary[]>([]);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [sending, setSending] = useState(false);
   const load = useCallback(() => {
     api.get('/purchasing/list/all').then(({ data: d }) => setData(d)).catch((error) => toast.error(errorText(error, 'Could not open the list')));
+    // Orders made by Send that still need to go to the supplier (Send · Copy into their Telegram group).
+    api.get('/purchasing/orders', { params: { status: 'draft', limit: 100 } }).then(({ data: d }) => setToCopy(d.orders || [])).catch(() => setToCopy([]));
   }, []);
   useEffect(() => { load(); }, [load]);
-  if (!data) return <Phone title="Today's list" onBack={onBack}><p className="text-neutral-500">Loading…</p></Phone>;
+  if (!data) return <Phone title="Ordering" onBack={onBack}><p className="text-neutral-500">Loading…</p></Phone>;
 
   const change = (line: ListLine, quantity: number) => {
     api.put(`/purchasing/list/lines/${line.id}`, { quantity }).then(load).catch((error) => toast.error(errorText(error, 'Could not change it')));
@@ -393,14 +397,14 @@ export function ManagerList({ me, onBack, onOrders, onArea }: { me: Me; onBack: 
   const closeSheet = () => { setSheet(null); load(); };
 
   return (
-    <Phone title="Today's list" sub={`${data.date} · kitchen and bar by ${cutoffText(data.cutoff)}`} onBack={onBack}
+    <Phone title="Ordering" sub={`Kitchen and bar by ${cutoffText(data.cutoff)}`} onBack={onBack}
       footer={data.to_send > 0 && (
         <Btn tone="black" className="w-full" disabled={sending} onClick={send}><Send className="size-5" /> Send {data.to_send} item{data.to_send === 1 ? '' : 's'}</Btn>
       )}>
       <div className="grid grid-cols-2 gap-2">
         {data.areas.map((a) => (
           <button key={a.area} type="button" onClick={() => onArea(a.area)} className={`rounded-2xl p-3 text-left ${a.done_at ? 'bg-emerald-50' : 'bg-white'}`}>
-            <span className="block font-bold">{AREA[a.area].en}</span>
+            <span className="block font-bold">{AREA[a.area].en} ›</span>
             <span className={`block text-xs ${a.done_at ? 'text-emerald-800' : 'text-neutral-500'}`}>
               {a.done_at ? `Done ${timeText(a.done_at)}${a.done_by_name ? ` · ${a.done_by_name}` : ''}` : a.opened ? 'Still working on it' : 'Not opened yet'}
             </span>
@@ -412,7 +416,8 @@ export function ManagerList({ me, onBack, onOrders, onArea }: { me: Me; onBack: 
       {sheet?.kind === 'tidy' && <TidySheet line={sheet.line} onDone={closeSheet} onCancel={() => setSheet(null)} />}
       {sheet?.kind === 'move' && <MoveSheet line={sheet.line} onDone={closeSheet} onCancel={() => setSheet(null)} />}
 
-      {data.groups.length === 0 && <Card><p className="text-neutral-500">Nothing to send. The kitchen and bar lists fill from sales when they open them.</p></Card>}
+      {data.groups.length > 0 && <Label>To check</Label>}
+      {data.groups.length === 0 && toCopy.length === 0 && <Card><p className="text-neutral-500">Nothing to check. Kitchen and bar lists show here when they tap Done.</p></Card>}
       {data.groups.map((g) => (
         <div key={g.key} className="space-y-1">
           <Label right={g.key === 'new' ? 'tap to tidy' : 'tap a line to move it'}>{g.name}</Label>
@@ -425,20 +430,13 @@ export function ManagerList({ me, onBack, onOrders, onArea }: { me: Me; onBack: 
         </div>
       ))}
 
-      {data.sent_orders.length > 0 && (
+      {toCopy.length > 0 && (
         <>
-          <Label>Sent today</Label>
-          <Card className="divide-y p-0">
-            {data.sent_orders.map((o) => (
-              <div key={o.id} className="flex items-center justify-between p-3 text-sm">
-                <span className="font-semibold">{o.vendor_name}</span><span className="text-neutral-500">#{o.number} · {o.status}</span>
-              </div>
-            ))}
-          </Card>
-          <Btn className="w-full" onClick={onOrders}>Open the orders to send the links ›</Btn>
+          <Label right="Send · Copy, then paste in Telegram">To the suppliers</Label>
+          {toCopy.map((o) => <OrderCard key={o.id} o={o} me={me} onReceive={() => undefined} onEdit={onEdit} onChanged={load} />)}
         </>
       )}
-      <p className="px-1 text-xs text-neutral-500">{me.name ? `${me.name} · ` : ''}Lines with no vendor go to the Market list for the buyer.</p>
+
     </Phone>
   );
 }

@@ -294,7 +294,7 @@ const vendorTitle = (o: OrderSummary) =>
   o.kind === 'market' ? 'Market' : o.kind === 'other' ? (o.items_summary ?? 'Other') : o.vendor_name ?? o.usual_vendor_name ?? 'No vendor yet';
 
 /** One order: the vendor big, then its items, then one or two buttons. */
-export function OrderCard({ o, me, onReceive, onEdit, onChanged }: { o: OrderSummary; me: Me; onReceive: (id: number) => void; onEdit: (id: number) => void; onChanged: () => void }) {
+export function OrderCard({ o, me, onReceive, onEdit, onChanged, receiveOnly }: { o: OrderSummary; me: Me; onReceive: (id: number) => void; onEdit: (id: number) => void; onChanged: () => void; receiveOnly?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [shown, setShown] = useState<string | null>(null);
@@ -363,8 +363,8 @@ export function OrderCard({ o, me, onReceive, onEdit, onChanged }: { o: OrderSum
         </div>
       )}
       {sent && (
-        <div className={`grid gap-2 ${canLink && me.can_receive ? 'grid-cols-2' : 'grid-cols-1'}`}>
-          {canLink && <Btn tone="blue" disabled={busy} onClick={() => copy(false)}>{copied ? tr(lang, 'បានចម្លង ✓', 'Copied ✓') : tr(lang, 'ចម្លង', 'Copy')}</Btn>}
+        <div className={`grid gap-2 ${canLink && me.can_receive && !receiveOnly ? 'grid-cols-2' : 'grid-cols-1'}`}>
+          {canLink && !receiveOnly && <Btn tone="blue" disabled={busy} onClick={() => copy(false)}>{copied ? tr(lang, 'បានចម្លង ✓', 'Copied ✓') : tr(lang, 'ចម្លង', 'Copy')}</Btn>}
           {me.can_receive && <Btn tone="green" disabled={busy} onClick={() => onReceive(o.id)}>{tr(lang, 'ទទួល', 'Receive')}</Btn>}
         </div>
       )}
@@ -416,6 +416,44 @@ export function OrdersScreen({ me, onNew, onReceive, onEdit, onBack }: { me: Me;
       {orders === null && <p className="text-neutral-500">…</p>}
       {orders !== null && groups[tab].length === 0 && <p className="p-2 text-center text-neutral-500">{tr(lang, 'គ្មាន', 'Nothing here')}</p>}
       {groups[tab].map((o) => <OrderCard key={o.id} o={o} me={me} onReceive={onReceive} onEdit={onEdit} onChanged={load} />)}
+    </Phone>
+  );
+}
+
+/** One list of orders, loaded by status (Receive: waiting deliveries; History: finished). */
+function useOrders(status: string) {
+  const [orders, setOrders] = useState<OrderSummary[] | null>(null);
+  const load = useCallback(() => {
+    api.get('/purchasing/orders', { params: { status, limit: 200 } })
+      .then(({ data }) => setOrders(data.orders || []))
+      .catch((error) => { toast.error(errorText(error, 'Could not load orders')); setOrders([]); });
+  }, [status]);
+  useEffect(() => { load(); }, [load]);
+  return { orders, load };
+}
+
+/** Receive: every delivery that is on its way. Tap Receive when it arrives. */
+export function WaitingScreen({ me, onReceive, onBack }: { me: Me; onReceive: (id: number) => void; onBack: () => void }) {
+  const { orders, load } = useOrders('ordered,confirmed');
+  const lang = me.lang;
+  return (
+    <Phone title={tr(lang, 'ទទួល', 'Receive')} onBack={onBack}>
+      {orders === null && <p className="text-neutral-500">…</p>}
+      {orders !== null && orders.length === 0 && <p className="p-2 text-center text-neutral-500">{tr(lang, 'គ្មាន', 'Nothing on its way')}</p>}
+      {orders?.map((o) => <OrderCard key={o.id} o={o} me={me} receiveOnly onReceive={onReceive} onEdit={() => undefined} onChanged={load} />)}
+    </Phone>
+  );
+}
+
+/** History: everything finished (received deliveries, market tickets) and cancelled orders. */
+export function HistoryScreen({ me, onBack }: { me: Me; onBack: () => void }) {
+  const { orders, load } = useOrders('received,cancelled');
+  const lang = me.lang;
+  return (
+    <Phone title={tr(lang, 'ប្រវត្តិ', 'History')} onBack={onBack}>
+      {orders === null && <p className="text-neutral-500">…</p>}
+      {orders !== null && orders.length === 0 && <p className="p-2 text-center text-neutral-500">{tr(lang, 'គ្មាន', 'Nothing yet')}</p>}
+      {orders?.map((o) => <OrderCard key={o.id} o={o} me={me} onReceive={() => undefined} onEdit={() => undefined} onChanged={load} />)}
     </Phone>
   );
 }
