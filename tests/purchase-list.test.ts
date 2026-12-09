@@ -227,6 +227,13 @@ async function main(): Promise<void> {
     const full = await api(baseUrl, `/api/purchasing/orders/${marketOrder.id}/receive`, { method: 'POST', headers: M, body: { paid_with: 'other' } });
     assertOrThrow(full.status === 200 && full.data.back_on_list === 0, 'everything came: nothing goes back');
 
+    console.log('\n─── after sending, the next list starts ───');
+    await api(baseUrl, '/api/purchasing/list/done', { method: 'POST', headers: K, body: {} });
+    await api(baseUrl, '/api/purchasing/list/send', { method: 'POST', headers: M, body: {} });
+    sell('p-burger', 4, '+0 seconds');
+    k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
+    assertOrThrow(k.done_at === null && k.lines.some((l: any) => !l.sent && l.supply_id === eggs.id && l.quantity === 4), 'a sale after the send shows on the kitchen list (4 eggs); it is not stuck on "sent"');
+
     console.log('\n✅ Purchase list tests passed');
   } finally {
     server.close();
