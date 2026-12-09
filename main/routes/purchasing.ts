@@ -8,7 +8,7 @@ import { createVendorLink, vendorLinkStatus } from '../services/vendor-order-lin
 import { PurchasingPhoneError, CODE_MINUTES as PHONE_CODE_MINUTES, allowedPeople as phoneAllowedPeople, createCode as createPhoneCode, listPhones, removePhone } from '../services/purchasing-phone';
 import { arrivingOrders, doorCheck, doorPaymentOf, invoicePhoto, invoicesOf, payAtDoor } from '../services/purchase-delivery';
 import { langOf, setLangOf } from '../services/purchase-list';
-import { addLines, areaList, areaOf, isArea, managerList, markDone, moveLine, resolveLine, sendList, setAreaOf, setLineQuantity, setListDays, type Area } from '../services/purchase-list';
+import { addLines, areaList, areaOf, isArea, managerList, markDone, moveLine, resolveLine, sendList, setAreaOf, setLineQuantity, type Area } from '../services/purchase-list';
 import {
   PurchasingError,
   addVendorItems,
@@ -259,10 +259,6 @@ router.put('/list/lines/:id', listStaff, handle((req, res) => {
   const manager = hasPermission(me, 'purchasing.vendors.manage');
   setLineQuantity(getDatabase(), req.params.id, req.body?.quantity, me, manager ? null : listArea(req, undefined));
   res.json({ ok: true });
-}));
-
-router.post('/list/days', listStaff, handle((req, res) => {
-  res.json(setListDays(getDatabase(), listArea(req, req.body?.area), req.body?.days, userId(req)));
 }));
 
 router.post('/list/done', listStaff, handle((req, res) => {

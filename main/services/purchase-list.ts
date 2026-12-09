@@ -123,41 +123,35 @@ function areaRow(db: Db, id: number, area: Area) {
     { seeded_at: string | null; done_at: string | null; done_by: string | null };
 }
 
-/* ── which days of sales the list covers (fresh food is bought every 1–3 days) ── */
+/* ── which sales the list covers: everything since the last order (continuous, never counted twice) ── */
 
-const DAYS_KEY = 'purchase_list_days';
-const DAY_CHOICES = 7;
+const CUT_KEY = 'purchase_list_cut';
 const BAR_MENU = /(beer|drink|spirit|wine|cocktail|liquor|bar\b|coffee|tea\b|juice|shake|soft|water)/i;
 
-function allDays(): Record<string, string[]> {
+/** When each area's sales were last ordered up to: { kitchen: '2026-12-09 07:00:00', bar: … } (UTC). */
+function cuts(): Partial<Record<Area, string>> {
   try {
-    const parsed = JSON.parse(getSettingValue(DAYS_KEY) || '{}');
-    return parsed && typeof parsed === 'object' ? parsed as Record<string, string[]> : {};
+    const parsed = JSON.parse(getSettingValue(CUT_KEY) || '{}');
+    return parsed && typeof parsed === 'object' ? parsed as Partial<Record<Area, string>> : {};
   } catch { return {}; }
 }
 
-/** The days this list covers. Yesterday until someone picks other days. */
-export function listDays(date: string, area: Area): string[] {
-  const picked = allDays()[`${date}:${area}`];
-  const ok = Array.isArray(picked) ? picked.filter((d) => typeof d === 'string' && dayChoices(date).includes(d)) : [];
-  return ok.length > 0 ? [...ok].sort().reverse() : [addDays(date, -1)];
+/** From the last order (or, the very first time, the start of yesterday) up to now. */
+export function salesWindow(db: Db, area: Area): { from: string; to: string; first: boolean } {
+  const cut = cuts()[area];
+  if (cut) return { from: cut, to: now(), first: false };
+  const [from] = dayBoundsInTimezone(addDays(businessToday(db), -1), timezone(), tenantBusinessDayStartTime(db));
+  return { from, to: now(), first: true };
 }
 
-/** Today (so far) and the 7 days before it, newest first. */
-export function dayChoices(date: string): string[] {
-  return Array.from({ length: DAY_CHOICES + 1 }, (_, i) => addDays(date, -i));
-}
-
-export interface DishUse { name: string; sold: number }
+export interface DishUse { name: string; sold: number; used: number }
 interface Usage { used: number; unit: string; bar: boolean; kitchen: boolean; dishes: DishUse[] }
 
 /**
  * What the menu used on these days, from the register's sales and the recipes:
  * per ingredient, the amount (in kg / l / each) and which dishes used it (10 Hamburger, 2 Steak).
  */
-export function salesUsage(db: Db, days: string[]): Map<string, Usage> {
-  const tz = timezone();
-  const startTime = tenantBusinessDayStartTime(db);
+export function salesUsage(db: Db, window: { from: string; to: string }): Map<string, Usage> {
   const query = db.prepare(`
     SELECT ri.supply_id, ri.unit, p.name AS dish, COALESCE(pc.name, c.name, '') AS menu_group,
       SUM(oi.quantity) AS sold,
@@ -169,16 +163,15 @@ export function salesUsage(db: Db, days: string[]): Map<string, Usage> {
     LEFT JOIN categories pc ON pc.id = c.parent_id
     JOIN recipes r ON r.product_id = oi.product_id
     JOIN recipe_items ri ON ri.recipe_id = r.id AND ri.supply_id IS NOT NULL
-    WHERE oi.created_at >= ? AND oi.created_at < ?
+    WHERE oi.created_at >= ? AND oi.created_at <= ?
       AND oi.voided_at IS NULL AND COALESCE(oi.status, '') <> 'cancelled' AND COALESCE(o.status, '') <> 'cancelled'
     GROUP BY ri.supply_id, ri.unit, p.id
   `);
   const baseOf = db.prepare('SELECT base_unit FROM supplies WHERE id = ? AND deleted_at IS NULL AND is_active = 1');
   const bases = new Map<string, string | null>();
-  const out = new Map<string, Usage & { dishMap: Map<string, number> }>();
-  for (const day of [...new Set(days)]) {
-    const [start, end] = dayBoundsInTimezone(day, tz, startTime);
-    const rows = query.all(start, end) as Array<{ supply_id: string; unit: string; dish: string; menu_group: string; sold: number; used: number }>;
+  const out = new Map<string, Usage & { dishMap: Map<string, { sold: number; used: number }> }>();
+  {
+    const rows = query.all(window.from, window.to) as Array<{ supply_id: string; unit: string; dish: string; menu_group: string; sold: number; used: number }>;
     for (const row of rows) {
       if (!bases.has(row.supply_id)) bases.set(row.supply_id, (baseOf.get(row.supply_id) as { base_unit: string } | undefined)?.base_unit ?? null);
       const base = bases.get(row.supply_id);
@@ -186,16 +179,19 @@ export function salesUsage(db: Db, days: string[]): Map<string, Usage> {
       const unit = orderUnitOf(base);
       let used: number;
       try { used = row.unit === unit ? row.used : convertQuantity(row.used, row.unit, unit); } catch { continue; }
-      const u = out.get(row.supply_id) ?? { used: 0, unit, bar: false, kitchen: false, dishes: [], dishMap: new Map<string, number>() };
+      const u = out.get(row.supply_id) ?? { used: 0, unit, bar: false, kitchen: false, dishes: [], dishMap: new Map<string, { sold: number; used: number }>() };
       u.used += used;
       if (BAR_MENU.test(row.menu_group)) u.bar = true; else u.kitchen = true;
-      u.dishMap.set(row.dish, (u.dishMap.get(row.dish) ?? 0) + row.sold);
+      const dish = u.dishMap.get(row.dish) ?? { sold: 0, used: 0 };
+      u.dishMap.set(row.dish, { sold: dish.sold + row.sold, used: dish.used + used });
       out.set(row.supply_id, u);
     }
   }
   const result = new Map<string, Usage>();
   for (const [id, u] of out) {
-    const dishes = [...u.dishMap.entries()].map(([name, sold]) => ({ name, sold: Math.round(sold * 100) / 100 })).sort((x, y) => y.sold - x.sold);
+    const dishes = [...u.dishMap.entries()]
+      .map(([name, d]) => ({ name, sold: Math.round(d.sold * 100) / 100, used: Math.round(d.used * 100) / 100 }))
+      .sort((x, y) => y.used - x.used);
     result.set(id, { used: u.used, unit: u.unit, bar: u.bar, kitchen: u.kitchen, dishes });
   }
   return result;
@@ -204,54 +200,44 @@ export function salesUsage(db: Db, days: string[]): Map<string, Usage> {
 const fitsArea = (u: Usage, area: Area) => (area === 'bar' ? u.bar : u.kitchen);
 
 /**
- * Fills the list from what the menu used on the chosen days. Only things used at least half a step
- * (¼ kg, ¼ l, half a piece): a pinch of pepper is not bought every time, and a long list is hard to read.
- * Anything else is added by voice when it runs out.
+ * Fills the list from what the menu used since the last order, and keeps it up to date as sales come in.
+ * Only things used at least half a step (¼ kg, ¼ l, half a piece): a pinch of pepper is not bought every
+ * time, and a long list is hard to read. Lines a person typed, changed, added or took off are never touched.
  */
-function seed(db: Db, id: number, date: string, area: Area): void {
-  const usage = salesUsage(db, listDays(date, area));
-  const already = new Set((db.prepare(`
-    SELECT supply_id FROM purchase_list_lines WHERE list_id = ? AND area = ? AND supply_id IS NOT NULL
-      AND (removed_at IS NULL OR updated_by IS NOT NULL)
-  `).all(id, area) as Array<{ supply_id: string }>).map((r) => r.supply_id));
+function refresh(db: Db, id: number, area: Area): void {
+  const usage = salesUsage(db, salesWindow(db, area));
+  const lines = db.prepare(`
+    SELECT id, supply_id, quantity, source, updated_by, removed_at, order_id FROM purchase_list_lines
+    WHERE list_id = ? AND area = ? AND supply_id IS NOT NULL
+  `).all(id, area) as Array<{ id: number; supply_id: string; quantity: number; source: string; updated_by: string | null; removed_at: string | null; order_id: number | null }>;
+  const bySupply = new Map<string, typeof lines>();
+  for (const l of lines) bySupply.set(l.supply_id, [...(bySupply.get(l.supply_id) ?? []), l]);
   const at = now();
   const insert = db.prepare(`
     INSERT INTO purchase_list_lines (list_id, area, supply_id, quantity, unit, source, added_by, updated_by, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, 'pos', NULL, NULL, ?, ?)
   `);
+  const setQty = db.prepare('UPDATE purchase_list_lines SET quantity = ?, removed_at = NULL, updated_at = ? WHERE id = ?');
+  const drop = db.prepare('UPDATE purchase_list_lines SET removed_at = ?, updated_at = ? WHERE id = ?');
+  const wanted = new Map<string, { quantity: number; unit: string }>();
   for (const [supplyId, u] of usage) {
-    if (!fitsArea(u, area) || already.has(supplyId)) continue;
+    if (!fitsArea(u, area)) continue;
     const step = u.unit === 'each' ? 1 : 0.5;
     if (u.used < stepOf(u.unit) / 2) continue;
-    insert.run(id, area, supplyId, Math.max(step, Math.ceil(u.used / step - 1e-9) * step), u.unit, at, at);
+    wanted.set(supplyId, { quantity: Math.max(step, Math.ceil(u.used / step - 1e-9) * step), unit: u.unit });
   }
-  db.prepare('UPDATE purchase_list_areas SET seeded_at = ? WHERE list_id = ? AND area = ?').run(at, id, area);
-}
-
-/**
- * The kitchen picks which days to buy for (e.g. Tue + Mon + Sun). Lines the register filled and nobody
- * changed are worked out again; anything a person typed, changed or added stays as it is.
- */
-export function setListDays(db: Db, area: Area, days: unknown, actorUserId: string) {
-  const date = businessToday(db);
-  const choices = dayChoices(date);
-  const picked = Array.isArray(days) ? [...new Set(days.filter((d): d is string => typeof d === 'string' && choices.includes(d)))] : [];
-  if (picked.length === 0) throw new PurchasingError(400, 'Choose at least one day');
-  withTxn(() => {
-    const id = listId(db, date);
-    const row = areaRow(db, id, area);
-    if (row.done_at) throw new PurchasingError(409, 'This list is already done');
-    const keep = Object.fromEntries(Object.entries(allDays()).filter(([k]) => k.slice(0, 10) >= addDays(date, -14)));
-    upsertSettings({ [DAYS_KEY]: JSON.stringify({ ...keep, [`${date}:${area}`]: picked }) });
-    const at = now();
-    db.prepare(`
-      UPDATE purchase_list_lines SET removed_at = ?, updated_at = ?
-      WHERE list_id = ? AND area = ? AND source = 'pos' AND updated_by IS NULL AND order_id IS NULL AND removed_at IS NULL
-    `).run(at, at, id, area);
-    seed(db, id, date, area);
-  });
-  void actorUserId;
-  return areaList(db, area, actorUserId);
+  for (const [supplyId, want] of wanted) {
+    const mine = (bySupply.get(supplyId) ?? []).filter((l) => l.order_id === null);
+    if (mine.some((l) => l.updated_by !== null || l.source !== 'pos')) continue; // a person has it in hand
+    const auto = mine.find((l) => l.source === 'pos');
+    if (auto) { if (auto.quantity !== want.quantity || auto.removed_at) setQty.run(want.quantity, at, auto.id); }
+    else insert.run(id, area, supplyId, want.quantity, want.unit, at, at);
+  }
+  // Filled by the register earlier but no longer used enough (e.g. right after an order): off the list.
+  for (const l of lines) {
+    if (l.source === 'pos' && l.updated_by === null && l.order_id === null && !l.removed_at && !wanted.has(l.supply_id)) drop.run(at, at, l.id);
+  }
+  db.prepare('UPDATE purchase_list_areas SET seeded_at = COALESCE(seeded_at, ?) WHERE list_id = ? AND area = ?').run(at, id, area);
 }
 
 export interface ListLine {
@@ -310,17 +296,17 @@ export function areaList(db: Db, area: unknown, actorUserId: string) {
   const id = withTxn(() => {
     const listIdValue = listId(db, date);
     const row = areaRow(db, listIdValue, area);
-    if (!row.seeded_at) seed(db, listIdValue, date, area);
+    if (!row.done_at) refresh(db, listIdValue, area); // after Done the amounts stay as the kitchen left them
     return listIdValue;
   });
   void actorUserId;
   const row = areaRow(db, id, area);
   const doneBy = row.done_by ? (db.prepare('SELECT name FROM users WHERE id = ?').get(row.done_by) as { name: string } | undefined)?.name ?? null : null;
-  const days = listDays(date, area);
+  const window = salesWindow(db, area);
   return {
     date, area, cutoff: cutoffTime(), done_at: row.done_at, done_by_name: doneBy,
-    days, day_choices: dayChoices(date),
-    lines: readLines(db, id, area, { [area]: salesUsage(db, days) }),
+    since: window.from, first: window.first,
+    lines: readLines(db, id, area, { [area]: salesUsage(db, window) }),
   };
 }
 
@@ -439,9 +425,9 @@ export function managerList(db: Db) {
       SELECT a.seeded_at, a.done_at, u.name AS done_by_name FROM purchase_list_areas a LEFT JOIN users u ON u.id = a.done_by
       WHERE a.list_id = ? AND a.area = ?
     `).get(id, area) as { seeded_at: string | null; done_at: string | null; done_by_name: string | null } | undefined;
-    return { area, days: listDays(date, area), opened: Boolean(row?.seeded_at), done_at: row?.done_at ?? null, done_by_name: row?.done_by_name ?? null };
+    return { area, since: salesWindow(db, area).from, opened: Boolean(row?.seeded_at), done_at: row?.done_at ?? null, done_by_name: row?.done_by_name ?? null };
   });
-  const lines = readLines(db, id, null, { kitchen: salesUsage(db, listDays(date, 'kitchen')), bar: salesUsage(db, listDays(date, 'bar')) });
+  const lines = readLines(db, id, null, { kitchen: salesUsage(db, salesWindow(db, 'kitchen')), bar: salesUsage(db, salesWindow(db, 'bar')) });
   const toSend = lines.filter((l) => !l.sent);
   const groups = new Map<string, { key: string; name: string; lines: ListLine[] }>();
   for (const line of toSend) {
@@ -548,6 +534,9 @@ export function sendList(db: Db, actorUserId: string) {
       byVendor.get(line.vendor_key)!.push(line);
     }
     const made: Array<{ id: number; number: string; vendor_name: string; items: number }> = [];
+    // The next list counts sales from now on, so nothing is ordered twice and nothing is missed.
+    const sentAreas = new Set(lines.map((l) => l.area));
+    upsertSettings({ [CUT_KEY]: JSON.stringify({ ...cuts(), ...Object.fromEntries([...sentAreas].map((a) => [a, now()])) }) });
     const mark = db.prepare('UPDATE purchase_list_lines SET order_id = ?, updated_by = ?, updated_at = ? WHERE id = ?');
     for (const [key, group] of byVendor) {
       // Kitchen and bar asking for the same thing in the same unit become one line for the vendor.

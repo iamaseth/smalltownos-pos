@@ -21,15 +21,16 @@ export interface ListLine {
   quantity: number; unit: string; step: number; source: 'pos' | 'staff'; photo: string | null; sent: boolean;
   added_by_name: string | null; vendor_key: string; vendor_name: string; vendor_choice: string | null; usual_vendor_name: string | null;
   /** What the menu used on the list's days, and which dishes. */
-  used: number | null; used_by: Array<{ name: string; sold: number }>;
+  used: number | null; used_by: Array<{ name: string; sold: number; used: number }>;
 }
 interface AreaListData {
   date: string; area: Area; cutoff: string; done_at: string | null; done_by_name: string | null; lines: ListLine[];
-  days: string[]; day_choices: string[];
+  /** Sales are counted from here (the last order) to now. */
+  since: string; first: boolean;
 }
 interface ManagerData {
   date: string; cutoff: string; to_send: number; new_count: number;
-  areas: Array<{ area: Area; days: string[]; opened: boolean; done_at: string | null; done_by_name: string | null }>;
+  areas: Array<{ area: Area; since: string; opened: boolean; done_at: string | null; done_by_name: string | null }>;
   groups: Array<{ key: string; name: string; lines: ListLine[] }>;
   sent_orders: Array<{ id: number; number: string; vendor_name: string; status: string }>;
 }
@@ -43,10 +44,19 @@ const WEEKDAY = {
   en: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
   km: ['អាទិត្យ', 'ច័ន្ទ', 'អង្គារ', 'ពុធ', 'ព្រហ', 'សុក្រ', 'សៅរ៍'],
 };
-const weekday = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
-export const dayName = (lang: Lang | undefined, date: string, today: string) =>
-  (date === today ? tr(lang, 'ថ្ងៃនេះ', 'Today') : lang === 'en' ? WEEKDAY.en[weekday(date)] : WEEKDAY.km[weekday(date)]);
+/** "since Wed 2 pm" — when the last order was sent (sales are counted from then). */
+export const sinceText = (lang: Lang | undefined, at: string) => {
+  const d = new Date(`${at.replace(' ', 'T')}Z`);
+  const h = d.getHours();
+  const time = `${((h + 11) % 12) + 1}${d.getMinutes() ? `:${String(d.getMinutes()).padStart(2, '0')}` : ''} ${h < 12 ? 'am' : 'pm'}`;
+  return lang === 'en' ? `since ${WEEKDAY.en[d.getDay()]} ${time}` : `ចាប់ពី ${WEEKDAY.km[d.getDay()]} ${time}`;
+};
 const soldText = (n: number) => String(Math.round(n * 100) / 100);
+/** "Hamburger 5 kg · Steak 5 kg": how much of this item each dish used. */
+const usedByText = (dishes: Array<{ name: string; used: number }>, unit: string) => {
+  const top = dishes.slice(0, 3).map((d) => `${d.name} ${amountText(Math.round(d.used * 10) / 10 || 0.1, unit)}`).join(' · ');
+  return dishes.length > 3 ? `${top} · +${dishes.length - 3}` : top;
+};
 /** "10 Hamburger, 2 Steak" — the top three, then "+2 more". */
 export const dishesText = (lang: Lang | undefined, dishes: Array<{ name: string; sold: number }>) => {
   const top = dishes.slice(0, 3).map((d) => `${soldText(d.sold)} ${d.name}`).join(', ');
@@ -97,13 +107,32 @@ function LineRow({ line, onChange, showArea, onOpen, lang }: { line: ListLine; o
   );
 }
 
+/** Kitchen: one line per item. Name, − amount +, and underneath what used it. */
+function KitchenRow({ line, onChange, lang }: { line: ListLine; onChange: (q: number) => void; lang?: Lang }) {
+  return (
+    <div className="py-3">
+      <div className="flex items-center gap-2">
+        <p className="min-w-0 flex-1 break-words text-lg font-semibold leading-snug">
+          {bigName(lang, line.name, line.name_km)}
+          {line.source === 'staff' && <span className="ms-2 text-xs font-normal text-neutral-500">{tr(lang, 'បន្ថែម', 'added')}</span>}
+          {line.is_new && <span className="ms-2 text-xs font-semibold text-violet-700">{tr(lang, 'ថ្មី', 'new')}</span>}
+        </p>
+        <RoundBtn label="Less" onClick={() => onChange(Math.max(0, Math.round((line.quantity - line.step) * 1000) / 1000))}><Minus className="size-5" /></RoundBtn>
+        <span className="min-w-[3.5rem] text-center text-lg font-bold">{amountText(line.quantity, line.unit)}</span>
+        <RoundBtn label="More" onClick={() => onChange(Math.round((line.quantity + line.step) * 1000) / 1000)}><Plus className="size-5" /></RoundBtn>
+      </div>
+      {line.used_by.length > 0 && <p className="mt-0.5 text-xs text-neutral-500">{usedByText(line.used_by, line.unit)}</p>}
+    </div>
+  );
+}
+
 /** First time only: kitchen or bar. Kept on the server for this person. */
 function AreaPick({ onPicked, right, lang }: { onPicked: () => void; right?: React.ReactNode; lang?: Lang }) {
   const pick = (area: Area) => {
     api.post('/purchasing/list/area', { area }).then(onPicked).catch((error) => toast.error(errorText(error, 'Could not save')));
   };
   return (
-    <Phone title={lang === 'en' ? 'To buy' : 'ត្រូវទិញ'} sub={tr(lang, 'ជ្រើសរើសម្តង', 'choose once')} right={right}>
+    <Phone title={lang === 'en' ? 'AI list' : 'ត្រូវទិញ'} sub={tr(lang, 'ជ្រើសរើសម្តង', 'choose once')} right={right}>
       {(['kitchen', 'bar'] as Area[]).map((a) => (
         <button key={a} type="button" onClick={() => pick(a)} className="flex min-h-28 w-full flex-col items-center justify-center rounded-2xl bg-white text-center active:scale-[0.99]">
           <span className="text-3xl font-bold">{lang === 'en' ? AREA[a].en : AREA[a].km}</span>
@@ -111,40 +140,6 @@ function AreaPick({ onPicked, right, lang }: { onPicked: () => void; right?: Rea
         </button>
       ))}
     </Phone>
-  );
-}
-
-/** Which days of sales to buy for: fresh food is bought every 1–3 days, so tap Tue, Mon, Sun… */
-function DayPicker({ data, lang, onChanged }: { data: AreaListData; lang?: Lang; onChanged: (d: AreaListData) => void }) {
-  const [busy, setBusy] = useState(false);
-  const locked = Boolean(data.done_at);
-  const toggle = (day: string) => {
-    if (locked || busy) return;
-    const on = data.days.includes(day);
-    const next = on ? data.days.filter((d) => d !== day) : [...data.days, day];
-    if (next.length === 0) { toast.error(tr(lang, 'ជ្រើសរើសយ៉ាងហោចណាស់មួយថ្ងៃ', 'Choose at least one day')); return; }
-    setBusy(true);
-    api.post('/purchasing/list/days', { area: data.area, days: next })
-      .then(({ data: d }) => onChanged(d))
-      .catch((error) => toast.error(errorText(error, 'Could not change the days')))
-      .finally(() => setBusy(false));
-  };
-  return (
-    <Card className="space-y-2">
-      <p className="text-sm font-semibold">{tr(lang, 'ទិញសម្រាប់អ្វីដែលលក់', 'Used from sales on')}</p>
-      <div className="flex flex-wrap gap-2">
-        {[...data.day_choices].reverse().map((day) => {
-          const on = data.days.includes(day);
-          return (
-            <button key={day} type="button" aria-pressed={on} disabled={locked || busy} onClick={() => toggle(day)}
-              className={`min-h-11 min-w-14 rounded-full border px-3 text-base font-semibold ${on ? 'border-sky-700 bg-sky-700 text-white' : 'bg-white'} disabled:opacity-60`}>
-              {dayName(lang, day, data.date)}
-            </button>
-          );
-        })}
-      </div>
-      <p className="text-xs text-neutral-500">{tr(lang, 'ចំនួនខាងក្រោម = អ្វីដែលម្ហូបបានប្រើ', 'Amounts below = what the menu used on these days. Change any amount with − / +.')}</p>
-    </Card>
   );
 }
 
@@ -167,7 +162,7 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   const lang = me.lang;
   if (needsArea) return <AreaPick onPicked={load} right={right} lang={lang} />;
   if (door) return <DoorCheck order={door} right={right} lang={lang} onBack={() => setDoor(null)} onDone={() => { setDoor(null); setDoorKey((k) => k + 1); }} />;
-  if (!data) return <Phone title={lang === 'en' ? 'To buy' : 'ត្រូវទិញ'} onBack={onBack}><p className="text-neutral-500">…</p></Phone>;
+  if (!data) return <Phone title={lang === 'en' ? 'AI list' : 'ត្រូវទិញ'} onBack={onBack}><p className="text-neutral-500">…</p></Phone>;
 
   const change = (line: ListLine, quantity: number) => {
     setData((d) => (d ? { ...d, done_at: null, lines: quantity === 0 ? d.lines.filter((l) => l.id !== line.id) : d.lines.map((l) => (l.id === line.id ? { ...l, quantity } : l)) } : d));
@@ -202,17 +197,31 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
 
   const open = data.lines.filter((l) => !l.sent);
   const sent = data.lines.filter((l) => l.sent);
+  // Grouped by vendor (name small, just to separate them); new words last.
+  const groupsMap = new Map<string, ListLine[]>();
+  for (const l of open) {
+    const key = l.is_new ? tr(lang, 'ពាក្យថ្មី', 'New words') : l.vendor_name;
+    groupsMap.set(key, [...(groupsMap.get(key) ?? []), l]);
+  }
+  const byVendor = [...groupsMap.entries()].map(([name, lines]) => ({ name, lines }));
   return (
-    <Phone title={lang === 'en' ? 'To buy' : 'ត្រូវទិញ'} sub={`${me.name ? `${me.name} · ` : ''}${lang === 'en' ? AREA[data.area].en : `${AREA[data.area].km} · ${AREA[data.area].en}`} · by ${cutoffText(data.cutoff)}`} onBack={onBack} right={right}
+    <Phone title={lang === 'en' ? 'AI list' : 'ត្រូវទិញ'} sub={`${me.name ? `${me.name} · ` : ''}${lang === 'en' ? AREA[data.area].en : `${AREA[data.area].km} · ${AREA[data.area].en}`} · by ${cutoffText(data.cutoff)}`} onBack={onBack}
+      right={<div className="flex items-center gap-2"><span className="text-xs leading-tight text-neutral-500">{sinceText(lang, data.since)}</span>{right}</div>}
       footer={data.done_at
         ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-50 text-base font-semibold text-emerald-800"><Check className="size-5" /> {tr(lang, 'រួចរាល់', 'Done')} {timeText(data.done_at)}</div>
         : <Btn tone="black" className="w-full text-lg" onClick={done}>{tr(lang, 'រួចរាល់', 'Done')}</Btn>}>
       <Arriving key={doorKey} onOpen={setDoor} lang={lang} />
-      <DayPicker data={data} lang={lang} onChanged={setData} />
-      <Card className="divide-y p-0">
-        {open.length === 0 && <p className="p-4 text-neutral-500">{lang === 'en' ? 'Nothing yet. Tap the mic.' : 'មិនមានអ្វីទេ · nothing yet. ចុចមីក្រូហ្វូន · tap the mic.'}</p>}
-        {open.map((line) => <LineRow key={line.id} line={line} lang={lang} onChange={(q) => change(line, q)} />)}
-      </Card>
+      <div className="rounded-2xl bg-white px-4">
+        {open.length === 0 && <p className="py-4 text-neutral-500">{tr(lang, 'មិនមានអ្វីទេ', 'Nothing yet. Tap the mic.')}</p>}
+        {byVendor.map((g) => (
+          <div key={g.name}>
+            <p className="pt-3 text-[11px] text-neutral-500">{g.name}</p>
+            <div className="divide-y">
+              {g.lines.map((line) => <KitchenRow key={line.id} line={line} lang={lang} onChange={(q) => change(line, q)} />)}
+            </div>
+          </div>
+        ))}
+      </div>
 
       <MicCard prompt={tr(lang, 'ចុច ហើយនិយាយ', 'tap and say it')} example="“chicken five kilo … eggs sixty”" onText={voice.addText} />
       {which && (
@@ -373,7 +382,7 @@ export function ManagerList({ me, onBack, onOrders, onArea }: { me: Me; onBack: 
             <span className={`block text-xs ${a.done_at ? 'text-emerald-800' : 'text-neutral-500'}`}>
               {a.done_at ? `Done ${timeText(a.done_at)}${a.done_by_name ? ` · ${a.done_by_name}` : ''}` : a.opened ? 'Still working on it' : 'Not opened yet'}
             </span>
-            <span className="block text-xs text-sky-800">Sales: {[...a.days].reverse().map((d) => dayName('en', d, data.date)).join(', ')}</span>
+            <span className="block text-xs text-sky-800">Sales {sinceText('en', a.since)}</span>
           </button>
         ))}
       </div>
