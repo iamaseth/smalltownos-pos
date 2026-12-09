@@ -464,7 +464,8 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
         const counted = data.door && l.door_quantity !== null && l.door_quantity !== undefined ? Number(l.door_quantity) : null;
         return {
           lineId: l.id, name: l.description, ordered: Number(l.quantity ?? 0), unit: l.unit ?? l.base_unit ?? 'each',
-          got: String(counted ?? l.quantity ?? ''), delivered: counted === null ? true : counted > 0, changed: counted !== null && counted !== Number(l.quantity ?? 0), price: emptyMoney(),
+          // Nothing is ticked until someone checks it arrived (the door count ticks what it counted).
+          got: String(counted ?? l.quantity ?? ''), delivered: counted !== null && counted > 0, changed: counted !== null && counted !== Number(l.quantity ?? 0), price: emptyMoney(),
         };
       }));
     }).catch((error) => toast.error(errorText(error, 'Could not load the order')));
@@ -555,36 +556,29 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
       <InvoiceList orderId={order.id} invoices={invoices} number={order.vendor_invoice_number} />
       <Label>What arrived?</Label>
       {door && <p className="px-1 text-sm font-semibold text-emerald-800">Counted at the door by {door.by_name ?? 'the kitchen'} at {timeText(door.checked_at)}. Check and change if needed.</p>}
+      {lines.length > 1 && lines.some((l) => !l.delivered) && (
+        <button type="button" className="px-1 text-left text-sm font-semibold text-emerald-800 underline" onClick={() => setLines(lines.map((l) => (l.delivered ? l : { ...l, delivered: true, got: String(l.ordered) })))}>Tick all</button>
+      )}
       {lines.map((l) => {
         const got = Number(l.got) || 0;
         const short = l.delivered && got < l.ordered ? Math.round((l.ordered - got) * 1000) / 1000 : 0;
+        const tick = () => upd(l.lineId, l.delivered ? { delivered: false, changed: false } : { delivered: true, got: l.got || String(l.ordered) });
         return (
           <div key={l.lineId} className="space-y-1">
-            <Card className="flex items-center gap-2">
-              <div className="min-w-0 flex-1">
-                <p className={`font-semibold ${l.delivered ? '' : 'text-neutral-400'}`}>{l.name}</p>
+            <Card className={`flex items-center gap-2 ${l.delivered ? '' : 'bg-neutral-50'}`}>
+              <button type="button" onClick={tick} className="min-w-0 flex-1 text-left">
+                <p className={`text-lg font-semibold ${l.delivered ? '' : 'text-neutral-500'}`}>{l.name}</p>
                 <p className="text-xs text-neutral-500">Ordered {qtyText(l.ordered, l.unit)}</p>
-              </div>
-              {!l.delivered ? (
-                <button type="button" onClick={() => upd(l.lineId, { delivered: true, got: String(l.ordered) })} className="text-sm font-bold text-rose-700">Not delivered</button>
-              ) : l.changed ? (
-                <Stepper value={l.got} unit={l.unit} onChange={(v) => upd(l.lineId, { got: v })} />
-              ) : (
-                <>
-                  <button type="button" onClick={() => upd(l.lineId, { changed: true })} className="text-base font-bold">{qtyText(l.got, l.unit)}</button>
-                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-600 text-white"><Check className="size-5" /></span>
-                </>
-              )}
+              </button>
+              {l.delivered && (l.changed
+                ? <Stepper value={l.got} unit={l.unit} onChange={(v) => upd(l.lineId, { got: v })} />
+                : <button type="button" onClick={() => upd(l.lineId, { changed: true })} className="rounded-lg border px-2 py-1 text-base font-bold">{qtyText(l.got, l.unit)}</button>)}
+              <button type="button" aria-label={l.delivered ? 'Untick' : 'Tick: it arrived'} aria-pressed={l.delivered} onClick={tick}
+                className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border-2 ${l.delivered ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-neutral-400 bg-white'}`}>
+                {l.delivered && <Check className="size-6" />}
+              </button>
             </Card>
-            {l.delivered && (
-              <div className="flex justify-between px-1 text-xs">
-                {short > 0 ? <span className="font-semibold text-orange-700">Short {short}{l.unit === 'each' ? '' : ` ${l.unit}`} — will show on the order</span> : <span />}
-                <span className="flex gap-3">
-                  {!l.changed && <button type="button" className="underline" onClick={() => upd(l.lineId, { changed: true })}>Different amount</button>}
-                  <button type="button" className="text-rose-700 underline" onClick={() => upd(l.lineId, { delivered: false })}>Not delivered</button>
-                </span>
-              </div>
-            )}
+            {short > 0 && <p className="px-1 text-xs font-semibold text-orange-700">Short {short}{l.unit === 'each' ? '' : ` ${l.unit}`}</p>}
           </div>
         );
       })}
