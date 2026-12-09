@@ -149,6 +149,26 @@ export function salesWindow(db: Db, area: Area): { from: string; to: string; fir
   return { from, to: now(), first: true };
 }
 
+/* ── kitchen groups: the chef does not need the supplier, just the kind of thing ── */
+
+export type ItemGroup = 'meat' | 'veg' | 'bread' | 'dairy' | 'dry' | 'sauce' | 'drinks' | 'other';
+const GROUP_WORDS: Array<[ItemGroup, RegExp]> = [
+  ['drinks', /(juice|water|soda|coke|fanta|beer|\bale\b|cider|kölsch|lager|stout|wine|\bgin\b|\brum\b|vodka|whisk|curacao|liqueur|spiced|squeezed|\btea\b)/i],
+  ['dairy', /(\beggs?\b|milk|cheese|butter|cream|yog|mozzarella|parmesan|cheddar)/i],
+  ['sauce', /(sauce|ketchup|mayo|mustard|vinegar|\bjam\b|honey|dressing|paste|syrup)/i],
+  ['meat', /(beef|pork|chicken|duck|lamb|frog|mince|bacon|ham\b|sausage|hot ?dog|pepperoni|steak|fish|salmon|tuna|prawn|shrimp|lobster|squid|crab|clam|mussel|seafood|meat|ribs|liver)/i],
+  ['bread', /(bread|bun|baguette|croissant|tortilla|wrap|pita|toast|dough|pastry|wrapper)/i],
+  ['dry', /(rice|flour|sugar|salt|black pepper|white pepper|peppercorn|powder|flakes|dried|spice|noodle|pasta|spaghetti|tagliatelle|penne|oil|lentil|oat|cereal|starch|seed|peanut|nut\b|coffee|tea\b|tea leaves|cumin|paprika|curry|cinnamon|stock)/i],
+  ['veg', /(tomato|onion|garlic|lettuce|cabbage|carrot|potato|fries|cucumber|pepper|chili|chilli|lemon|lime|herb|parsley|coriander|cilantro|basil|mint|ginger|lemongrass|galangal|mushroom|spinach|morning glory|sprout|vegetable|fruit|banana|mango|pineapple|avocado|apple|orange|kaffir|leaf|leaves|shallot|spring onion|eggplant|pumpkin|corn|coconut|melon|jackfruit|papaya)/i],
+];
+/** The group an item belongs to: its ingredient group if one is set, else guessed from its name. */
+export function itemGroup(name: string, groupName: string | null | undefined): ItemGroup {
+  const set = (groupName ?? '').toLowerCase();
+  for (const [g, re] of GROUP_WORDS) if (set && re.test(set)) return g;
+  for (const [g, re] of GROUP_WORDS) if (re.test(name)) return g;
+  return 'other';
+}
+
 export interface DishUse { name: string; sold: number; used: number }
 interface Usage { used: number; unit: string; bar: boolean; kitchen: boolean; dishes: DishUse[] }
 
@@ -256,6 +276,8 @@ export interface ListLine {
   /** From the register on the list's days: how much the menu used, and which dishes (10 Hamburger, 2 Steak). */
   used: number | null; used_by: DishUse[];
   ordered_at: string | null; edited: boolean;
+  /** The kind of thing (meat & seafood, vegetables, breads…), for the kitchen's groups. */
+  group: ItemGroup;
   added_by_name: string | null; vendor_key: string; vendor_name: string; vendor_choice: string | null; usual_vendor_name: string | null;
 }
 
@@ -266,7 +288,7 @@ function readLines(db: Db, id: number, area: Area | null, usage: Partial<Record<
     ? `((l.list_id = ? AND l.order_id IS NULL) OR (l.order_id IS NOT NULL AND o.status IN ('draft', 'ordered', 'confirmed')))`
     : 'l.list_id = ?';
   const rows = db.prepare(`
-    SELECT l.*, s.name, s.name_km, s.vendor_id AS usual_vendor_id, v.name AS usual_vendor_name,
+    SELECT l.*, s.name, s.name_km, s.group_name, s.vendor_id AS usual_vendor_id, v.name AS usual_vendor_name,
       cv.name AS chosen_vendor_name, u.name AS added_by_name, o.created_at AS ordered_at
     FROM purchase_list_lines l
     LEFT JOIN supplies s ON s.id = l.supply_id
@@ -299,6 +321,7 @@ function readLines(db: Db, id: number, area: Area | null, usage: Partial<Record<
       photo: supplyId ? photoUrl('supply', supplyId, photos.get(supplyId)) : null,
       sent: r.order_id !== null && r.order_id !== undefined,
       ordered_at: (r.ordered_at as string | null) ?? null,
+      group: itemGroup(String(r.name ?? r.said ?? ''), r.group_name as string | null),
       // The register's amount, changed by a person (e.g. 5 kg → 10 kg): show 'sales: 5 kg' with it.
       edited: r.source === 'pos' && r.updated_by !== null && (r.order_id === null || r.order_id === undefined),
       added_by_name: (r.added_by_name as string | null) ?? null,

@@ -93,7 +93,7 @@ export function SalesFill({ me, onAdd, onClose }: { me: Me; onAdd: (rows: Array<
             return (
               <div key={s.supply_id} className={`flex items-center gap-2 px-3 py-2 ${on ? '' : 'opacity-40'}`}>
                 <button type="button" aria-label={on ? 'Leave out' : 'Include'} onClick={() => setOff({ ...off, [s.supply_id]: on })}
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border-2 ${on ? 'border-neutral-900 bg-neutral-900 text-white' : 'border-neutral-300'}`}>
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border-2 ${on ? 'border-neutral-900 bg-[#1B4332] text-white' : 'border-neutral-300'}`}>
                   {on && <Check size={16} />}
                 </button>
                 <div className="min-w-0 flex-1">
@@ -246,7 +246,7 @@ function OrderLineRow({ h, onChange, onRemove, onOtherKinds }: { h: Heard; onCha
         )}
         {units.length > 1 && (
           <div className="mt-1 flex gap-1">
-            {units.map((u) => <button key={u} type="button" onClick={() => onChange({ unit: u })} className={`rounded-full px-2 py-0.5 text-xs ${h.unit === u ? 'bg-neutral-900 text-white' : 'border'}`}>{u}</button>)}
+            {units.map((u) => <button key={u} type="button" onClick={() => onChange({ unit: u })} className={`rounded-full px-2 py-0.5 text-xs ${h.unit === u ? 'bg-[#1B4332] text-white' : 'border'}`}>{u}</button>)}
           </div>
         )}
       </div>
@@ -416,11 +416,11 @@ export function OrdersScreen({ me, onNew, onReceive, onEdit, onBack }: { me: Me;
   ];
   return (
     <Phone title={tr(lang, 'ការបញ្ជាទិញ', 'Orders')} onBack={onBack} right={me.can_order ? <Btn tone="black" className="min-h-10 text-sm" onClick={onNew}>+ {tr(lang, 'ថ្មី', 'New')}</Btn> : undefined}>
-      <div className="grid grid-cols-4 gap-1 rounded-2xl bg-neutral-200 p-1">
+      <div className="grid grid-cols-4 gap-1 rounded-full border border-[#C1C8C2] bg-[#EEEEEB] p-1">
         {tabs.map((t) => (
           <button key={t.value} type="button" onClick={() => setTab(t.value)}
-            className={`min-h-11 rounded-xl px-1 text-sm font-semibold ${tab === t.value ? 'bg-white shadow-sm' : 'text-neutral-600'}`}>
-            {t.label}{t.count ? <span className="ms-1 rounded-full bg-neutral-900 px-1.5 text-xs text-white">{t.count}</span> : null}
+            className={`min-h-11 rounded-full px-1 text-sm font-semibold ${tab === t.value ? 'bg-[#1B4332] text-white' : 'text-[#414844]'}`}>
+            {t.label}{t.count ? <span className={`ms-1 rounded-full px-1.5 text-xs ${tab === t.value ? 'bg-white text-[#1B4332]' : 'bg-[#1B4332] text-white'}`}>{t.count}</span> : null}
           </button>
         ))}
       </div>

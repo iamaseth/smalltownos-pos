@@ -97,7 +97,7 @@ function PurchasingApp({ phone }: { phone: PhoneMode | null }) {
     return <KitchenList me={me} right={<div className="flex gap-1">{langButton}{lockButton}</div>} afterDone={phone?.shared ? phone.onLock : undefined} />;
   }
   if (view.name === 'phones') return <PhonesScreen onBack={home} lang={me.lang} />;
-  if (view.name === 'list') return <ManagerList me={me} onBack={home} onEdit={edit} onArea={(area) => setView({ name: 'area', area })} />;
+  if (view.name === 'list') return <ManagerList me={me} onBack={home} onEdit={edit} />;
   if (view.name === 'area') return <KitchenList me={me} area={view.area} right={langButton} onBack={home} />;
   if (view.name === 'market') return <MarketTickets me={me} onBack={home} />;
   if (view.name === 'order') return <OrderForm me={me} initial={view.edit} onSaved={() => setView({ name: 'list' })} onBack={() => setView({ name: 'list' })} />;
@@ -109,7 +109,7 @@ function PurchasingApp({ phone }: { phone: PhoneMode | null }) {
     <Phone title={tr(me.lang, 'ទិញ', 'Purchasing')} sub={whoText(me.name, me.role)}
       right={<div className="flex gap-1">{langButton}{lockButton ?? <Link href="/dashboard" className="rounded-full border px-3 py-1.5 text-xs font-semibold">POS</Link>}</div>}>
       {me.can_manage_phones && (
-        <button type="button" onClick={() => setView({ name: 'phones' })} className="flex w-full items-center gap-3 rounded-2xl bg-white px-4 py-3 text-left">
+        <button type="button" onClick={() => setView({ name: 'phones' })} className="flex w-full items-center gap-3 rounded-2xl border border-[#C1C8C2] bg-white px-4 py-3 text-left">
           <Smartphone className="size-6" /><span><span className="block font-bold">{tr(me.lang, 'ទូរស័ព្ទ', 'Phones')}</span><span className="block text-xs text-neutral-500">{tr(me.lang, 'អនុញ្ញាតម្តង បន្ទាប់មកតែលេខសម្ងាត់', 'Approve a phone once; then just a PIN')}</span></span>
         </button>
       )}

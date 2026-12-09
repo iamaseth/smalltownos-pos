@@ -55,7 +55,7 @@ export const smallName = (lang: Lang | undefined, name: string, nameKm: string |
 export function LangButton({ lang, onChange }: { lang: Lang | undefined; onChange: (l: Lang) => void }) {
   return (
     <button type="button" onClick={() => onChange(lang === 'en' ? 'km' : 'en')} aria-label={lang === 'en' ? 'ភាសាខ្មែរ' : 'English'}
-      className="rounded-full border px-3 py-1.5 text-xs font-bold">{lang === 'en' ? 'ខ្មែរ' : 'EN'}</button>
+      className="min-h-11 shrink-0 rounded-full border border-[#C1C8C2] bg-white px-4 text-sm font-semibold">{lang === 'en' ? 'ភាសាខ្មែរ' : 'English'}</button>
   );
 }
 
@@ -103,7 +103,7 @@ export function MoneyInput({ value, onChange, placeholder, big }: { value: Money
           onChange({ text, manual: value.manual, currency: value.manual ? value.currency : (text.trim() ? guessCurrency(text) : value.currency) });
         }} />
       <button type="button" aria-label="Switch riel or dollars"
-        className={`shrink-0 rounded-xl bg-neutral-900 font-bold text-white ${big ? 'h-14 w-16 text-2xl' : 'h-12 w-14 text-xl'}`}
+        className={`shrink-0 rounded-xl bg-[#1B4332] font-bold text-white ${big ? 'h-14 w-16 text-2xl' : 'h-12 w-14 text-xl'}`}
         onClick={() => onChange({ ...value, manual: true, currency: value.currency === 'USD' ? 'KHR' : 'USD' })}>
         {value.currency === 'USD' ? '$' : '៛'}
       </button>
@@ -117,23 +117,23 @@ export function Phone({ title, sub, onBack, right, footer, children }: {
   title: string; sub?: string; onBack?: () => void; right?: React.ReactNode; footer?: React.ReactNode; children: React.ReactNode;
 }) {
   return (
-    <div className="mx-auto flex min-h-[100dvh] w-full max-w-md flex-col bg-[#f4f4f2] text-neutral-900">
-      <header className="sticky top-0 z-10 flex items-center gap-2 border-b bg-white px-4 py-3">
+    <div className="mx-auto flex min-h-[100dvh] w-full max-w-md flex-col bg-[#F9FAF6] text-[#1A1C1A]">
+      <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-[#C1C8C2] bg-white px-4 py-3">
         {onBack && (
-          <button type="button" onClick={onBack} aria-label="Back" className="-ml-2 flex h-10 w-10 items-center justify-center rounded-full active:bg-neutral-100">
+          <button type="button" onClick={onBack} aria-label="Back" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#C1C8C2] bg-white active:bg-[#F3F4F1]">
             <ChevronLeft className="size-6" />
           </button>
         )}
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-xl font-bold leading-tight">{title}</h1>
-          {sub && <p className="truncate text-xs text-neutral-500">{sub}</p>}
+          <h1 className="truncate text-2xl font-bold leading-tight tracking-tight">{title}</h1>
+          {sub && <p className="truncate text-sm text-[#414844]">{sub}</p>}
         </div>
         {right}
       </header>
-      <main className={`flex-1 space-y-3 p-4 ${footer ? 'pb-28' : 'pb-8'}`}>{children}</main>
+      <main className={`flex-1 space-y-4 p-4 ${footer ? 'pb-28' : 'pb-8'}`}>{children}</main>
       {footer && (
         <div className="fixed inset-x-0 bottom-0 z-10">
-          <div className="mx-auto w-full max-w-md border-t bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{footer}</div>
+          <div className="mx-auto w-full max-w-md border-t border-[#C1C8C2] bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{footer}</div>
         </div>
       )}
     </div>
@@ -142,28 +142,28 @@ export function Phone({ title, sub, onBack, right, footer, children }: {
 
 export const Label = ({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) => (
   <div className="flex items-center justify-between px-1 pt-1">
-    <p className="text-xs font-bold uppercase tracking-wide text-neutral-500">{children}</p>
-    {right && <span className="text-xs text-neutral-500">{right}</span>}
+    <p className="text-sm font-semibold text-[#414844]">{children}</p>
+    {right && <span className="text-xs text-[#414844]">{right}</span>}
   </div>
 );
 export const Card = ({ children, tone = 'plain', className = '' }: { children: React.ReactNode; tone?: 'plain' | 'green' | 'yellow' | 'purple' | 'red' | 'orange'; className?: string }) => {
   const tones = {
-    plain: 'bg-white', green: 'border border-emerald-300 bg-white', yellow: 'border border-amber-300 bg-amber-50',
+    plain: 'border border-[#C1C8C2] bg-white', green: 'border border-emerald-300 bg-white', yellow: 'border border-amber-300 bg-amber-50',
     purple: 'border border-violet-300 bg-violet-50', red: 'border border-rose-300 bg-rose-50', orange: 'border border-orange-300 bg-orange-50',
   };
-  return <div className={`rounded-2xl p-3 ${tones[tone]} ${className}`}>{children}</div>;
+  return <div className={`rounded-2xl p-4 ${tones[tone]} ${className}`}>{children}</div>;
 };
 
 export function Btn({ children, onClick, tone = 'white', disabled, className = '' }: {
   children: React.ReactNode; onClick?: () => void; tone?: 'white' | 'black' | 'green' | 'blue' | 'ghost'; disabled?: boolean; className?: string;
 }) {
   const tones = {
-    white: 'border bg-white text-neutral-900', black: 'bg-neutral-900 text-white', green: 'bg-emerald-700 text-white',
-    blue: 'bg-sky-500 text-white', ghost: 'text-neutral-700 underline',
+    white: 'border border-[#C1C8C2] bg-white text-[#1A1C1A]', black: 'bg-[#1B4332] text-white', green: 'bg-[#1B4332] text-white',
+    blue: 'bg-sky-500 text-white', ghost: 'text-[#414844] underline',
   };
   return (
     <button type="button" disabled={disabled} onClick={onClick}
-      className={`flex min-h-12 items-center justify-center gap-2 rounded-xl px-3 text-base font-semibold active:scale-[0.99] disabled:opacity-40 ${tones[tone]} ${className}`}>
+      className={`flex min-h-12 items-center justify-center gap-2 rounded-full px-4 text-base font-semibold active:scale-[0.99] disabled:opacity-40 ${tones[tone]} ${className}`}>
       {children}
     </button>
   );
@@ -171,10 +171,10 @@ export function Btn({ children, onClick, tone = 'white', disabled, className = '
 
 export function Segment<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: Array<{ value: T; label: string }> }) {
   return (
-    <div className="flex rounded-xl bg-neutral-200 p-1">
+    <div className="flex rounded-full border border-[#C1C8C2] bg-[#EEEEEB] p-1">
       {options.map((o) => (
         <button key={o.value} type="button" onClick={() => onChange(o.value)}
-          className={`min-h-11 flex-1 rounded-lg text-base font-semibold ${value === o.value ? 'bg-neutral-900 text-white shadow' : 'text-neutral-700'}`}>
+          className={`min-h-11 flex-1 rounded-full text-base font-semibold ${value === o.value ? 'bg-[#1B4332] text-white' : 'text-[#414844]'}`}>
           {o.label}
         </button>
       ))}
@@ -187,7 +187,7 @@ export function Pills<T extends string>({ value, onChange, options }: { value: T
     <div className="flex flex-wrap gap-2">
       {options.map((o) => (
         <button key={o.value} type="button" onClick={() => onChange(o.value)}
-          className={`min-h-10 rounded-full px-4 text-sm font-semibold ${value === o.value ? 'bg-neutral-900 text-white' : 'border bg-white'}`}>
+          className={`min-h-10 rounded-full px-4 text-sm font-semibold ${value === o.value ? 'bg-[#1B4332] text-white' : 'border border-[#C1C8C2] bg-white'}`}>
           {o.label}
         </button>
       ))}
@@ -474,7 +474,7 @@ export function NewVendorScreen({ initialName = '', fromDelivery = [], onSaved, 
             const on = chosenGroups.includes(g.name);
             return (
               <button key={g.name} type="button" onClick={() => setChosenGroups(on ? chosenGroups.filter((x) => x !== g.name) : [...chosenGroups, g.name])}
-                className={`min-h-10 rounded-full px-3 text-sm font-semibold ${on ? 'bg-neutral-900 text-white' : 'border bg-white'}`}>
+                className={`min-h-10 rounded-full px-3 text-sm font-semibold ${on ? 'bg-[#1B4332] text-white' : 'border bg-white'}`}>
                 {on ? '✓' : '+'} {g.name} ({g.item_count})
               </button>
             );

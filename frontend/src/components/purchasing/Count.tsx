@@ -157,7 +157,7 @@ export function OnHand({ area, lang, canSetLevels }: { area: Area; lang?: Lang; 
   return (
     <>
       {!counted && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{one(lang, 'មិនទាន់រាប់ លេខចាប់ផ្តើមពី ០', 'Not counted yet: these numbers start at 0. Do a full count first (Count tab).')}</p>}
-      <div className="divide-y rounded-2xl bg-white px-4">
+      <div className="divide-y rounded-2xl border border-[#C1C8C2] bg-white px-4">
         {items.length === 0 && <p className="py-4 text-neutral-500">{one(lang, 'គ្មាន', 'No items yet.')}</p>}
         {items.map((i) => (
           editing === i.supply_id
@@ -227,7 +227,7 @@ function CountRow({ item, entry, onEntry, lang }: { item: CountItem; entry: Entr
           <input inputMode="numeric" aria-label="Full bottles" value={entry.full} placeholder="?" onChange={(e) => set({ full: digits(e.target.value) })} className={box} />
           <span className="text-sm text-neutral-500">{one(lang, 'ដបពេញ', 'full bottles')} +</span>
           {PARTS.map((p) => (
-            <button key={p} type="button" onClick={() => set({ part: p })} className={`min-h-11 min-w-11 rounded-xl border text-lg font-bold ${entry.part === p ? 'border-neutral-900 bg-neutral-900 text-white' : 'bg-white'}`}>{partText(p)}</button>
+            <button key={p} type="button" onClick={() => set({ part: p })} className={`min-h-11 min-w-11 rounded-xl border text-lg font-bold ${entry.part === p ? 'border-neutral-900 bg-[#1B4332] text-white' : 'bg-white'}`}>{partText(p)}</button>
           ))}
         </div>
       )}
@@ -292,7 +292,7 @@ export function Count({ area, lang }: { area: Area; lang?: Lang }) {
     const shots = (r: Result) => (r.base_unit === 'ml' && r.difference_base < 0 ? ` · ${Math.round(-r.difference_base / 30)} ${one(lang, 'កែវ', 'shots')}` : '');
     return (
       <>
-        <div className="divide-y rounded-2xl bg-white px-4">
+        <div className="divide-y rounded-2xl border border-[#C1C8C2] bg-white px-4">
           {results.map((r) => (
             <div key={r.supply_id} className="flex items-center justify-between gap-2 py-3">
               <span className="min-w-0 text-base font-semibold">{r.name}</span>
@@ -314,7 +314,7 @@ export function Count({ area, lang }: { area: Area; lang?: Lang }) {
       <div className="grid grid-cols-2 gap-2">
         {(['spot', 'full'] as const).map((m) => (
           <button key={m} type="button" onClick={() => restart(m)}
-            className={`min-h-11 rounded-xl text-sm font-semibold ${mode === m ? 'bg-neutral-900 text-white' : 'border bg-white'}`}>
+            className={`min-h-11 rounded-xl text-sm font-semibold ${mode === m ? 'bg-[#1B4332] text-white' : 'border bg-white'}`}>
             {m === 'spot' ? one(lang, 'ពិនិត្យ ៥', 'Spot check · 5') : one(lang, 'រាប់ទាំងអស់', 'Full count')}
           </button>
         ))}
@@ -323,7 +323,7 @@ export function Count({ area, lang }: { area: Area; lang?: Lang }) {
       {items && items.length === 0 && <p className="text-neutral-500">{one(lang, 'គ្មាន', 'No items yet.')}</p>}
       {items && items.length > 0 && (
         <>
-          <div className="divide-y rounded-2xl bg-white px-4">
+          <div className="divide-y rounded-2xl border border-[#C1C8C2] bg-white px-4">
             {items.map((i) => <CountRow key={i.supply_id} item={i} lang={lang} entry={entries[i.supply_id] ?? emptyEntry()} onEntry={(e) => setEntries((all) => ({ ...all, [i.supply_id]: e }))} />)}
           </div>
           <Btn tone="black" className="w-full text-lg" disabled={saving} onClick={save}>{saving ? '…' : `${one(lang, 'រក្សាទុក', 'Save')} ${filled.length || ''}`.trim()}</Btn>
