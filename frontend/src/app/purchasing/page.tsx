@@ -6,7 +6,7 @@ import toast from 'react-hot-toast';
 import { ClipboardList, History, Lock, Send, ShoppingBag, Smartphone, Truck, Wine } from 'lucide-react';
 import api from '@/lib/api';
 import { Card, LangButton, Phone, errorText, setUiLang, tr, whoText, type Lang, type Me, type Order } from '@/components/purchasing/common';
-import { MarketOther } from '@/components/purchasing/MarketOther';
+import { MarketTickets } from '@/components/purchasing/Tickets';
 import { KitchenList, ManagerList } from '@/components/purchasing/DayList';
 import { PhoneGate, type PhoneMode } from '@/components/purchasing/PhoneGate';
 import { PhonesScreen } from '@/components/purchasing/Phones';
@@ -99,7 +99,7 @@ function PurchasingApp({ phone }: { phone: PhoneMode | null }) {
   if (view.name === 'phones') return <PhonesScreen onBack={home} lang={me.lang} />;
   if (view.name === 'list') return <ManagerList me={me} onBack={home} onEdit={edit} onArea={(area) => setView({ name: 'area', area })} />;
   if (view.name === 'area') return <KitchenList me={me} area={view.area} right={langButton} onBack={home} />;
-  if (view.name === 'market') return <MarketOther me={me} onDone={home} onBack={home} />;
+  if (view.name === 'market') return <MarketTickets me={me} onBack={home} />;
   if (view.name === 'order') return <OrderForm me={me} initial={view.edit} onSaved={() => setView({ name: 'list' })} onBack={() => setView({ name: 'list' })} />;
   if (view.name === 'waiting') return <WaitingScreen me={me} onReceive={(id) => setView({ name: 'receive', id })} onBack={home} />;
   if (view.name === 'history') return <HistoryScreen me={me} onBack={home} />;

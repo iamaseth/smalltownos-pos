@@ -209,6 +209,30 @@ export function doorPaymentOf(db: Db, orderId: number): DoorPayment | null {
  * shows in the shift report like any pay-out. The order is then marked paid (the manager receives it
  * later without paying again). Not paid now → nothing here; it becomes a bill when received.
  */
+/**
+ * The cashier giving cash from the till, found by their own PIN (like the till): someone allowed to move
+ * cash. A wrong PIN is a 400 (never a 401, so the phone is not logged out); 5 wrong in 10 minutes waits.
+ */
+export async function cashierByPin(db: Db, pinValue: unknown, actorUserId: string): Promise<{ id: string; name: string }> {
+  const pin = typeof pinValue === 'string' ? pinValue : '';
+  if (!/^\d{4,6}$/.test(pin)) throw new PurchasingError(400, 'Cashier: type your PIN');
+  const recent = (wrongPins.get(actorUserId) ?? []).filter((t) => Date.now() - t < PIN_WINDOW_MS);
+  if (recent.length >= PIN_TRIES) throw new PurchasingError(429, 'Too many wrong PINs. Wait 10 minutes.', 'too_many');
+  const people = db.prepare('SELECT id, name, pin_hash FROM users WHERE is_active = 1 AND pin_hash IS NOT NULL').all() as Array<{ id: string; name: string; pin_hash: string }>;
+  const matches: Array<{ id: string; name: string }> = [];
+  for (const p of people) {
+    if (!hasPermission(p.id, 'cash.movements.manage')) continue;
+    if (await bcrypt.compare(pin, p.pin_hash)) matches.push({ id: p.id, name: p.name });
+  }
+  if (matches.length === 0) {
+    wrongPins.set(actorUserId, [...recent, Date.now()]);
+    throw new PurchasingError(400, 'Wrong PIN, or this person cannot take cash from the till.', 'wrong_pin');
+  }
+  if (matches.length > 1) throw new PurchasingError(409, 'Two cashiers have this PIN. Ask the owner to change one.', 'pin_not_unique');
+  wrongPins.delete(actorUserId);
+  return matches[0];
+}
+
 export async function payAtDoor(db: Db, orderId: number, input: { usd_cents?: unknown; khr_riel?: unknown; pin?: unknown; photo?: unknown }, actorUserId: string): Promise<DoorPayment> {
   const order = db.prepare('SELECT id, number, kind, status, vendor_name, cash_movement_id, paid_with FROM purchase_orders WHERE id = ?').get(orderId) as
     { id: number; number: string; kind: string; status: string; vendor_name: string | null; cash_movement_id: number | null; paid_with: string | null } | undefined;
@@ -221,27 +245,9 @@ export async function payAtDoor(db: Db, orderId: number, input: { usd_cents?: un
   if (usd === 0 && khr === 0) throw new PurchasingError(400, 'Enter how much was paid');
   if (typeof input.photo !== 'string' || !input.photo) throw new PurchasingError(400, 'Take a photo of the payment (receipt or signed invoice)');
   cleanPhoto(input.photo);
-  const pin = typeof input.pin === 'string' ? input.pin : '';
-  if (!/^\d{4,6}$/.test(pin)) throw new PurchasingError(400, 'Cashier: type your PIN');
-  const recent = (wrongPins.get(actorUserId) ?? []).filter((t) => Date.now() - t < PIN_WINDOW_MS);
-  if (recent.length >= PIN_TRIES) throw new PurchasingError(429, 'Too many wrong PINs. Wait 10 minutes.', 'too_many');
   const session = getOpenSession(db);
   if (!session) throw new PurchasingError(409, 'No shift is open. Choose Pay later, or open the till first.', 'no_shift');
-
-  // The cashier: someone who may take cash from the till, found by their own PIN (like the till).
-  const people = db.prepare('SELECT id, name, pin_hash FROM users WHERE is_active = 1 AND pin_hash IS NOT NULL').all() as Array<{ id: string; name: string; pin_hash: string }>;
-  const matches: Array<{ id: string; name: string }> = [];
-  for (const p of people) {
-    if (!hasPermission(p.id, 'cash.movements.manage')) continue;
-    if (await bcrypt.compare(pin, p.pin_hash)) matches.push({ id: p.id, name: p.name });
-  }
-  if (matches.length === 0) {
-    wrongPins.set(actorUserId, [...recent, Date.now()]);
-    throw new PurchasingError(400, 'Wrong PIN, or this person cannot take cash from the till.', 'wrong_pin');
-  }
-  if (matches.length > 1) throw new PurchasingError(409, 'Two cashiers have this PIN. Ask the owner to change one.', 'pin_not_unique');
-  const cashier = matches[0];
-  wrongPins.delete(actorUserId);
+  const cashier = await cashierByPin(db, input.pin, actorUserId);
 
   return withTxn(() => {
     const fresh = db.prepare('SELECT status, cash_movement_id, paid_with FROM purchase_orders WHERE id = ?').get(orderId) as { status: string; cash_movement_id: number | null; paid_with: string | null };
