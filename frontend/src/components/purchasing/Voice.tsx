@@ -122,7 +122,7 @@ export function MicCard({ prompt, example, onText, single, onAdded, compact, spe
       {!speak && <div className="flex justify-end gap-1">
         {(['en', 'km'] as const).map((l) => (
           <button key={l} type="button" onClick={() => chooseLang(l)}
-            className={`min-h-8 rounded-full px-3 text-xs font-bold ${lang === l ? 'bg-neutral-900 text-white' : 'border bg-white'}`}>
+            className={`min-h-8 rounded-full px-3 text-xs font-bold ${lang === l ? 'bg-[#1B4332] text-white' : 'border bg-white'}`}>
             {l === 'en' ? 'EN' : 'ខ្មែរ'}
           </button>
         ))}
@@ -172,7 +172,7 @@ export function MicCard({ prompt, example, onText, single, onAdded, compact, spe
       {!compact && <div className="flex gap-2">
         <input value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') addTyped(); }}
           placeholder={lang === 'km' ? 'ឬវាយ: សាច់គោ ២ គីឡូ ៤០០០០' : 'Or type: beef 2 kg 40000'} className="h-12 w-full rounded-xl border bg-white px-3 text-base" />
-        <button type="button" onClick={addTyped} className="h-12 shrink-0 rounded-xl bg-neutral-900 px-4 font-semibold text-white">{T('បន្ថែម', 'Add')}</button>
+        <button type="button" onClick={addTyped} className="h-12 shrink-0 rounded-xl bg-[#1B4332] px-4 font-semibold text-white">{T('បន្ថែម', 'Add')}</button>
       </div>}
     </Card>
   );
@@ -452,7 +452,7 @@ export function AskSheet({ question, onAnswer, units }: {
               <div className="flex flex-wrap gap-2">
                 {units.map((u) => (
                   <button key={u} type="button" onClick={() => setUnit(u)}
-                    className={`min-h-10 rounded-full px-4 text-sm font-semibold ${unit === u ? 'bg-neutral-900 text-white' : 'border'}`}>{u}</button>
+                    className={`min-h-10 rounded-full px-4 text-sm font-semibold ${unit === u ? 'bg-[#1B4332] text-white' : 'border'}`}>{u}</button>
                 ))}
               </div>
             )}

@@ -255,6 +255,14 @@ async function main(): Promise<void> {
     assertOrThrow(k.lines.some((l: any) => l.id === autoEggs.id && l.quantity === 10), 'yesterday’s unsent 10 eggs (changed by the chef) move onto today’s list');
     assertOrThrow(!k.lines.some((l: any) => l.supply_id === salt.id && l.quantity === 3), 'yesterday’s untouched register line is dropped (worked out again from sales)');
 
+    console.log('\n─── kitchen groups (no supplier names for the chef) ───');
+    const { itemGroup } = require('../main/services/purchase-list');
+    const groups: Array<[string, string]> = [['Beef mince', 'meat'], ['Shrimp / prawn', 'meat'], ['Bread burger bun', 'bread'], ['Chicken eggs', 'dairy'],
+      ['Ketchup', 'sauce'], ['Fish sauce', 'sauce'], ['Garlic powder', 'dry'], ['Tomato', 'veg'], ['Tomato Juice', 'drinks'], ['Beefeater Gin', 'drinks'], ['Napkins', 'other']];
+    for (const [name, want] of groups) assertOrThrow(itemGroup(name, null) === want, `${name} → ${want} (got ${itemGroup(name, null)})`);
+    assertOrThrow(itemGroup('Napkins', 'Seafood') === 'meat', 'a group set on the ingredient wins over the name');
+    assertOrThrow(k.lines.every((l: any) => typeof l.group === 'string'), 'every kitchen line carries its group');
+
     console.log('\n✅ Purchase list tests passed');
   } finally {
     server.close();

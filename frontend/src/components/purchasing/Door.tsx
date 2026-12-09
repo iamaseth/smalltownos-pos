@@ -37,7 +37,7 @@ export function Arriving({ onOpen, lang, compact }: { onOpen: (o: ArrivingOrder)
   // On the AI list: one small button; the deliveries open only when tapped.
   if (compact && !open) {
     return (
-      <button type="button" onClick={() => setOpen(true)} className="flex w-full items-center justify-between rounded-2xl bg-white px-4 py-3 text-left">
+      <button type="button" onClick={() => setOpen(true)} className="flex w-full items-center justify-between rounded-2xl border border-[#C1C8C2] bg-white px-4 py-3 text-left">
         <span className="flex items-center gap-2 font-semibold"><Truck className="size-5" /> {tr(lang, 'ទទួលទំនិញ', 'Deliveries')}</span>
         <span className="text-sm font-bold">{orders.length} ›</span>
       </button>
@@ -159,10 +159,10 @@ export function DoorCheck({ order, onDone, onBack, right, lang }: { order: Arriv
         {pinMsg && <Card tone="red"><p className="font-semibold">{pinMsg}</p></Card>}
         <p className="py-2 text-center text-3xl font-bold tracking-[0.5em]">{'•'.repeat(pin.length).padEnd(4, '·')}</p>
         <div className="grid grid-cols-3 gap-2">
-          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => <button key={d} type="button" onClick={() => press(d)} className="h-16 rounded-2xl bg-white text-2xl font-bold">{d}</button>)}
-          <button type="button" onClick={() => setPin('')} className="h-16 rounded-2xl bg-white text-base font-semibold">Clear</button>
-          <button type="button" onClick={() => press('0')} className="h-16 rounded-2xl bg-white text-2xl font-bold">0</button>
-          <button type="button" onClick={() => setPin(pin.slice(0, -1))} className="h-16 rounded-2xl bg-white text-base font-semibold">⌫</button>
+          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => <button key={d} type="button" onClick={() => press(d)} className="h-16 rounded-2xl border border-[#C1C8C2] bg-white text-2xl font-bold">{d}</button>)}
+          <button type="button" onClick={() => setPin('')} className="h-16 rounded-2xl border border-[#C1C8C2] bg-white text-base font-semibold">Clear</button>
+          <button type="button" onClick={() => press('0')} className="h-16 rounded-2xl border border-[#C1C8C2] bg-white text-2xl font-bold">0</button>
+          <button type="button" onClick={() => setPin(pin.slice(0, -1))} className="h-16 rounded-2xl border border-[#C1C8C2] bg-white text-base font-semibold">⌫</button>
         </div>
         <button type="button" onClick={() => { toast(tr(lang, 'បង់ពេលក្រោយ', 'Not paid: it becomes a bill')); onDone(); }} className="block w-full py-3 text-center text-sm underline">{tr(lang, 'បង់ពេលក្រោយ', 'Pay later instead')}</button>
       </Phone>
@@ -221,8 +221,8 @@ export function DoorCheck({ order, onDone, onBack, right, lang }: { order: Arriv
       ) : (
         <>
           <div className="grid grid-cols-2 gap-2">
-            <button type="button" onClick={() => setPayNow(false)} className={`min-h-16 rounded-2xl px-2 text-base font-bold ${!payNow ? 'bg-neutral-900 text-white' : 'bg-white'}`}>{tr(lang, 'បង់ពេលក្រោយ', market ? 'Not paid yet' : 'Pay later')}<span className="block text-xs font-normal">{tr(lang, 'វិក្កយបត្រត្រូវបង់', market ? 'someone is owed' : 'goes to bills')}</span></button>
-            <button type="button" onClick={() => setPayNow(true)} className={`min-h-16 rounded-2xl px-2 text-base font-bold ${payNow ? 'bg-neutral-900 text-white' : 'bg-white'}`}>{market ? tr(lang, 'សងពីថតប្រាក់', 'Paid back from the till') : tr(lang, 'បង់ឥឡូវពីថតប្រាក់', 'Paid now from the till')}</button>
+            <button type="button" onClick={() => setPayNow(false)} className={`min-h-16 rounded-2xl px-2 text-base font-bold ${!payNow ? 'bg-[#1B4332] text-white' : 'bg-white'}`}>{tr(lang, 'បង់ពេលក្រោយ', market ? 'Not paid yet' : 'Pay later')}<span className="block text-xs font-normal">{tr(lang, 'វិក្កយបត្រត្រូវបង់', market ? 'someone is owed' : 'goes to bills')}</span></button>
+            <button type="button" onClick={() => setPayNow(true)} className={`min-h-16 rounded-2xl px-2 text-base font-bold ${payNow ? 'bg-[#1B4332] text-white' : 'bg-white'}`}>{market ? tr(lang, 'សងពីថតប្រាក់', 'Paid back from the till') : tr(lang, 'បង់ឥឡូវពីថតប្រាក់', 'Paid now from the till')}</button>
           </div>
           {payNow && (
             <Card className="space-y-2">

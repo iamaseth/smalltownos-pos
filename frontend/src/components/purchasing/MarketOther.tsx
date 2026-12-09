@@ -227,7 +227,7 @@ export function MarketOther({ me, onDone, onBack }: { me: Me; onDone: () => void
             <MoneyInput value={amount} onChange={setAmount} placeholder={T('តម្លៃ', 'Price')} />
             <div className="flex items-center gap-2 text-sm">
               <span>{T('ប្រភេទ', 'Type')}:</span>
-              <span className="rounded-full bg-neutral-900 px-3 py-1.5 font-semibold text-white">{TYPE_LABEL[type]}</span>
+              <span className="rounded-full bg-[#1B4332] px-3 py-1.5 font-semibold text-white">{TYPE_LABEL[type]}</span>
               <button type="button" className="rounded-full border px-3 py-1.5 font-semibold" onClick={() => setChangingType(!changingType)}>{T('ប្តូរ', 'Change')}</button>
             </div>
             {changingType && (
