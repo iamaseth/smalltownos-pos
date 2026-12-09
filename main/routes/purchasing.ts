@@ -129,7 +129,11 @@ router.get('/orders/:id', anyPurchasing, handle((req, res) => {
 router.post('/orders/:id/vendor-link', requirePermission('purchasing.order'), handle((req, res) => {
   const id = orderId(req.params.id);
   const link = createVendorLink(getDatabase(), id);
-  res.status(201).json({ path: `/vendor-order?t=${link.token}`, expires_at: link.expires_at, order: getPurchaseOrder(getDatabase(), id) });
+  // TELEGRAM_ORDER_APP = "bot_username/app_name" (a Telegram Mini App): the supplier gets a t.me link and the
+  // order opens inside Telegram, so our web address is not in the message.
+  const app = (process.env.TELEGRAM_ORDER_APP || '').trim();
+  const telegram_url = /^[A-Za-z0-9_]{3,64}\/[A-Za-z0-9_]{1,64}$/.test(app) ? `https://t.me/${app}?startapp=${link.token}` : null;
+  res.status(201).json({ path: `/vendor-order?t=${link.token}`, telegram_url, expires_at: link.expires_at, order: getPurchaseOrder(getDatabase(), id) });
 }));
 
 router.post('/orders', requirePermission('purchasing.order'), handle((req, res) => {

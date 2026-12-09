@@ -281,18 +281,28 @@ async function copyWhenReady(text: Promise<string>): Promise<boolean> {
 
 /** What the supplier gets in their Telegram group: the items, then their link (tick, change, add invoice). */
 function supplierText(o: OrderSummary, link: string): string {
-  return [
-    `BackStreet order #${o.number}`,
-    ...(o.lines ?? []).map((l) => `- ${l.name} ${qtyText(l.quantity, l.unit)}`.trimEnd()),
-    '',
-    `Tick what you bring + invoice: ${link}`,
-  ].join('\n');
+  return supplierMessage(o, link);
 }
 
-/** Opens Telegram with the order typed in; the person picks the supplier's group and taps send. */
+/**
+ * The Telegram message: the order in plain words, then one line saying what to do and the link last.
+ * The whole message goes in Telegram's "url" field, so nothing is added above it.
+ */
+function supplierMessage(o: { number: string; lines?: Array<{ name: string; quantity: number | null; unit: string | null }> }, link: string): string {
+  return [
+    `BackStreet · order ${o.number}`,
+    ...(o.lines ?? []).map((l) => `${l.name} — ${qtyText(l.quantity, l.unit)}`.trimEnd()),
+    '',
+    'សូមធីកអ្វីដែលអ្នកនឹងដឹកមក · Tick what you will bring:',
+    link,
+  ].join('\n');
+}
 function telegramUrl(o: OrderSummary, link: string): string {
-  const items = [`BackStreet order #${o.number}`, ...(o.lines ?? []).map((l) => `- ${l.name} ${qtyText(l.quantity, l.unit)}`.trimEnd()), '', 'Tick what you bring + invoice:'].join('\n');
-  return `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(items)}`;
+  return `https://t.me/share/url?url=${encodeURIComponent(supplierMessage(o, link))}`;
+}
+/** The supplier's link: inside Telegram (Mini App) when the server has one, else our web page. */
+function supplierLink(data: { path: string; telegram_url?: string | null }): string {
+  return data.telegram_url || `${window.location.origin}${data.path}`;
 }
 
 /**
@@ -305,7 +315,7 @@ export async function openTelegram(orderId: number, win: Window | null): Promise
     api.post(`/purchasing/orders/${orderId}/vendor-link`),
   ]);
   const o: Order = d.order;
-  const url = telegramUrl({ number: o.number, lines: o.lines.map((l) => ({ name: l.description, quantity: l.quantity, unit: l.unit })) } as OrderSummary, `${window.location.origin}${link.path}`);
+  const url = telegramUrl({ number: o.number, lines: o.lines.map((l) => ({ name: l.description, quantity: l.quantity, unit: l.unit })) } as OrderSummary, supplierLink(link));
   if (win) win.location.href = url; else window.location.href = url;
 }
 
@@ -328,7 +338,7 @@ export function OrderCard({ o, me, onReceive, onEdit, onChanged, receiveOnly, no
     const text = (async () => {
       if (markSent) await api.post(`/purchasing/orders/${o.id}/ordered`, {});
       const { data } = await api.post(`/purchasing/orders/${o.id}/vendor-link`);
-      return supplierText(o, `${window.location.origin}${data.path}`);
+      return supplierText(o, supplierLink(data));
     })();
     void copyWhenReady(text).then(async (ok) => {
       if (ok) { setCopied(true); toast.success(tr(lang, 'បានចម្លង · បិទភ្ជាប់ក្នុង Telegram', 'Copied. Paste it in their Telegram group.')); }
@@ -344,7 +354,7 @@ export function OrderCard({ o, me, onReceive, onEdit, onChanged, receiveOnly, no
     (async () => {
       if (o.status === 'draft') await api.post(`/purchasing/orders/${o.id}/ordered`, {});
       const { data } = await api.post(`/purchasing/orders/${o.id}/vendor-link`);
-      const url = telegramUrl(o, `${window.location.origin}${data.path}`);
+      const url = telegramUrl(o, supplierLink(data));
       if (w) w.location.href = url; else window.location.href = url;
     })().catch((error) => { if (w) w.close(); toast.error(errorText(error, 'Did not work. Try again.')); })
       .finally(() => { setBusy(false); if (o.status === 'draft') onChanged(); });
