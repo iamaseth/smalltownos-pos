@@ -280,10 +280,18 @@ router.get('/tax', (req: Request, res: Response) => {
   }
 });
 
+/** "YYYY-MM-DD" (a real date), checked without a pattern so nothing typed into the address can slow it down. */
+function isDayText(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length !== 10 || value[4] !== '-' || value[7] !== '-') return false;
+  for (const i of [0, 1, 2, 3, 5, 6, 8, 9]) { const c = value.charCodeAt(i); if (c < 48 || c > 57) return false; }
+  const t = Date.parse(`${value}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === value;
+}
+
 router.get('/bankrec', (req: Request, res: Response) => {
   try {
     const today = officeToday();
-    const date = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date) ? req.query.date : today;
+    const date = isDayText(req.query.date) ? req.query.date : today;
     const from = `${date.slice(0, 8)}01`;
     const end = new Date(`${from}T12:00:00Z`); end.setUTCMonth(end.getUTCMonth() + 1); end.setUTCDate(0);
     const last = end.toISOString().slice(0, 10);
