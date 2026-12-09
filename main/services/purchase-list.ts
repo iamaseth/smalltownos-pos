@@ -564,3 +564,34 @@ export function sendList(db: Db, actorUserId: string) {
     return { orders: made };
   });
 }
+
+/* ── short or cancelled: back on the next list ─────────────────────────── */
+
+/**
+ * After a delivery (or a cancel): whatever did not come goes back on today's list of the area that asked
+ * for it (the kitchen's or the bar's), merged into an unsent line for the same item, so nobody has to
+ * remember it. Orders that did not come from a list (no list line points at them) are left alone.
+ */
+export function returnMissingToList(db: Db, orderId: number, actorUserId: string): number {
+  const lines = db.prepare(`
+    SELECT ol.supply_id, ol.quantity, ol.unit, COALESCE(ol.received_quantity, 0) AS got, o.status
+    FROM purchase_order_lines ol JOIN purchase_orders o ON o.id = ol.order_id
+    WHERE ol.order_id = ? AND ol.supply_id IS NOT NULL AND ol.quantity IS NOT NULL
+  `).all(orderId) as Array<{ supply_id: string; quantity: number; unit: string | null; got: number; status: string }>;
+  if (lines.length === 0) return 0;
+  const areaOfLine = db.prepare('SELECT area FROM purchase_list_lines WHERE order_id = ? AND supply_id = ? ORDER BY id LIMIT 1');
+  const id = listId(db, businessToday(db));
+  let added = 0;
+  for (const l of lines) {
+    const missing = roundQuantity(Number(l.quantity) - (l.status === 'cancelled' ? 0 : Number(l.got)));
+    if (!(missing > 0)) continue;
+    const row = areaOfLine.get(orderId, l.supply_id) as { area: Area } | undefined;
+    if (!row) continue;
+    let supply: SupplyRecord;
+    try { supply = getSupply(db, l.supply_id); } catch { continue; }
+    areaRow(db, id, row.area);
+    addOne(db, id, row.area, supply, null, missing, l.unit ?? orderUnitOf(supply.base_unit), actorUserId);
+    added += 1;
+  }
+  return added;
+}

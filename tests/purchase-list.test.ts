@@ -210,6 +210,23 @@ async function main(): Promise<void> {
     sell('p-angkor', 4, '+0 seconds');
     const barNew = (await api(baseUrl, '/api/purchasing/list', { headers: B })).data;
     assertEqualOrThrow(barNew.lines.find((l: any) => !l.sent && l.supply_id === beer.id)?.quantity, 4, 'a sale after the order starts the next list: Angkor 4');
+
+    console.log('\n─── short or cancelled: back on the next list ───');
+    await api(baseUrl, `/api/purchasing/orders/${eggOrder.id}/ordered`, { method: 'POST', headers: M, body: {} });
+    const eggLine = db.prepare('SELECT id FROM purchase_order_lines WHERE order_id = ?').get(eggOrder.id);
+    const got = await api(baseUrl, `/api/purchasing/orders/${eggOrder.id}/receive`, { method: 'POST', headers: M, body: { paid_with: 'other', lines: [{ line_id: eggLine.id, received_quantity: 40, unit: 'each' }] } });
+    assertOrThrow(got.status === 200 && got.data.back_on_list === 1, 'Egg Farm brought 40 of 60: 1 item back on the list');
+    k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
+    const eggsBack = k.lines.filter((l: any) => !l.sent && l.supply_id === eggs.id);
+    assertOrThrow(eggsBack.length === 1 && eggsBack[0].quantity === 26, 'the 20 missing eggs join the 6 already asked for: 26, one line');
+    const meatOrder = sent.data.orders.find((o: any) => o.vendor_name === 'Sok Meat');
+    const cancelled = await api(baseUrl, `/api/purchasing/orders/${meatOrder.id}/cancel`, { method: 'POST', headers: M, body: {} });
+    assertOrThrow(cancelled.status === 200 && cancelled.data.back_on_list === 1, 'Sok Meat cannot deliver: cancelled, beef back on the list');
+    k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
+    assertOrThrow(k.lines.some((l: any) => !l.sent && l.supply_id === beef.id && l.quantity > 0), 'beef is on the kitchen list again');
+    const full = await api(baseUrl, `/api/purchasing/orders/${marketOrder.id}/receive`, { method: 'POST', headers: M, body: { paid_with: 'other' } });
+    assertOrThrow(full.status === 200 && full.data.back_on_list === 0, 'everything came: nothing goes back');
+
     console.log('\n✅ Purchase list tests passed');
   } finally {
     server.close();

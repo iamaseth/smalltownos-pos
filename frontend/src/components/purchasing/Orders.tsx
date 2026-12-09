@@ -317,6 +317,14 @@ export function OrderCard({ o, me, onReceive, onEdit, onChanged, receiveOnly }: 
     text.catch((error) => toast.error(errorText(error, 'Did not work. Try again.')))
       .finally(() => { setBusy(false); if (markSent) onChanged(); });
   };
+  /** The supplier cannot deliver: cancel it; its items go back on the next list. */
+  const cancel = () => {
+    if (!window.confirm(T('បោះបង់ការបញ្ជាទិញនេះ? មុខទំនិញនឹងត្រឡប់ទៅបញ្ជីវិញ', 'Cancel this order? Its items go back on the next list.'))) return;
+    setBusy(true);
+    api.post(`/purchasing/orders/${o.id}/cancel`)
+      .then(({ data }) => { toast.success(data.back_on_list > 0 ? T('បានបោះបង់ មុខទំនិញត្រឡប់ទៅបញ្ជី', 'Cancelled. Items back on the next list.') : T('បានបោះបង់', 'Cancelled')); onChanged(); })
+      .catch((error) => toast.error(errorText(error, 'Did not work. Try again.'))).finally(() => setBusy(false));
+  };
   const markSent = () => {
     setBusy(true);
     api.post(`/purchasing/orders/${o.id}/ordered`, {}).then(onChanged)
@@ -367,6 +375,9 @@ export function OrderCard({ o, me, onReceive, onEdit, onChanged, receiveOnly }: 
           {canLink && !receiveOnly && <Btn tone="blue" disabled={busy} onClick={() => copy(false)}>{copied ? tr(lang, 'បានចម្លង ✓', 'Copied ✓') : tr(lang, 'ចម្លង', 'Copy')}</Btn>}
           {me.can_receive && <Btn tone="green" disabled={busy} onClick={() => onReceive(o.id)}>{tr(lang, 'ទទួល', 'Receive')}</Btn>}
         </div>
+      )}
+      {(sent || o.status === 'draft') && o.kind === 'order' && me.can_order && !o.paid_with && (
+        <button type="button" disabled={busy} onClick={cancel} className="block w-full text-center text-sm text-rose-700 underline">{T('អ្នកផ្គត់ផ្គង់មិនអាចដឹកបាន · បោះបង់', 'Supplier can’t deliver · Cancel')}</button>
       )}
       {shown && (
         <textarea readOnly value={shown} rows={6} onFocus={(e) => e.currentTarget.select()} className="w-full rounded-xl border p-2 text-sm" />
@@ -530,7 +541,7 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
     setSaving(true);
     try {
       const photoBody = await photosForSave(photos, setPhotos);
-      await api.post(`/purchasing/orders/${order.id}/receive`, {
+      const res = await api.post(`/purchasing/orders/${order.id}/receive`, {
         vendor_id: vendor?.id ?? null, remember_vendor: remember, paid_with: paid,
         photos: photoBody,
         ...(billMinor === null ? {} : { bill_total_minor: billMinor, bill_currency: bill.currency }),
@@ -540,6 +551,7 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
         ],
       });
       toast.success(T('បានទទួល ស្តុកបានធ្វើបច្ចុប្បន្នភាព', 'Received. Stock updated.'));
+      if (res.data.back_on_list > 0) toast(T(`ខ្វះ ${res.data.back_on_list} មុខ ត្រឡប់ទៅបញ្ជីវិញ`, `${res.data.back_on_list} short item${res.data.back_on_list === 1 ? '' : 's'} back on the next list`));
       onDone();
     } catch (error) {
       toast.error(errorText(error, 'Could not save. Try again.'));
