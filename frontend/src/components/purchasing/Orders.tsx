@@ -8,6 +8,7 @@ import {
   Btn, Card, ItemSearch, Label, MoneyInput, Pills, Segment, PaidWith, Phone, PhotoBoxes, ReviewScreen, Stepper, VendorPicker, NewVendorScreen,
   emptyMoney, errorText, inputClass, money, moneyMinor, nowText, timeText, totalsText, unitsFor, whoText,
   type Item, type Me, type MoneyValue, type Order, type Photo, type Vendor,
+  photosForSave,
 } from './common';
 import { AskSheet, MicCard, heardName, nextQuestion, useHeard, type Heard } from './Voice';
 import { InvoiceList, type InvoiceRow } from './Door';
@@ -480,9 +481,10 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
   const save = async () => {
     setSaving(true);
     try {
+      const photoBody = await photosForSave(photos, setPhotos);
       await api.post(`/purchasing/orders/${order.id}/receive`, {
         vendor_id: vendor?.id ?? null, remember_vendor: remember, paid_with: paid,
-        photos: photos.map((p) => ({ media_id: p.media_id, kind: p.kind })),
+        photos: photoBody,
         ...(billMinor === null ? {} : { bill_total_minor: billMinor, bill_currency: bill.currency }),
         lines: [
           ...lines.map((l) => ({ line_id: l.lineId, received_quantity: l.delivered ? Number(l.got) || 0 : 0, unit: l.unit })),

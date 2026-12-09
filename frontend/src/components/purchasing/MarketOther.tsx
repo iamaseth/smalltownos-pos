@@ -9,6 +9,7 @@ import {
   Btn, Card, ItemSearch, Label, MoneyInput, PaidWith, Phone, PhotoBoxes, Pills, ReviewScreen, Segment, Stepper, VendorPicker,
   emptyMoney, errorText, inputClass, money, moneyMinor, nowText, totalsText, unitsFor, whoText,
   type Me, type MoneyValue, type Photo, type Vendor,
+  photosForSave,
 } from './common';
 import { AskSheet, MicCard, heardName, nextQuestion, useHeard, type Heard } from './Voice';
 
@@ -129,7 +130,7 @@ export function MarketOther({ me, onDone, onBack }: { me: Me; onDone: () => void
   const save = async () => {
     setSaving(true);
     try {
-      const photoBody = photos.map((p) => ({ media_id: p.media_id, kind: p.kind }));
+      const photoBody = await photosForSave(photos, setPhotos);
       if (mode === 'market') {
         await api.post('/purchasing/market', {
           vendor_id: vendor?.id ?? null, paid_with: paid, photos: photoBody,
