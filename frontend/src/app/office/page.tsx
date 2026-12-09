@@ -1,0 +1,1140 @@
+'use client';
+
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { BankCheck } from '@/components/reports/BankCheck';
+import Link from 'next/link';
+import { CalendarDays, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
+import api from '@/lib/api';
+
+/* ── Types (from GET /api/office/day) ─────────────────────────────────── */
+
+type TicketStatus = 'ok' | 'tip' | 'no_money' | 'not_uploaded' | 'bank_got_it' | 'to_verify' | 'shift_short' | 'shift_over' | 'shift_open' | 'not_counted';
+type ShiftCash = 'balanced' | 'short' | 'over' | 'open' | 'not_counted';
+type ProblemKind = 'no_money' | 'rung_wrong' | 'shift' | 'bank';
+interface Explanation { id: number; reason: string; reasonLabel: string; note: string | null; by: string; at: string; alsoKeys: string[] }
+/** What every line that can need checking carries. */
+interface Checkable { key: string; problem?: ProblemKind; explanation?: Explanation; links?: string[] }
+interface Ticket extends Checkable {
+  paidOut?: string;
+  billId: number; lineIndex: number; time: string; order: string; table: string; takenBy: string;
+  method: 'cash' | 'card' | 'qr' | 'other'; methodLabel: string; amount: number; status: TicketStatus;
+  bank?: { time: string; amount: number; currency: string };
+}
+interface Shift extends Checkable {
+  sessionId: number | null; cashier: string; opened: string | null; closed: string | null;
+  cash: { status: ShiftCash; expectedUsd: number | null; countedUsd: number | null; differenceUsd: number | null; differenceKhr: number | null; reviewed: boolean };
+  totals: { cash: number; card: number; qr: number; other: number };
+  counts: { tickets: number; ok: number; toVerify: number; notMatched: number; inShiftOff: number };
+  tickets: Ticket[];
+  banked?: { depositId: number; on: string; bank: string };
+}
+interface BankLine extends Checkable { depositId: number | null; time: string; amount: number; currency: string; status: 'bank_only' | 'large' }
+interface Day {
+  date: string;
+  bankCoverage: { first: string | null; last: string | null; messages: number };
+  summary: {
+    cash: { expectedUsd: number; countedUsd: number; differenceUsd: number; shifts: number; shiftsOff: number; open: number };
+    card: { total: number; tickets: number };
+    qr: { total: number; tickets: number; matched: number; noMoney: number; notUploaded: number };
+    bank: { noTicket: number; noTicketUsd: number; rungAsOther: number };
+    tickets: { all: number; ok: number; toVerify: number; notMatched: number };
+    problems: number;
+    explained: number;
+  };
+  reasons: Record<ProblemKind, { code: string; label: string }[]>;
+  shifts: Shift[];
+  bankOnly: BankLine[];
+}
+
+type WeekState = 'done' | 'to_check' | 'waiting' | 'empty' | 'future';
+interface WeekDay { date: string; sales: number; cash: number; card: number; qr: number; tickets: number; problems: number; explained: number; waiting: number; state: WeekState }
+interface Week { start: string; end: string; today: string; days: WeekDay[] }
+
+interface Envelope { sessionId: number; cashier: string; date: string; closedAt: string | null; usdCents: number; khrRiel: number }
+interface Deposit {
+  id: number; bank: 'ABA' | 'ACLEDA'; on: string; usdCents: number; khrRiel: number; expectedUsdCents: number; expectedKhrRiel: number;
+  note: string | null; by: string; at: string; shifts: { sessionId: number; cashier: string; date: string; usdCents: number; khrRiel: number }[];
+}
+interface Suggestion { from: string; to: string; salesCents: number; expectedCents: number; diffCents: number; matches: boolean }
+interface CardPayout {
+  depositId: number; date: string; time: string; amountCents: number;
+  confirmed?: { id: number; from: string; to: string; salesCents: number; feeCents: number; note: string | null; by: string };
+  suggestion?: Suggestion | null;
+}
+interface CardPage { feePercent: number; senders: string[]; payouts: CardPayout[]; waiting: { date: string; salesCents: number }[]; today: string }
+interface DepositsPage { inSafe: Envelope[]; deposits: Deposit[]; today: string; start: string | null }
+
+/* ── Words (kept together so they are easy to translate later) ─────────── */
+
+const COPY = {
+  title: 'Office',
+  sub: 'Owner only · day check',
+  pos: 'POS',
+  today: 'Today',
+  yesterday: 'Yesterday',
+  pickDate: 'Pick a date',
+  refresh: 'Refresh',
+  loading: 'Loading…',
+  ownerOnly: 'Office is for the owner only.',
+  backToPos: 'Back to the POS',
+  couldNotLoad: 'Could not load this day.',
+  cash: 'Cash',
+  card: 'Card',
+  qr: 'QR',
+  bankNoTicket: 'Bank money with no ticket',
+  toVerify: 'To verify',
+  ok: '✓ Proven',
+  okTip: '✓ Proven + tip',
+  opened: 'opened the shift',
+  closed: (n: number, cash: string) => `closed · ${n} tickets · cash ${cash}`,
+  bankWho: 'Bank',
+  explain: 'Explain',
+  explained: (reason: string) => `✓ Explained: ${reason}`,
+  quoted: (note: string) => `“${note}”`,
+  by: (name: string) => (name ? `· ${name}` : ''),
+  undo: 'Undo',
+  save: 'Save',
+  cancel: 'Cancel',
+  pickReason: 'Reason',
+  noteLabel: 'Note',
+  noteOptional: 'Note (optional)',
+  noteNeeded: 'Write a short note',
+  alsoCloses: (what: string) => `Also closes: ${what}`,
+  alsoClosed: (what: string) => `· also closed ${what}`,
+  linkShift: (who: string, diff: number) => `${who.charAt(0).toUpperCase()}${who.slice(1)}'s shift ${diff < 0 ? 'short' : 'over'} ${usd(Math.abs(diff))}`,
+  linkTicket: (time: string, table: string, amount: string) => `${table} ${amount} at ${time}`,
+  explainedCount: (n: number) => `${n} explained`,
+  viewDay: 'Day',
+  viewWeek: 'Week',
+  viewDeposits: 'Deposits',
+  viewCard: 'Card',
+  viewMoney: 'Money out',
+  viewBank: 'Bank',
+  mo: {
+    fromTill: 'From the till',
+    byOwner: 'Paid by you or bank',
+    tips: 'Tips to staff',
+    owed: 'Owed to vendors',
+    overdue: (n: number) => `${n} overdue`,
+    dayTitle: 'Money out this day',
+    none: 'Nothing went out this day.',
+    inShift: 'Already counted in the shift. Nothing to add or take away.',
+    till: 'Till',
+    owner: 'You / bank',
+    owedTitle: 'Bills still owed',
+    noOwed: 'No bills owed.',
+    due: (d: string) => `Due ${d}`,
+    noDue: 'No due date',
+    received: (d: string) => `Received ${d}`,
+    markPaid: 'Paid by me or bank',
+    confirmPaid: (what: string) => `Mark ${what} as paid by you or the bank? No cash is taken from the till.`,
+    spendTitle: 'Spending by kind',
+    week: 'This week',
+    month: 'This month',
+    total: 'Total spent',
+    about: (v: string) => `about ${v}`,
+    tipsNote: 'Tips are not counted as spending.',
+    types: {
+      stock: 'Food and drink stock', cleaning: 'Cleaning', repair: 'Repairs', equipment: 'Equipment', transport: 'Transport',
+      music: 'Music', other: 'Other', till_other: 'Till pay-outs, no bill', tips: 'Tips to staff',
+    } as Record<string, string>,
+  },
+  paidOutOn: (on: string) => `Paid out ${on}`,
+  cd: {
+    settings: 'Card agent',
+    names: 'Name on the bank messages (comma between names)',
+    fee: 'Fee %',
+    save: 'Save',
+    noNames: 'Add the card agent\'s name as it appears on the bank messages, then upload the bank file again in Bank check.',
+    reupload: 'After changing the name, upload the bank file again in Bank check so earlier payments get the label.',
+    payouts: 'Card payouts from the bank',
+    noPayouts: 'No card payouts yet. They appear here once the card agent\'s name is saved and the bank file is uploaded.',
+    days: (a: string, b: string) => (a === b ? a : `${a} – ${b}`),
+    suggested: (days: string, sales: string, fee: number, expected: string) => `Suggested: ${days} · card sales ${sales} − ${fee}% = ${expected}`,
+    matches: '✓ matches',
+    off: (d: string) => `off by ${d}`,
+    none: 'No run of card days matches. Choose the days.',
+    confirm: 'Confirm',
+    choose: 'Choose days',
+    from: 'First day',
+    to: 'Last day',
+    paid: (days: string, sales: string, fee: string) => `Pays ${days} · card sales ${sales} · fee ${fee}`,
+    undo: 'Undo',
+    waiting: 'Card days not paid out yet',
+    noneWaiting: 'Every card day in the last 30 days is paid out.',
+  },
+  bankedOn: (on: string, bank: string) => `Banked ${on} · ${bank}`,
+  inSafe: 'In safe',
+  bankedShort: (on: string) => `Banked ${on}`,
+  beforeOffice: 'Banked before Office',
+  dp: {
+    inSafe: 'Envelopes in the safe',
+    none: 'No envelopes waiting. Every closed shift has been banked.',
+    selectAll: 'Tick all',
+    selected: (n: number, total: string) => `${n} ticked · ${total}`,
+    bank: 'Bank',
+    date: 'Date on the receipt',
+    amount: 'Amount on the receipt ($)',
+    riel: 'Riel on the receipt (if any)',
+    photo: 'Photo of the bank receipt',
+    takePhoto: 'Take or choose photo',
+    retake: 'Change photo',
+    note: 'Note (optional)',
+    save: 'Save deposit',
+    matches: 'Matches the envelopes',
+    less: (d: string) => `${d} less than the envelopes`,
+    more: (d: string) => `${d} more than the envelopes`,
+    recent: 'Deposits',
+    noneYet: 'No deposits yet.',
+    shifts: (n: number) => `${n} envelope${n === 1 ? '' : 's'}`,
+    receipt: 'Receipt',
+    undo: 'Undo',
+    photoFailed: 'Could not read that photo. Try another.',
+    envelopes: (list: string) => `Envelopes: ${list}`,
+    showOld: (n: number) => `Show ${n} older envelope${n === 1 ? '' : 's'} (more than 2 weeks old)`,
+    hideOld: 'Hide older envelopes',
+    close: 'Close',
+    startTitle: 'Office start date',
+    startNone: 'Every closed shift since the POS started is listed. Envelopes banked before Office have no deposit here.',
+    startSet: (d: string) => `Envelopes from ${d} on are tracked here. Earlier ones count as banked before Office.`,
+    startHint: 'Set the first day whose envelopes are still in the safe or not yet entered.',
+    startSave: 'Set start date',
+    startClear: 'Remove',
+  },
+  weekLabel: (a: string, b: string) => `${a} – ${b}`,
+  prevWeek: 'Previous week',
+  nextWeek: 'Next week',
+  wk: { day: 'Day', sales: 'Sales', cash: 'Cash', card: 'Card', qr: 'QR', state: 'Check' },
+  weekTotal: 'Week',
+  stDone: (n: number) => (n ? `✓ Done · ${n} explained` : '✓ Done'),
+  stToCheck: (n: number) => `${n} to check`,
+  stWaiting: (n: number) => `Waiting · ${n}`,
+  stEmpty: 'No sales',
+  stFuture: '',
+  weekHint: 'Waiting = bank messages not uploaded yet, or a shift still open or not counted. Card payouts are not checked yet.',
+  bankIn: (amt: string, time: string) => `Bank ${amt} · ${time}`,
+  colSale: 'Sale',
+  colBank: 'Money now',
+  inEnvelope: 'Envelope',
+  inDrawer: 'In the drawer',
+  notCounted: 'Not counted',
+  showWholeDay: 'Tap to show the whole day',
+  needsReview: 'Needs review · tap to show only these',
+  pCashShort: 'Cash short',
+  pCashOver: 'Cash over',
+  pNoMoney: 'QR rung, no money arrived',
+  pRungAs: (m: string) => `Rung as ${m.toLowerCase()}, paid by QR`,
+  pLarge: 'Large bank payment, no ticket',
+  pBankOnly: 'Bank payment, no ticket',
+  pBankWhere: 'ACLEDA',
+  pShift: (who: string, o: string | null, c: string | null) => `${who}'s shift ${o ?? ''}–${c ?? ''}`,
+  pTicket: (table: string, order: string, by: string) => [table, order, by].filter(Boolean).join(', '),
+  noShifts: 'No sales or shifts on this day.',
+  cashShort: (d: string) => `Short ${d}`,
+  cashOver: (d: string) => `Over ${d}`,
+  cashBalanced: 'Balanced',
+  cashSales: (t: string) => `Cash sales ${t}`,
+  stillOpen: (n: number) => `${n} shift${n === 1 ? '' : 's'} still open`,
+  qrMatched: (m: number, n: number) => `${m} of ${n} matched`,
+  qrNoMoney: (n: number) => `${n} rung but no money`,
+  qrNotUploaded: (n: number) => `${n} not checked: bank messages not uploaded yet`,
+  bankNone: 'None',
+  bankSome: (n: number) => `${n} line${n === 1 ? '' : 's'} to look at`,
+  rungAsOther: (n: number) => `${n} ticket${n === 1 ? '' : 's'} the bank paid by QR but rung as cash/card`,
+  problems: (n: number) => (n === 0 ? 'All checked' : `${n} thing${n === 1 ? '' : 's'} to check`),
+  checkedLabel: 'Nothing left to check',
+  shiftExplained: 'Shift explained',
+  coverage: (first: string, last: string) => `Bank messages uploaded: ${first} → ${last}`,
+  noCoverage: 'No bank messages uploaded yet. Upload the ACLEDA export in Reports → Bank check.',
+  shiftTimes: (o: string | null, c: string | null) => `${o ?? '—'} → ${c ?? 'still open'}`,
+  tickets: (n: number) => `${n} ticket${n === 1 ? '' : 's'}`,
+  showAll: (n: number) => `Show all ${n} tickets`,
+  showProblems: 'Show only what needs a look',
+  allFine: 'Every ticket in this shift is fine.',
+  noTickets: 'No tickets in this shift.',
+  cols: { time: 'Time', ticket: 'Ticket', table: 'Table', by: 'By', paid: 'Paid by', amount: 'Amount', proof: 'Proof' },
+  bankLargeHint: '$100 or more: a transfer, deposit or payout, not a guest bill',
+  bankOnlyHint: 'Money arrived, but no QR ticket matches it',
+  large: 'Large',
+  bankOnly: 'No ticket',
+};
+
+const STATUS: Record<TicketStatus, { label: string; tone: string }> = {
+  ok: { label: 'Proven', tone: 'bg-emerald-50 text-emerald-700' },
+  tip: { label: 'Proven + tip', tone: 'bg-green-100 text-green-800' },
+  no_money: { label: 'No money arrived', tone: 'bg-red-100 text-red-800' },
+  not_uploaded: { label: 'Bank not uploaded', tone: 'bg-neutral-200 text-neutral-700' },
+  bank_got_it: { label: 'Rung as cash, paid by QR', tone: 'bg-amber-100 text-amber-900' },
+  to_verify: { label: 'To verify', tone: 'bg-neutral-200 text-neutral-700' },
+  shift_short: { label: 'Shift was short', tone: 'text-neutral-500 font-medium' },
+  shift_over: { label: 'Shift was over', tone: 'text-neutral-500 font-medium' },
+  shift_open: { label: 'Shift still open', tone: 'bg-neutral-200 text-neutral-700' },
+  not_counted: { label: 'No count on record', tone: 'bg-neutral-200 text-neutral-700' },
+};
+
+const CASH: Record<ShiftCash, { label: (d: number | null) => string; tone: string }> = {
+  balanced: { label: () => 'Cash balanced', tone: 'bg-green-100 text-green-800' },
+  short: { label: (d) => `Cash short ${usd(Math.abs(d ?? 0))}`, tone: 'bg-red-100 text-red-800' },
+  over: { label: (d) => `Cash over ${usd(Math.abs(d ?? 0))}`, tone: 'bg-amber-100 text-amber-900' },
+  open: { label: () => 'Shift open', tone: 'bg-neutral-200 text-neutral-700' },
+  not_counted: { label: () => 'No cash count', tone: 'bg-neutral-200 text-neutral-700' },
+};
+
+/* ── Helpers ──────────────────────────────────────────────────────────── */
+
+const usd = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const money = (n: number, cur: string) => (cur === 'KHR' ? `${Math.round(n).toLocaleString('en-US')}៛` : usd(n));
+function shiftDate(date: string, days: number): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+function dayLabel(date: string): string {
+  return new Date(`${date}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+}
+function errorText(error: unknown): string {
+  const e = error as { response?: { data?: { error?: string } } };
+  return e.response?.data?.error || COPY.couldNotLoad;
+}
+
+/* ── Pieces ───────────────────────────────────────────────────────────── */
+
+
+const PEOPLE = ['#1d4ed8', '#b45309', '#7e22ce', '#0f766e', '#be123c', '#4d7c0f'];
+const ICON: Record<Ticket['method'], string> = { cash: '💵', card: '💳', qr: '📱', other: '•' };
+
+/** Minutes into the business day (it starts at 08:00, so 01:30 sorts after 23:00). */
+const clock = (t: string) => t.split(' ').pop() ?? t;
+function dayMinutes(t: string | null): number {
+  if (!t) return 9999;
+  const [h, m] = clock(t).split(':').map(Number);
+  const mins = (h || 0) * 60 + (m || 0);
+  return mins < 8 * 60 ? mins + 24 * 60 : mins;
+}
+
+type Line =
+  | { kind: 'open'; at: number; time: string; who: string; color: string }
+  | { kind: 'close'; at: number; time: string; who: string; color: string; shift: Shift }
+  | { kind: 'ticket'; at: number; time: string; who: string; color: string; t: Ticket; cash: ShiftCash; shiftExplained: boolean; banked: string | null }
+  | { kind: 'bank'; at: number; time: string; b: BankLine };
+
+function linesOf(day: Day): { lines: Line[]; people: { who: string; color: string }[] } {
+  const colors = new Map<string, string>();
+  const colorOf = (who: string) => {
+    if (!colors.has(who)) colors.set(who, PEOPLE[colors.size % PEOPLE.length]);
+    return colors.get(who) as string;
+  };
+  const lines: Line[] = [];
+  for (const sh of day.shifts) {
+    const who = sh.cashier;
+    const color = colorOf(who);
+    if (sh.opened) lines.push({ kind: 'open', at: dayMinutes(sh.opened) + 0.6, time: clock(sh.opened), who, color });
+    for (const t of sh.tickets) lines.push({ kind: 'ticket', at: dayMinutes(t.time), time: t.time, who: t.takenBy || who, color, t, cash: sh.cash.status, shiftExplained: !!sh.explanation, banked: sh.banked?.bank === 'before' ? COPY.beforeOffice : sh.banked ? COPY.bankedShort(new Date(`${sh.banked.on}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })) : null });
+    if (sh.closed) lines.push({ kind: 'close', at: dayMinutes(sh.closed) + 0.3, time: clock(sh.closed), who, color, shift: sh });
+  }
+  for (const b of day.bankOnly) lines.push({ kind: 'bank', at: dayMinutes(b.time), time: b.time, b });
+  lines.sort((x, y) => x.at - y.at);
+  return { lines, people: [...colors].map(([who, color]) => ({ who, color })) };
+}
+
+function itemOf(l: Line): Checkable | null {
+  if (l.kind === 'ticket') return l.t;
+  if (l.kind === 'bank') return l.b;
+  if (l.kind === 'close') return l.shift;
+  return null;
+}
+
+/** Needs checking and not explained yet. */
+function isProblem(l: Line): boolean {
+  const it = itemOf(l);
+  return !!it?.problem && !it.explanation;
+}
+
+/** Short words for a line, to say which other line an explanation also closes. */
+function describe(day: Day, key: string): string {
+  for (const sh of day.shifts) {
+    if (sh.key === key) return COPY.linkShift(sh.cashier, sh.cash.differenceUsd ?? 0);
+    const t = sh.tickets.find((x) => x.key === key);
+    if (t) return COPY.linkTicket(t.time, t.table || t.order, usd(t.amount));
+  }
+  return key;
+}
+
+function ExplainRow({ item, day, onDay }: { item: Checkable; day: Day; onDay: (d: Day) => void }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [note, setNote] = useState('');
+  const [withLinks, setWithLinks] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const e = item.explanation;
+
+  const send = (path: string, body: Record<string, unknown>) => {
+    setBusy(true);
+    setErr(null);
+    api.post(path, body)
+      .then(({ data }) => { onDay(data); setOpen(false); setReason(''); setNote(''); })
+      .catch((x) => setErr(errorText(x)))
+      .finally(() => setBusy(false));
+  };
+
+  if (e) {
+    return (
+      <li className="flex flex-wrap items-center gap-x-2 bg-emerald-50/60 px-3 py-1 pl-[4.25rem] text-sm text-emerald-900">
+        <span className="font-semibold">{COPY.explained(e.reasonLabel)}</span>
+        {e.note && <span className="text-emerald-800">{COPY.quoted(e.note)}</span>}
+        {e.alsoKeys.length > 0 && <span className="text-emerald-800">{COPY.alsoClosed(e.alsoKeys.map((k) => describe(day, k)).join(', '))}</span>}
+        <span className="text-emerald-700">{COPY.by(e.by)}</span>
+        <button type="button" disabled={busy} onClick={() => send(`/office/explain/${e.id}/undo`, { date: day.date })}
+          className="ml-auto rounded-md px-2 py-0.5 text-sm font-semibold text-neutral-600 underline hover:bg-white disabled:opacity-50">{COPY.undo}</button>
+        {err && <span className="w-full text-red-700">{err}</span>}
+      </li>
+    );
+  }
+  if (!item.problem) return null;
+  if (!open) {
+    return (
+      <li className="flex bg-red-50/70 px-3 pb-1.5 pl-[4.25rem]">
+        <button type="button" onClick={() => setOpen(true)}
+          className="rounded-md border border-red-300 bg-white px-3 py-1 text-sm font-semibold text-red-800 hover:bg-red-50">{COPY.explain}</button>
+      </li>
+    );
+  }
+  const reasons = day.reasons[item.problem] || [];
+  const links = item.links || [];
+  return (
+    <li className="space-y-2 bg-red-50/70 px-3 pb-3 pl-[4.25rem]">
+      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={COPY.pickReason}>
+        {reasons.map((r) => (
+          <button key={r.code} type="button" role="radio" aria-checked={reason === r.code} onClick={() => setReason(r.code)}
+            className={`rounded-full border px-3 py-1 text-sm font-semibold ${reason === r.code ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-neutral-300 bg-white hover:bg-neutral-50'}`}>
+            {r.label}
+          </button>
+        ))}
+      </div>
+      <input type="text" value={note} maxLength={500} onChange={(x) => setNote(x.target.value)}
+        placeholder={reason === 'other' ? COPY.noteNeeded : COPY.noteOptional} aria-label={COPY.noteLabel}
+        className="h-9 w-full max-w-xl rounded-lg border border-neutral-300 bg-white px-3 text-sm" />
+      {links.length > 0 && (
+        <label className="flex items-center gap-2 text-sm text-neutral-800">
+          <input type="checkbox" checked={withLinks} onChange={(x) => setWithLinks(x.target.checked)} className="size-4" />
+          {COPY.alsoCloses(links.map((k) => describe(day, k)).join(', '))}
+        </label>
+      )}
+      <div className="flex items-center gap-2">
+        <button type="button" disabled={!reason || busy || (reason === 'other' && !note.trim())}
+          onClick={() => send('/office/explain', { date: day.date, key: item.key, reason, note, withLinks: links.length > 0 && withLinks })}
+          className="h-9 rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white disabled:opacity-40">{COPY.save}</button>
+        <button type="button" onClick={() => setOpen(false)} className="h-9 rounded-lg px-3 text-sm font-semibold text-neutral-700 hover:bg-white">{COPY.cancel}</button>
+        {err && <span className="text-sm text-red-700">{err}</span>}
+      </div>
+    </li>
+  );
+}
+
+function Name({ who, color }: { who: string; color: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 font-bold capitalize" style={{ color }}>
+      <span className="size-2.5 rounded-full" style={{ background: color }} aria-hidden />
+      {who}
+    </span>
+  );
+}
+
+function Proof({ t, shiftExplained }: { t: Ticket; shiftExplained: boolean }) {
+  if ((t.status === 'shift_short' || t.status === 'shift_over') && shiftExplained) {
+    return <span className="text-sm font-medium text-emerald-700">{COPY.shiftExplained}</span>;
+  }
+  if (t.status === 'ok' || t.status === 'tip') {
+    return <span className="text-sm font-semibold text-emerald-700">{t.status === 'tip' ? COPY.okTip : COPY.ok}</span>;
+  }
+  const st = STATUS[t.status];
+  const label = t.status === 'bank_got_it' ? COPY.pRungAs(t.methodLabel) : st.label;
+  return <span className={`rounded-md px-2 py-0.5 text-sm font-bold ${st.tone}`}>{label}</span>;
+}
+
+function DayLine({ l }: { l: Line }) {
+  if (l.kind === 'open') {
+    return (
+      <li className="flex items-center gap-3 px-3 py-1 text-neutral-600" style={{ boxShadow: `inset 4px 0 ${l.color}` }}>
+        <span className="w-12 shrink-0 tabular-nums">{l.time}</span>
+        <Name who={l.who} color={l.color} />
+        <span>{COPY.opened}</span>
+      </li>
+    );
+  }
+  if (l.kind === 'close') {
+    const c = CASH[l.shift.cash.status];
+    const bad = isProblem(l);
+    return (
+      <li className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 ${bad ? 'bg-red-50/70' : 'bg-neutral-50'}`} style={{ boxShadow: `inset 4px 0 ${l.color}` }}>
+        <span className="w-12 shrink-0 tabular-nums text-neutral-700">{l.time}</span>
+        <Name who={l.who} color={l.color} />
+        <span className="text-neutral-700">{COPY.closed(l.shift.counts.tickets, usd(l.shift.totals.cash))}</span>
+        {l.shift.cash.status !== 'open' && (
+          <span className={`text-sm font-semibold ${l.shift.banked ? 'text-emerald-700' : 'text-neutral-600'}`}>
+            {l.shift.banked?.bank === 'before' ? COPY.beforeOffice : l.shift.banked ? COPY.bankedOn(dayLabel(l.shift.banked.on), l.shift.banked.bank) : COPY.inSafe}
+          </span>
+        )}
+        <span className={`ml-auto rounded-md px-2 py-0.5 text-sm font-bold ${c.tone}`}>{c.label(l.shift.cash.differenceUsd)}</span>
+      </li>
+    );
+  }
+  if (l.kind === 'bank') {
+    return (
+      <li className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-amber-50 px-3 py-1.5" style={{ boxShadow: 'inset 4px 0 #d97706' }}>
+        <span className="w-12 shrink-0 tabular-nums text-neutral-700">{l.time}</span>
+        <span className="font-bold text-amber-900">{COPY.bankWho}</span>
+        <span className="text-neutral-700">{l.b.status === 'large' ? COPY.bankLargeHint : COPY.bankOnlyHint}</span>
+        <span className="ml-auto text-lg font-black tabular-nums">{money(l.b.amount, l.b.currency)}</span>
+      </li>
+    );
+  }
+  const t = l.t;
+  const bad = isProblem(l);
+  const where = t.paidOut
+    ? COPY.paidOutOn(new Date(`${t.paidOut}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }))
+    : t.bank
+    ? COPY.bankIn(money(t.bank.amount, t.bank.currency), t.bank.time)
+    : t.method === 'cash' && t.status !== 'bank_got_it'
+      ? (l.banked ?? (l.cash === 'open' ? COPY.inDrawer : l.cash === 'not_counted' ? COPY.notCounted : COPY.inEnvelope))
+      : '';
+  return (
+    <li className={`grid grid-cols-[3rem_1fr_auto] items-center gap-x-3 px-3 py-1.5 sm:grid-cols-[3rem_5.5rem_1fr_8.5rem_5rem_9.5rem_13rem] ${bad ? 'bg-red-50/70' : ''}`} style={{ boxShadow: `inset 4px 0 ${l.color}` }}>
+      <span className="tabular-nums text-neutral-700">{t.time}</span>
+      <span className="hidden truncate text-sm font-semibold capitalize sm:block" style={{ color: l.color }}>{l.who}</span>
+      <span className="min-w-0 truncate">
+        <span className="font-semibold">{t.table || t.order}</span>
+        <span className="ml-2 text-neutral-700 sm:hidden">{ICON[t.method]} {t.methodLabel}</span>
+        <span className="ml-2 text-sm font-semibold capitalize sm:hidden" style={{ color: l.color }}>{l.who}</span>
+      </span>
+      <span className="hidden truncate text-neutral-700 sm:block">{ICON[t.method]} {t.methodLabel}</span>
+      <span className="text-right text-lg font-black tabular-nums">{usd(t.amount)}</span>
+      <span className="hidden whitespace-nowrap text-right text-sm tabular-nums text-neutral-700 sm:block">{where}</span>
+      <span className="col-start-3 row-start-2 text-right sm:col-start-auto sm:row-start-auto sm:text-left">
+        <Proof t={t} shiftExplained={l.shiftExplained} />
+        {where && <span className="block text-xs tabular-nums text-neutral-600 sm:hidden">{where}</span>}
+      </span>
+    </li>
+  );
+}
+
+function WeekTable({ week, onPick }: { week: Week; onPick: (d: string) => void }) {
+  const total = (k: 'sales' | 'cash' | 'card' | 'qr') => week.days.reduce((a, d) => a + d[k], 0);
+  const chip = (d: WeekDay) => {
+    if (d.state === 'done') return <span className="text-sm font-semibold text-emerald-700">{COPY.stDone(d.explained)}</span>;
+    if (d.state === 'to_check') return <span className="rounded-md bg-red-100 px-2 py-0.5 text-sm font-bold text-red-800">{COPY.stToCheck(d.problems)}</span>;
+    if (d.state === 'waiting') return <span className="rounded-md bg-neutral-200 px-2 py-0.5 text-sm font-semibold text-neutral-700">{COPY.stWaiting(d.waiting)}</span>;
+    if (d.state === 'empty') return <span className="text-sm text-neutral-500">{COPY.stEmpty}</span>;
+    return null;
+  };
+  const cols = 'grid grid-cols-[1fr_auto_auto] items-center gap-x-4 px-3 sm:grid-cols-[9rem_6rem_6rem_6rem_6rem_1fr]';
+  return (
+    <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+      <div className={`${cols} hidden bg-neutral-50 py-1.5 text-xs font-semibold text-neutral-600 sm:grid`}>
+        <span>{COPY.wk.day}</span><span className="text-right">{COPY.wk.sales}</span><span className="text-right">{COPY.wk.cash}</span>
+        <span className="text-right">{COPY.wk.card}</span><span className="text-right">{COPY.wk.qr}</span><span>{COPY.wk.state}</span>
+      </div>
+      <ul className="divide-y divide-neutral-100">
+        {week.days.map((d) => (
+          <li key={d.date}>
+            <button type="button" disabled={d.state === 'future'} onClick={() => onPick(d.date)}
+              className={`${cols} w-full py-2.5 text-left hover:bg-neutral-50 disabled:cursor-default disabled:opacity-40 ${d.state === 'to_check' ? 'bg-red-50/60' : ''}`}>
+              <span className="font-semibold">{dayLabel(d.date)}</span>
+              <span className="text-right text-lg font-black tabular-nums">{d.state === 'future' ? '' : usd(d.sales)}</span>
+              <span className="hidden text-right tabular-nums text-neutral-700 sm:block">{d.state === 'future' ? '' : usd(d.cash)}</span>
+              <span className="hidden text-right tabular-nums text-neutral-700 sm:block">{d.state === 'future' ? '' : usd(d.card)}</span>
+              <span className="hidden text-right tabular-nums text-neutral-700 sm:block">{d.state === 'future' ? '' : usd(d.qr)}</span>
+              <span className="col-span-3 sm:col-span-1">{chip(d)}</span>
+            </button>
+          </li>
+        ))}
+        <li className={`${cols} bg-neutral-50 py-2.5 font-bold`}>
+          <span>{COPY.weekTotal}</span>
+          <span className="text-right text-lg tabular-nums">{usd(total('sales'))}</span>
+          <span className="hidden text-right tabular-nums sm:block">{usd(total('cash'))}</span>
+          <span className="hidden text-right tabular-nums sm:block">{usd(total('card'))}</span>
+          <span className="hidden text-right tabular-nums sm:block">{usd(total('qr'))}</span>
+          <span />
+        </li>
+      </ul>
+      <p className="border-t border-neutral-100 px-3 py-2 text-xs text-neutral-600">{COPY.weekHint}</p>
+    </section>
+  );
+}
+
+const riel = (n: number) => `${Math.round(n).toLocaleString('en-US')}៛`;
+const both = (usdCents: number, khr: number) => [usdCents || !khr ? usd(usdCents / 100) : '', khr ? riel(khr) : ''].filter(Boolean).join(' + ');
+
+function shrinkPhoto(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    // Read as a data URL: the page only allows data: images, not blob: ones.
+    const reader = new FileReader();
+    const img = new Image();
+    reader.onload = () => { img.src = String(reader.result); };
+    reader.onerror = () => reject(new Error('bad file'));
+    img.onload = () => {
+      const scale = Math.min(1, 1400 / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) { reject(new Error('no canvas')); return; }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL('image/jpeg', 0.72));
+    };
+    img.onerror = () => reject(new Error('bad image'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function cents(text: string): number | null {
+  const t = text.trim().split(',').join('');
+  if (!t) return 0;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null;
+}
+
+function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: DepositsPage) => void }) {
+  const [ticked, setTicked] = useState<number[]>([]);
+  const [bank, setBank] = useState<'ABA' | 'ACLEDA'>('ABA');
+  const [on, setOn] = useState(page.today);
+  const [amount, setAmount] = useState('');
+  const [khr, setKhr] = useState('');
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [shown, setShown] = useState<string | null>(null);
+  const [showOld, setShowOld] = useState(false);
+  const [startDraft, setStartDraft] = useState(page.start ?? '');
+  const cutoff = shiftDate(page.today, -14);
+  const recent = page.inSafe.filter((e) => e.date >= cutoff);
+  const older = page.inSafe.filter((e) => e.date < cutoff);
+  const listed = showOld ? page.inSafe : recent;
+
+  const picked = page.inSafe.filter((e) => ticked.includes(e.sessionId));
+  const expUsd = picked.reduce((a, e) => a + e.usdCents, 0);
+  const expKhr = picked.reduce((a, e) => a + e.khrRiel, 0);
+  const amt = cents(amount);
+  const rielAmt = khr.trim() ? Math.round(Number(khr.split(',').join(''))) : 0;
+  const diff = amt === null ? null : amt - expUsd;
+  const ready = picked.length > 0 && amt !== null && amt + rielAmt > 0 && Number.isFinite(rielAmt) && rielAmt >= 0 && !!photo && !!on;
+
+  const toggle = (id: number) => setTicked((t) => (t.includes(id) ? t.filter((x) => x !== id) : [...t, id]));
+  const save = () => {
+    setBusy(true); setErr(null);
+    api.post('/office/deposits', { bank, on, usdCents: amt, khrRiel: rielAmt, sessionIds: ticked, photo, note })
+      .then(({ data }) => { onPage(data); setTicked([]); setAmount(''); setKhr(''); setPhoto(null); setNote(''); })
+      .catch((x) => setErr(errorText(x)))
+      .finally(() => setBusy(false));
+  };
+  const undo = (id: number) => {
+    setBusy(true); setErr(null);
+    api.post(`/office/deposits/${id}/undo`, {})
+      .then(({ data }) => onPage(data))
+      .catch((x) => setErr(errorText(x)))
+      .finally(() => setBusy(false));
+  };
+  const openReceipt = (id: number) => {
+    api.get(`/office/deposits/${id}/receipt`, { responseType: 'blob' })
+      .then(({ data }) => {
+        const reader = new FileReader();
+        reader.onload = () => setShown(String(reader.result));
+        reader.readAsDataURL(data as Blob);
+      })
+      .catch((x) => setErr(errorText(x)));
+  };
+  const field = 'h-10 w-full rounded-lg border border-neutral-300 bg-white px-3 text-base';
+
+  const setStart = (value: string | null) => {
+    setBusy(true); setErr(null);
+    api.post('/office/deposits/start', { date: value })
+      .then(({ data }) => { onPage(data); setTicked([]); })
+      .catch((x) => setErr(errorText(x)))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <div className="grid gap-3 lg:grid-cols-[1fr_22rem]">
+      <section className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-neutral-200 bg-white px-3 py-2.5 lg:col-span-2">
+        <h2 className="font-bold">{COPY.dp.startTitle}</h2>
+        <p className="text-sm text-neutral-700">{page.start ? COPY.dp.startSet(dayLabel(page.start)) : COPY.dp.startNone}</p>
+        <span className="ml-auto flex items-center gap-2">
+          <input type="date" value={startDraft} max={page.today} onChange={(x) => setStartDraft(x.target.value)} aria-label={COPY.dp.startTitle}
+            className="h-9 rounded-lg border border-neutral-300 bg-white px-2 text-sm" />
+          <button type="button" disabled={!startDraft || busy || startDraft === page.start} onClick={() => setStart(startDraft)}
+            className="h-9 rounded-lg bg-neutral-900 px-3 text-sm font-semibold text-white disabled:opacity-40">{COPY.dp.startSave}</button>
+          {page.start && <button type="button" disabled={busy} onClick={() => setStart(null)} className="text-sm font-semibold text-neutral-600 underline">{COPY.dp.startClear}</button>}
+        </span>
+        {!page.start && <p className="w-full text-xs text-neutral-600">{COPY.dp.startHint}</p>}
+      </section>
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <div className="flex items-center gap-3 border-b border-neutral-100 px-3 py-2">
+          <h2 className="font-bold">{COPY.dp.inSafe}</h2>
+          {page.inSafe.length > 0 && (
+            <button type="button" onClick={() => setTicked(listed.map((e) => e.sessionId))} className="ml-auto text-sm font-semibold text-neutral-700 underline">{COPY.dp.selectAll}</button>
+          )}
+        </div>
+        {page.inSafe.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.dp.none}</p>}
+        <ul className="divide-y divide-neutral-100">
+          {listed.map((e) => (
+            <li key={e.sessionId}>
+              <label className={`flex cursor-pointer items-center gap-3 px-3 py-2.5 ${ticked.includes(e.sessionId) ? 'bg-emerald-50' : 'hover:bg-neutral-50'}`}>
+                <input type="checkbox" checked={ticked.includes(e.sessionId)} onChange={() => toggle(e.sessionId)} className="size-5" />
+                <span className="w-24 font-semibold">{dayLabel(e.date)}</span>
+                <span className="capitalize text-neutral-700">{e.cashier}</span>
+                <span className="ml-auto text-lg font-black tabular-nums">{both(e.usdCents, e.khrRiel)}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+        {older.length > 0 && (
+          <button type="button" onClick={() => setShowOld((v) => !v)} className="w-full border-t border-neutral-100 px-3 py-2 text-left text-sm font-semibold text-neutral-700 underline">
+            {showOld ? COPY.dp.hideOld : COPY.dp.showOld(older.length)}
+          </button>
+        )}
+        {picked.length > 0 && <p className="border-t border-neutral-100 bg-neutral-50 px-3 py-2 font-bold">{COPY.dp.selected(picked.length, both(expUsd, expKhr))}</p>}
+      </section>
+
+      <section className="space-y-3 rounded-2xl border border-neutral-200 bg-white p-3">
+        <div>
+          <p className="mb-1 text-sm font-semibold text-neutral-700">{COPY.dp.bank}</p>
+          <div className="grid grid-cols-2 gap-2">
+            {(['ABA', 'ACLEDA'] as const).map((b) => (
+              <button key={b} type="button" onClick={() => setBank(b)}
+                className={`h-10 rounded-lg border text-base font-bold ${bank === b ? 'border-neutral-900 bg-neutral-900 text-white' : 'border-neutral-300 bg-white'}`}>{b}</button>
+            ))}
+          </div>
+        </div>
+        <label className="block text-sm font-semibold text-neutral-700">{COPY.dp.date}
+          <input type="date" value={on} max={page.today} onChange={(x) => setOn(x.target.value)} className={`${field} mt-1`} />
+        </label>
+        <label className="block text-sm font-semibold text-neutral-700">{COPY.dp.amount}
+          <input inputMode="decimal" value={amount} onChange={(x) => setAmount(x.target.value)} className={`${field} mt-1 text-lg font-bold tabular-nums`} />
+        </label>
+        <label className="block text-sm font-semibold text-neutral-700">{COPY.dp.riel}
+          <input inputMode="numeric" value={khr} onChange={(x) => setKhr(x.target.value)} className={`${field} mt-1 tabular-nums`} />
+        </label>
+        {picked.length > 0 && amount.trim() && diff !== null && (
+          <p className={`text-sm font-bold ${diff === 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+            {diff === 0 ? COPY.dp.matches : diff < 0 ? COPY.dp.less(usd(-diff / 100)) : COPY.dp.more(usd(diff / 100))}
+          </p>
+        )}
+        <div>
+          <p className="mb-1 text-sm font-semibold text-neutral-700">{COPY.dp.photo}</p>
+          {photo && <img src={photo} alt={COPY.dp.photo} className="mb-2 max-h-48 rounded-lg border border-neutral-200" />}
+          <label className="flex h-10 cursor-pointer items-center justify-center rounded-lg border border-dashed border-neutral-400 bg-neutral-50 text-sm font-semibold">
+            {photo ? COPY.dp.retake : COPY.dp.takePhoto}
+            <input type="file" accept="image/*" capture="environment" className="hidden"
+              onChange={(x) => { const f = x.target.files?.[0]; if (f) shrinkPhoto(f).then(setPhoto).catch(() => setErr(COPY.dp.photoFailed)); }} />
+          </label>
+        </div>
+        <input value={note} maxLength={500} onChange={(x) => setNote(x.target.value)} placeholder={COPY.dp.note} aria-label={COPY.dp.note} className={field} />
+        <button type="button" disabled={!ready || busy} onClick={save} className="h-11 w-full rounded-lg bg-emerald-700 text-base font-bold text-white disabled:opacity-40">{COPY.dp.save}</button>
+        {err && <p className="text-sm font-semibold text-red-700">{err}</p>}
+      </section>
+
+      {shown && (
+        <button type="button" onClick={() => setShown(null)} aria-label={COPY.dp.close}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <img src={shown} alt={COPY.dp.photo} className="max-h-full max-w-full rounded-lg bg-white" />
+        </button>
+      )}
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white lg:col-span-2">
+        <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.dp.recent}</h2>
+        {page.deposits.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.dp.noneYet}</p>}
+        <ul className="divide-y divide-neutral-100">
+          {page.deposits.map((d) => {
+            const dd = d.usdCents - d.expectedUsdCents;
+            return (
+              <li key={d.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2.5">
+                <span className="w-24 font-semibold">{dayLabel(d.on)}</span>
+                <span className="font-bold">{d.bank}</span>
+                <span className="text-lg font-black tabular-nums">{both(d.usdCents, d.khrRiel)}</span>
+                <span className={`text-sm font-semibold ${dd === 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                  {dd === 0 ? COPY.dp.matches : dd < 0 ? COPY.dp.less(usd(-dd / 100)) : COPY.dp.more(usd(dd / 100))}
+                </span>
+                <span className="text-sm text-neutral-600">{COPY.dp.envelopes(d.shifts.map((x) => `${dayLabel(x.date)} ${x.cashier}`).join(', '))}</span>
+                {d.note && <span className="text-sm text-neutral-700">{COPY.quoted(d.note)}</span>}
+                <span className="ml-auto flex gap-2">
+                  <button type="button" onClick={() => openReceipt(d.id)} className="rounded-md border border-neutral-300 px-2 py-0.5 text-sm font-semibold">{COPY.dp.receipt}</button>
+                  <button type="button" disabled={busy} onClick={() => undo(d.id)} className="rounded-md px-2 py-0.5 text-sm font-semibold text-neutral-600 underline disabled:opacity-40">{COPY.dp.undo}</button>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
+function CardView({ page, onPage }: { page: CardPage; onPage: (p: CardPage) => void }) {
+  const [names, setNames] = useState(page.senders.join(', '));
+  const [fee, setFee] = useState(String(page.feePercent));
+  const [pick, setPick] = useState<{ id: number; from: string; to: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const short = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const days = (a: string, b: string) => COPY.cd.days(short(a), short(b));
+  const call = (path: string, body: Record<string, unknown>) => {
+    setBusy(true); setErr(null);
+    api.post(path, body)
+      .then(({ data }) => { onPage(data); setPick(null); })
+      .catch((x) => setErr(errorText(x)))
+      .finally(() => setBusy(false));
+  };
+  const field = 'h-9 rounded-lg border border-neutral-300 bg-white px-2 text-sm';
+  return (
+    <div className="space-y-3">
+      <section className="flex flex-wrap items-end gap-3 rounded-2xl border border-neutral-200 bg-white px-3 py-2.5">
+        <h2 className="w-full font-bold">{COPY.cd.settings}</h2>
+        <label className="min-w-64 flex-1 text-sm font-semibold text-neutral-700">{COPY.cd.names}
+          <input value={names} onChange={(x) => setNames(x.target.value)} className={`${field} mt-1 w-full uppercase`} />
+        </label>
+        <label className="w-24 text-sm font-semibold text-neutral-700">{COPY.cd.fee}
+          <input inputMode="decimal" value={fee} onChange={(x) => setFee(x.target.value)} className={`${field} mt-1 w-full`} />
+        </label>
+        <button type="button" disabled={busy} onClick={() => call('/office/card/settings', { senders: names.split(',').map((n) => n.trim()).filter(Boolean), feePercent: Number(fee) })}
+          className="h-9 rounded-lg bg-neutral-900 px-4 text-sm font-semibold text-white disabled:opacity-40">{COPY.cd.save}</button>
+        <p className="w-full text-xs text-neutral-600">{page.senders.length ? COPY.cd.reupload : COPY.cd.noNames}</p>
+      </section>
+
+      {err && <p className="text-sm font-semibold text-red-700">{err}</p>}
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.cd.payouts}</h2>
+        {page.payouts.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.cd.noPayouts}</p>}
+        <ul className="divide-y divide-neutral-100">
+          {page.payouts.map((p) => (
+            <li key={p.depositId} className="space-y-1.5 px-3 py-2.5">
+              <div className="flex flex-wrap items-baseline gap-x-4">
+                <span className="w-24 font-semibold">{dayLabel(p.date)}</span>
+                <span className="tabular-nums text-neutral-600">{p.time}</span>
+                <span className="text-lg font-black tabular-nums">{usd(p.amountCents / 100)}</span>
+                {p.confirmed && (
+                  <>
+                    <span className="text-sm font-semibold text-emerald-700">{COPY.cd.paid(days(p.confirmed.from, p.confirmed.to), usd(p.confirmed.salesCents / 100), usd(p.confirmed.feeCents / 100))}</span>
+                    <button type="button" disabled={busy} onClick={() => call(`/office/card/${p.confirmed!.id}/undo`, {})} className="ml-auto text-sm font-semibold text-neutral-600 underline">{COPY.cd.undo}</button>
+                  </>
+                )}
+              </div>
+              {!p.confirmed && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {p.suggestion ? (
+                    <>
+                      <span className="text-sm text-neutral-800">{COPY.cd.suggested(days(p.suggestion.from, p.suggestion.to), usd(p.suggestion.salesCents / 100), page.feePercent, usd(p.suggestion.expectedCents / 100))}</span>
+                      <span className={`text-sm font-bold ${p.suggestion.matches ? 'text-emerald-700' : 'text-amber-700'}`}>
+                        {p.suggestion.matches ? COPY.cd.matches : COPY.cd.off(usd(Math.abs(p.suggestion.diffCents) / 100))}
+                      </span>
+                      <button type="button" disabled={busy} onClick={() => call('/office/card/confirm', { depositId: p.depositId, from: p.suggestion!.from, to: p.suggestion!.to })}
+                        className="rounded-md bg-emerald-700 px-3 py-1 text-sm font-semibold text-white disabled:opacity-40">{COPY.cd.confirm}</button>
+                    </>
+                  ) : <span className="text-sm text-amber-700">{COPY.cd.none}</span>}
+                  <button type="button" onClick={() => setPick({ id: p.depositId, from: p.suggestion?.from ?? p.date, to: p.suggestion?.to ?? p.date })}
+                    className="rounded-md border border-neutral-300 px-3 py-1 text-sm font-semibold">{COPY.cd.choose}</button>
+                </div>
+              )}
+              {pick?.id === p.depositId && (
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="text-xs font-semibold text-neutral-700">{COPY.cd.from}
+                    <input type="date" value={pick.from} max={p.date} onChange={(x) => setPick({ ...pick, from: x.target.value })} className={`${field} mt-1 block`} />
+                  </label>
+                  <label className="text-xs font-semibold text-neutral-700">{COPY.cd.to}
+                    <input type="date" value={pick.to} max={p.date} onChange={(x) => setPick({ ...pick, to: x.target.value })} className={`${field} mt-1 block`} />
+                  </label>
+                  <button type="button" disabled={busy || !pick.from || !pick.to} onClick={() => call('/office/card/confirm', { depositId: p.depositId, from: pick.from, to: pick.to })}
+                    className="h-9 rounded-lg bg-emerald-700 px-3 text-sm font-semibold text-white disabled:opacity-40">{COPY.cd.confirm}</button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.cd.waiting}</h2>
+        {page.waiting.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.cd.noneWaiting}</p>}
+        <ul className="divide-y divide-neutral-100">
+          {page.waiting.map((w) => (
+            <li key={w.date} className="flex items-baseline gap-4 px-3 py-2">
+              <span className="w-24 font-semibold">{dayLabel(w.date)}</span>
+              <span className="ml-auto text-lg font-black tabular-nums">{usd(w.salesCents / 100)}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
+/* ── Page ─────────────────────────────────────────────────────────────── */
+
+interface MoneyLine {
+  key: string; time: string | null; by: string | null; kind: 'tips' | 'purchase' | 'spending'; source: 'till' | 'owner';
+  what: string; order: { id: number; number: string; vendor: string | null } | null; type: string; usdCents: number; khrRiel: number;
+}
+interface Amount { usdCents: number; khrRiel: number }
+interface SpendPeriod { from: string; to: string; rows: Array<Amount & { type: string; count: number }>; totalUsdCents: number; totalKhrRiel: number; totalAsUsdCents: number }
+interface MoneyPage {
+  day: { date: string; lines: MoneyLine[]; totals: { till: Amount; owner: Amount; tips: Amount } };
+  owed: { bills: Array<Amount & { id: number; number: string; vendor: string | null; invoice: string | null; receivedAt: string | null; dueDate: string | null; overdue: boolean }>; total: Amount; overdue: number };
+  spending: { rate: number; week: SpendPeriod; month: SpendPeriod };
+}
+
+function MoneyView({ page, date, onPage }: { page: MoneyPage; date: string; onPage: (p: MoneyPage) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const t = page.day.totals;
+  const amt = (a: Amount) => both(a.usdCents, a.khrRiel);
+  const pay = (id: number, what: string) => {
+    if (!window.confirm(COPY.mo.confirmPaid(what))) return;
+    setBusy(true); setErr(null);
+    api.post(`/office/owed/${id}/paid`, {}, { params: { date } })
+      .then(({ data }) => onPage(data))
+      .catch((x) => setErr(errorText(x)))
+      .finally(() => setBusy(false));
+  };
+  const box = 'rounded-xl border px-3 py-2';
+  const period = (title: string, p: SpendPeriod) => (
+    <div className="min-w-64 flex-1">
+      <h3 className="flex items-baseline gap-2 px-3 py-1.5 text-sm font-bold">{title}<span className="text-xs font-normal text-neutral-600">{COPY.weekLabel(dayLabel(p.from), dayLabel(p.to))}</span></h3>
+      <ul className="divide-y divide-neutral-100 text-sm">
+        {p.rows.map((r) => (
+          <li key={r.type} className={`flex justify-between gap-3 px-3 py-1 ${r.type === 'tips' ? 'text-neutral-500' : ''}`}>
+            <span>{COPY.mo.types[r.type] ?? r.type}</span><span className="tabular-nums">{amt(r)}</span>
+          </li>
+        ))}
+        <li className="flex justify-between gap-3 px-3 py-1.5 font-bold">
+          <span>{COPY.mo.total}</span>
+          <span className="text-right tabular-nums">{both(p.totalUsdCents, p.totalKhrRiel)}{p.totalKhrRiel > 0 && <span className="block text-xs font-normal text-neutral-600">{COPY.mo.about(usd(p.totalAsUsdCents / 100))}</span>}</span>
+        </li>
+      </ul>
+    </div>
+  );
+  return (
+    <div className="space-y-3">
+      <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className={`${box} border-violet-200 bg-violet-50/50`}><p className="text-xs font-semibold text-neutral-600">{COPY.mo.fromTill}</p><p className="text-lg font-bold tabular-nums">{amt(t.till)}</p></div>
+        <div className={`${box} border-blue-200 bg-blue-50/50`}><p className="text-xs font-semibold text-neutral-600">{COPY.mo.byOwner}</p><p className="text-lg font-bold tabular-nums">{amt(t.owner)}</p></div>
+        <div className={`${box} border-neutral-200 bg-white`}><p className="text-xs font-semibold text-neutral-600">{COPY.mo.tips}</p><p className="text-lg font-bold tabular-nums">{amt(t.tips)}</p></div>
+        <div className={`${box} ${page.owed.overdue ? 'border-red-200 bg-red-50 text-red-800' : 'border-amber-200 bg-amber-50/50'}`}>
+          <p className="text-xs font-semibold opacity-80">{COPY.mo.owed}</p><p className="text-lg font-bold tabular-nums">{amt(page.owed.total)}</p>
+          {page.owed.overdue > 0 && <p className="text-xs font-semibold">{COPY.mo.overdue(page.owed.overdue)}</p>}
+        </div>
+      </section>
+
+      {err && <p className="text-sm font-semibold text-red-700">{err}</p>}
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="flex flex-wrap items-baseline gap-x-3 border-b border-neutral-100 px-3 py-2 font-bold">{COPY.mo.dayTitle}<span className="text-xs font-normal text-neutral-600">{COPY.mo.inShift}</span></h2>
+        {page.day.lines.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.mo.none}</p>}
+        <ol className="divide-y divide-neutral-100 text-sm">
+          {page.day.lines.map((l) => (
+            <li key={l.key} className="grid grid-cols-[3rem_1fr_auto] gap-x-3 px-3 py-1.5 sm:grid-cols-[3rem_6rem_1fr_11rem_6rem_9rem]">
+              <span className="tabular-nums text-neutral-600">{l.time ?? ''}</span>
+              <span className="hidden truncate sm:block">{l.by ?? ''}</span>
+              <span className="min-w-0 truncate">{l.order ? <><b>{l.order.vendor || l.order.number}</b> <span className="text-neutral-500">{l.order.number}</span></> : l.what}</span>
+              <span className="hidden text-neutral-700 sm:block">{COPY.mo.types[l.type] ?? l.type}</span>
+              <span className={`hidden text-xs font-semibold sm:block ${l.source === 'till' ? 'text-violet-700' : 'text-blue-700'}`}>{l.source === 'till' ? COPY.mo.till : COPY.mo.owner}</span>
+              <span className="text-right font-semibold tabular-nums">{both(l.usdCents, l.khrRiel)}</span>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.mo.owedTitle}</h2>
+        {page.owed.bills.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.mo.noOwed}</p>}
+        <ul className="divide-y divide-neutral-100 text-sm">
+          {page.owed.bills.map((b) => (
+            <li key={b.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2">
+              <span className="min-w-40 flex-1"><b>{b.vendor || '—'}</b> <span className="text-neutral-500">{b.number}{b.invoice ? ` · ${b.invoice}` : ''}</span></span>
+              <span className="text-neutral-600">{b.receivedAt ? COPY.mo.received(dayLabel(b.receivedAt.slice(0, 10))) : ''}</span>
+              <span className={b.overdue ? 'font-bold text-red-700' : 'text-neutral-700'}>{b.dueDate ? COPY.mo.due(dayLabel(b.dueDate)) : COPY.mo.noDue}</span>
+              <span className="w-32 text-right font-bold tabular-nums">{amt(b)}</span>
+              <button type="button" disabled={busy} onClick={() => pay(b.id, `${b.vendor || b.number} ${amt(b)}`)}
+                className="rounded-md border border-neutral-300 px-3 py-1 text-sm font-semibold disabled:opacity-40">{COPY.mo.markPaid}</button>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="flex flex-wrap items-baseline gap-x-3 border-b border-neutral-100 px-3 py-2 font-bold">{COPY.mo.spendTitle}<span className="text-xs font-normal text-neutral-600">{COPY.mo.tipsNote}</span></h2>
+        <div className="flex flex-wrap divide-neutral-100 sm:divide-x">
+          {period(COPY.mo.week, page.spending.week)}
+          {period(COPY.mo.month, page.spending.month)}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+export default function OfficePage() {
+  const [today, setToday] = useState<string | null>(null);
+  const [date, setDate] = useState<string | null>(null);
+  const [denied, setDenied] = useState(false);
+  const [day, setDay] = useState<Day | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [onlyProblems, setOnlyProblems] = useState(false);
+  const [view, setView] = useState<'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank'>('day');
+  const [money, setMoney] = useState<MoneyPage | null>(null);
+  const [card, setCard] = useState<CardPage | null>(null);
+  const [dep, setDep] = useState<DepositsPage | null>(null);
+  const [week, setWeek] = useState<Week | null>(null);
+
+  useEffect(() => {
+    api.get('/office/me')
+      .then(({ data }) => { setToday(data.today); setDate(data.today); })
+      .catch(() => setDenied(true));
+  }, []);
+
+  const [tick, setTick] = useState(0);
+  const [doneKey, setDoneKey] = useState('');
+  const key = `${date}#${tick}`;
+  const loading = doneKey !== key;
+  useEffect(() => {
+    if (!date) return;
+    let live = true;
+    api.get('/office/day', { params: { date } })
+      .then(({ data }) => { if (live) { setDay(data); setError(null); } })
+      .catch((e) => { if (live) { setDay(null); setError(errorText(e)); } })
+      .finally(() => { if (live) setDoneKey(`${date}#${tick}`); });
+    return () => { live = false; };
+  }, [date, tick]);
+  useEffect(() => {
+    if (!date || view !== 'week') return;
+    let live = true;
+    api.get('/office/week', { params: { date } })
+      .then(({ data }) => { if (live) setWeek(data); })
+      .catch((e) => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [date, tick, view]);
+  useEffect(() => {
+    if (!date || view !== 'money') return;
+    let live = true;
+    api.get('/office/money', { params: { date } })
+      .then(({ data }) => { if (live) setMoney(data); })
+      .catch((e) => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [date, tick, view]);
+  useEffect(() => {
+    if (view !== 'deposits' && view !== 'card') return;
+    let live = true;
+    api.get(view === 'card' ? '/office/card' : '/office/deposits')
+      .then(({ data }) => { if (live) { if (view === 'card') setCard(data); else setDep(data); } })
+      .catch((e) => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [tick, view]);
+
+  const s = day?.summary;
+  const cashSales = useMemo(() => (day ? day.shifts.reduce((a, sh) => a + sh.totals.cash, 0) : 0), [day]);
+
+  if (denied) {
+    return (
+      <main className="mx-auto max-w-md p-6 text-center">
+        <p className="text-lg font-bold">{COPY.ownerOnly}</p>
+        <Link href="/dashboard" className="mt-4 inline-block underline">{COPY.backToPos}</Link>
+      </main>
+    );
+  }
+  if (!date || !today) return <main className="p-6 text-neutral-500">{COPY.loading}</main>;
+
+  const dayBtn = (active: boolean) => `h-9 rounded-lg px-3 text-sm font-semibold ${active ? 'bg-[#27995f] text-white' : 'border border-neutral-200 bg-white hover:bg-neutral-50'}`;
+  return (
+    <main className="mx-auto max-w-6xl space-y-3 p-3 pb-10 sm:px-6 sm:py-4">
+      <nav className="flex flex-wrap items-center gap-2" aria-label={COPY.pickDate}>
+        <h1 className="mr-1 text-2xl font-bold tracking-tight">{COPY.title}</h1>
+        <div className="flex h-9 max-w-full overflow-x-auto rounded-lg border border-neutral-200 bg-white p-0.5" role="tablist">
+          {(['day', 'week', 'money', 'deposits', 'card', 'bank'] as const).map((v) => (
+            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
+              className={`shrink-0 whitespace-nowrap rounded-md px-2.5 text-sm font-semibold ${view === v ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{v === 'day' ? COPY.viewDay : v === 'week' ? COPY.viewWeek : v === 'money' ? COPY.viewMoney : v === 'deposits' ? COPY.viewDeposits : v === 'card' ? COPY.viewCard : COPY.viewBank}</button>
+          ))}
+        </div>
+        {(view === 'day' || view === 'week' || view === 'money') && (
+          <>
+        <button type="button" className={dayBtn(date === today)} onClick={() => setDate(today)}>{COPY.today}</button>
+        <button type="button" className={dayBtn(date === shiftDate(today, -1))} onClick={() => setDate(shiftDate(today, -1))}>{COPY.yesterday}</button>
+        <div className="flex h-9 items-center rounded-lg border border-neutral-200 bg-white">
+          <button type="button" aria-label={view === 'week' ? COPY.prevWeek : 'Previous day'} className="flex size-9 items-center justify-center" onClick={() => setDate(shiftDate(date, view === 'week' ? -7 : -1))}><ChevronLeft className="size-5" /></button>
+          <span className="min-w-24 text-center text-sm font-bold">{view === 'week' && week ? COPY.weekLabel(dayLabel(week.start), dayLabel(week.end)) : dayLabel(date)}</span>
+          <button type="button" aria-label={view === 'week' ? COPY.nextWeek : 'Next day'} className="flex size-9 items-center justify-center disabled:opacity-30" disabled={view === 'week' ? (week ? week.end >= today : true) : date >= today} onClick={() => setDate(shiftDate(date, view === 'week' ? 7 : 1))}><ChevronRight className="size-5" /></button>
+        </div>
+        <label className="flex h-9 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-2 text-sm">
+          <CalendarDays className="size-5" aria-hidden />
+          <input type="date" aria-label={COPY.pickDate} value={date} max={today} onChange={(e) => e.target.value && setDate(e.target.value)} className="bg-transparent text-sm" />
+        </label>
+          </>
+        )}
+        <button type="button" aria-label={COPY.refresh} onClick={() => setTick((n) => n + 1)} className="ml-auto flex size-9 items-center justify-center rounded-lg border border-neutral-200 bg-white">
+          <RefreshCw className={`size-5 ${loading ? 'animate-spin' : ''}`} />
+        </button>
+        <Link href="/dashboard" className="flex h-9 items-center rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold">{COPY.pos}</Link>
+      </nav>
+
+      {error && <p className="rounded-xl bg-red-100 p-3 font-semibold text-red-800">{error}</p>}
+      {view === 'day' && !day && !error && <p className="text-neutral-500">{COPY.loading}</p>}
+
+      {view === 'deposits' && dep && <DepositsView page={dep} onPage={setDep} />}
+      {view === 'card' && card && <CardView page={card} onPage={setCard} />}
+      {view === 'money' && money && <MoneyView page={money} date={date} onPage={setMoney} />}
+      {view === 'bank' && <BankCheck />}
+
+      {view === 'week' && week && <WeekTable week={week} onPick={(d) => { setDate(d); setView('day'); }} />}
+
+      {view === 'day' && day && s && (() => {
+        const { lines, people } = linesOf(day);
+        const shown = onlyProblems ? lines.filter(isProblem) : lines;
+        return (
+          <>
+            <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {[
+                { label: COPY.cash, value: usd(cashSales), cls: 'border-violet-200 bg-violet-50/50' },
+                { label: COPY.card, value: usd(s.card.total), cls: 'border-blue-200 bg-blue-50/50' },
+                { label: COPY.qr, value: usd(s.qr.total), cls: 'border-emerald-200 bg-emerald-50/50' },
+              ].map((m) => (
+                <div key={m.label} className={`rounded-xl border px-3 py-2 ${m.cls}`}>
+                  <p className="text-xs font-semibold text-neutral-600">{m.label}</p>
+                  <p className="text-lg font-bold tabular-nums">{m.value}</p>
+                </div>
+              ))}
+              <button type="button" onClick={() => setOnlyProblems((v) => !v)}
+                className={`rounded-xl border px-3 py-2 text-left ${s.problems ? (onlyProblems ? 'border-red-600 bg-red-600 text-white' : 'border-red-200 bg-red-50 text-red-800') : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
+                <p className="text-xs font-semibold opacity-80">{onlyProblems ? COPY.showWholeDay : s.problems ? COPY.needsReview : COPY.checkedLabel}</p>
+                <p className="text-lg font-bold">{COPY.problems(s.problems)}</p>
+                {s.explained > 0 && <p className="text-xs font-semibold opacity-80">{COPY.explainedCount(s.explained)}</p>}
+              </button>
+            </section>
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-sm text-neutral-700">
+              {people.map((p) => <Name key={p.who} who={p.who} color={p.color} />)}
+              <span className="ml-auto">{day.bankCoverage.first && day.bankCoverage.last ? COPY.coverage(day.bankCoverage.first, day.bankCoverage.last) : COPY.noCoverage}</span>
+            </div>
+
+            {lines.length === 0
+              ? <p className="text-neutral-600">{COPY.noShifts}</p>
+              : (
+                <ol className="divide-y divide-neutral-100 overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+                  <li className="hidden grid-cols-[3rem_5.5rem_1fr_8.5rem_5rem_9.5rem_13rem] gap-x-3 bg-neutral-50 px-3 py-1.5 text-xs font-semibold text-neutral-600 sm:grid">
+                    <span>{COPY.cols.time}</span><span>{COPY.cols.by}</span><span>{COPY.cols.table}</span><span>{COPY.cols.paid}</span>
+                    <span className="text-right">{COPY.colSale}</span><span className="text-right">{COPY.colBank}</span><span>{COPY.cols.proof}</span>
+                  </li>
+                  {shown.map((l, i) => {
+                    const it = itemOf(l);
+                    return (
+                      <Fragment key={it?.key ?? `l${i}`}>
+                        <DayLine l={l} />
+                        {it && (it.problem || it.explanation) && <ExplainRow item={it} day={day} onDay={setDay} />}
+                      </Fragment>
+                    );
+                  })}
+                </ol>
+              )}
+          </>
+        );
+      })()}
+    </main>
+  );
+}

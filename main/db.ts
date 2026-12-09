@@ -6108,6 +6108,326 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       }
     },
   },
+  {
+    version: 112,
+    name: 'add_purchasing',
+    up: () => {
+      const vendorColumns = getColumns(db, 'vendors');
+      if (!vendorColumns.includes('telegram')) db.exec(`ALTER TABLE vendors ADD COLUMN telegram TEXT DEFAULT NULL`);
+      if (!vendorColumns.includes('send_via')) db.exec(`ALTER TABLE vendors ADD COLUMN send_via TEXT DEFAULT NULL`);
+      const supplyColumns = getColumns(db, 'supplies');
+      if (!supplyColumns.includes('category')) db.exec(`ALTER TABLE supplies ADD COLUMN category TEXT DEFAULT NULL`);
+      if (!supplyColumns.includes('needs_review')) db.exec(`ALTER TABLE supplies ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0`);
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS purchase_orders (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          number TEXT NOT NULL UNIQUE,
+          kind TEXT NOT NULL CHECK (kind IN ('order', 'market', 'other')),
+          status TEXT NOT NULL CHECK (status IN ('draft', 'ordered', 'confirmed', 'received', 'cancelled')),
+          vendor_id TEXT REFERENCES vendors(id),
+          vendor_name TEXT,
+          note TEXT,
+          created_by TEXT NOT NULL,
+          sent_via TEXT CHECK (sent_via IS NULL OR sent_via IN ('telegram', 'sms', 'other')),
+          sent_at TEXT,
+          received_at TEXT,
+          received_by TEXT,
+          cancelled_at TEXT,
+          cancelled_by TEXT,
+          bill_total_minor INTEGER,
+          bill_currency TEXT CHECK (bill_currency IS NULL OR bill_currency IN ('USD', 'KHR')),
+          total_usd_cents INTEGER NOT NULL DEFAULT 0,
+          total_khr_riel INTEGER NOT NULL DEFAULT 0,
+          paid_with TEXT CHECK (paid_with IS NULL OR paid_with IN ('till', 'other')),
+          paid_to TEXT,
+          cash_movement_id INTEGER,
+          delivery_id TEXT,
+          photos_json TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_purchase_orders_status ON purchase_orders(status, created_at);
+        CREATE INDEX IF NOT EXISTS idx_purchase_orders_vendor ON purchase_orders(vendor_id);
+        CREATE TABLE IF NOT EXISTS purchase_order_lines (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
+          supply_id TEXT REFERENCES supplies(id),
+          description TEXT NOT NULL,
+          quantity REAL,
+          unit TEXT,
+          price_minor INTEGER,
+          price_currency TEXT CHECK (price_currency IS NULL OR price_currency IN ('USD', 'KHR')),
+          vendor_answer TEXT CHECK (vendor_answer IS NULL OR vendor_answer IN ('have', 'changed', 'unavailable')),
+          vendor_quantity REAL,
+          received_quantity REAL,
+          expense_type TEXT,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_purchase_order_lines_order ON purchase_order_lines(order_id, sort_order);
+        CREATE TABLE IF NOT EXISTS purchase_vendor_links (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
+          token_hash TEXT NOT NULL UNIQUE,
+          expires_at TEXT NOT NULL,
+          opened_at TEXT,
+          confirmed_at TEXT,
+          vendor_note TEXT,
+          revoked_at TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_purchase_vendor_links_order ON purchase_vendor_links(order_id);
+        CREATE TABLE IF NOT EXISTS purchase_word_memory (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          word TEXT NOT NULL,
+          user_id TEXT NOT NULL DEFAULT '',
+          supply_id TEXT NOT NULL REFERENCES supplies(id),
+          uses INTEGER NOT NULL DEFAULT 1,
+          updated_at TEXT NOT NULL,
+          UNIQUE (word, user_id)
+        );
+      `);
+    },
+  },
+  {
+    version: 113,
+    name: 'add_vendor_catalogue_and_supply_codes',
+    up: () => {
+      const supplyColumns = getColumns(db, 'supplies');
+      if (!supplyColumns.includes('sku')) db.exec(`ALTER TABLE supplies ADD COLUMN sku TEXT DEFAULT NULL`);
+      if (!supplyColumns.includes('barcode')) db.exec(`ALTER TABLE supplies ADD COLUMN barcode TEXT DEFAULT NULL`);
+      if (!supplyColumns.includes('sell_price')) db.exec(`ALTER TABLE supplies ADD COLUMN sell_price REAL DEFAULT NULL`);
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_supplies_barcode ON supplies(barcode);
+        CREATE INDEX IF NOT EXISTS idx_supplies_sku ON supplies(sku COLLATE NOCASE);
+        CREATE TABLE IF NOT EXISTS vendor_catalog_items (
+          id TEXT PRIMARY KEY,
+          vendor_id TEXT NOT NULL REFERENCES vendors(id),
+          code TEXT,
+          barcode TEXT,
+          name TEXT NOT NULL,
+          category TEXT,
+          packing TEXT,
+          pack_size REAL,
+          box_price REAL,
+          retail_price REAL,
+          supply_id TEXT REFERENCES supplies(id),
+          is_active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_vendor_catalog_vendor ON vendor_catalog_items(vendor_id, name COLLATE NOCASE);
+        CREATE INDEX IF NOT EXISTS idx_vendor_catalog_code ON vendor_catalog_items(vendor_id, code COLLATE NOCASE);
+        CREATE INDEX IF NOT EXISTS idx_vendor_catalog_barcode ON vendor_catalog_items(vendor_id, barcode);
+        CREATE INDEX IF NOT EXISTS idx_vendor_catalog_supply ON vendor_catalog_items(supply_id);
+      `);
+    },
+  },
+  {
+    version: 114,
+    name: 'add_catalogue_listing_sizes',
+    up: () => {
+      const columns = getColumns(db, 'vendor_catalog_items');
+      if (!columns.includes('holds_quantity')) db.exec(`ALTER TABLE vendor_catalog_items ADD COLUMN holds_quantity REAL DEFAULT NULL`);
+      if (!columns.includes('is_main')) db.exec(`ALTER TABLE vendor_catalog_items ADD COLUMN is_main INTEGER NOT NULL DEFAULT 0`);
+      const vendorColumns = getColumns(db, 'vendors');
+      if (!vendorColumns.includes('phone_2')) db.exec(`ALTER TABLE vendors ADD COLUMN phone_2 TEXT DEFAULT NULL`);
+      if (!vendorColumns.includes('country_code')) db.exec(`ALTER TABLE vendors ADD COLUMN country_code TEXT DEFAULT NULL`);
+      db.exec(`
+        UPDATE vendor_catalog_items SET holds_quantity = COALESCE(pack_size, 1)
+        WHERE supply_id IS NOT NULL AND holds_quantity IS NULL
+          AND supply_id IN (SELECT id FROM supplies WHERE base_unit = 'each');
+        UPDATE vendor_catalog_items SET is_main = 1
+        WHERE supply_id IS NOT NULL AND id IN (
+          SELECT MIN(c.id) FROM vendor_catalog_items c JOIN supplies s ON s.id = c.supply_id
+          WHERE c.vendor_id = s.vendor_id GROUP BY c.supply_id
+        );
+      `);
+    },
+  },
+  {
+    // Buyer-side fields learned from a supplier's own system (Chhay): credit
+    // terms and price tier per vendor, the vendor's invoice number/date, paid
+    // vs unpaid with a due date, free promo lines, delivery checks, and a
+    // history of catalogue price changes. Every column is new and nullable or
+    // defaulted, so existing rows and older code keep working.
+    version: 115,
+    name: 'add_vendor_terms_payments_and_price_history',
+    up: () => {
+      const addColumn = (table: string, name: string, definition: string) => {
+        if (!getColumns(db, table).includes(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+      };
+      addColumn('vendors', 'payment_terms_days', 'INTEGER DEFAULT NULL CHECK (payment_terms_days IS NULL OR payment_terms_days BETWEEN 0 AND 365)');
+      addColumn('vendors', 'price_tier', 'TEXT DEFAULT NULL');
+
+      addColumn('purchase_orders', 'vendor_invoice_number', 'TEXT DEFAULT NULL');
+      addColumn('purchase_orders', 'vendor_invoice_date', 'TEXT DEFAULT NULL');
+      addColumn('purchase_orders', 'payment_status', "TEXT DEFAULT NULL CHECK (payment_status IS NULL OR payment_status IN ('unpaid', 'paid'))");
+      addColumn('purchase_orders', 'due_date', 'TEXT DEFAULT NULL');
+      addColumn('purchase_orders', 'paid_at', 'TEXT DEFAULT NULL');
+      addColumn('purchase_orders', 'paid_by', 'TEXT DEFAULT NULL');
+      addColumn('purchase_orders', 'payment_photo', 'TEXT DEFAULT NULL');
+      addColumn('purchase_orders', 'delivery_note_number', 'TEXT DEFAULT NULL');
+      addColumn('purchase_orders', 'delivered_by', 'TEXT DEFAULT NULL');
+
+      addColumn('purchase_order_lines', 'catalog_item_id', 'TEXT DEFAULT NULL');
+      addColumn('purchase_order_lines', 'vendor_code', 'TEXT DEFAULT NULL');
+      addColumn('purchase_order_lines', 'is_free', 'INTEGER NOT NULL DEFAULT 0');
+      addColumn('purchase_order_lines', 'verified', 'INTEGER NOT NULL DEFAULT 0');
+      addColumn('purchase_order_lines', 'line_note', 'TEXT DEFAULT NULL');
+
+      // Orders already received and paid on the spot keep that meaning.
+      db.exec(`
+        UPDATE purchase_orders SET payment_status = 'paid', paid_at = COALESCE(paid_at, received_at)
+        WHERE payment_status IS NULL AND status = 'received' AND paid_with IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_purchase_orders_payment ON purchase_orders(payment_status, due_date);
+        CREATE TABLE IF NOT EXISTS vendor_price_history (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          catalog_item_id TEXT NOT NULL REFERENCES vendor_catalog_items(id),
+          vendor_id TEXT NOT NULL REFERENCES vendors(id),
+          old_price REAL,
+          new_price REAL,
+          old_retail_price REAL,
+          new_retail_price REAL,
+          source TEXT NOT NULL DEFAULT 'import',
+          changed_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_vendor_price_history_item ON vendor_price_history(catalog_item_id, changed_at);
+      `);
+    },
+  },
+  {
+    // Vendor products keep a Khmer name next to the English one (a separate
+    // column in price lists), so staff can read them. Nullable: nothing else changes.
+    version: 116,
+    name: 'add_vendor_catalog_khmer_name',
+    up: () => {
+      if (!getColumns(db, 'vendor_catalog_items').includes('name_km')) {
+        db.exec('ALTER TABLE vendor_catalog_items ADD COLUMN name_km TEXT DEFAULT NULL');
+      }
+    },
+  },
+  {
+    // Live order link for vendors: the vendor can change a line's price (kept apart
+    // from our price so both can be shown), and each vendor has a page language
+    // (Khmer unless set to English). Nullable columns only: nothing else changes.
+    version: 117,
+    name: 'add_vendor_order_link_price_and_language',
+    up: () => {
+      if (!getColumns(db, 'purchase_order_lines').includes('vendor_price_minor')) {
+        db.exec('ALTER TABLE purchase_order_lines ADD COLUMN vendor_price_minor INTEGER DEFAULT NULL');
+      }
+      if (!getColumns(db, 'vendors').includes('language')) {
+        db.exec(`ALTER TABLE vendors ADD COLUMN language TEXT DEFAULT NULL CHECK (language IS NULL OR language IN ('km', 'en'))`);
+      }
+    },
+  },  {
+    // Photos for ingredients and vendor products, kept in their own table so the
+    // ingredient and catalogue lists stay small. One small JPEG/PNG/WebP data URI each.
+    version: 118,
+    name: 'add_item_photos',
+    up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS item_photos (
+          owner_type TEXT NOT NULL CHECK (owner_type IN ('supply', 'catalog')),
+          owner_id TEXT NOT NULL,
+          data TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          updated_by TEXT,
+          PRIMARY KEY (owner_type, owner_id)
+        )
+      `);
+    },
+  },
+  {
+    // Office: the owner's explanation for a line that needed checking (a QR ticket with no money,
+    // a ticket rung up wrong, a short or over shift, bank money with no ticket). Append-only:
+    // an explanation is undone by stamping undone_at, never deleted. Linked lines share group_id.
+    version: 119,
+    name: 'add_office_explanations',
+    up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS office_explanations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          business_date TEXT NOT NULL,
+          item_key TEXT NOT NULL,
+          group_id TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          note TEXT,
+          created_by TEXT,
+          created_by_name TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          undone_at TEXT,
+          undone_by_name TEXT,
+          undo_note TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_office_explanations_date ON office_explanations(business_date);
+        CREATE INDEX IF NOT EXISTS idx_office_explanations_item ON office_explanations(item_key);
+      `);
+    },
+  },
+  {
+    // Office: cash taken to the bank. One deposit covers the envelopes of one or more shifts
+    // (often two or three days). The receipt photo is kept with it, as a small data URI, so it
+    // travels with the backup. Append-only: a wrong deposit is undone (stamped), never deleted.
+    version: 120,
+    name: 'add_office_deposits',
+    up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS office_deposits (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          bank TEXT NOT NULL CHECK (bank IN ('ABA', 'ACLEDA')),
+          deposited_on TEXT NOT NULL,
+          usd_cents INTEGER NOT NULL CHECK (usd_cents >= 0),
+          khr_riel INTEGER NOT NULL DEFAULT 0 CHECK (khr_riel >= 0),
+          expected_usd_cents INTEGER NOT NULL,
+          expected_khr_riel INTEGER NOT NULL DEFAULT 0,
+          receipt_photo TEXT NOT NULL,
+          note TEXT,
+          created_by TEXT,
+          created_by_name TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          undone_at TEXT,
+          undone_by_name TEXT,
+          undo_note TEXT
+        );
+        CREATE TABLE IF NOT EXISTS office_deposit_shifts (
+          deposit_id INTEGER NOT NULL REFERENCES office_deposits(id),
+          session_id INTEGER NOT NULL REFERENCES cash_sessions(id),
+          usd_cents INTEGER NOT NULL,
+          khr_riel INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (deposit_id, session_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_office_deposit_shifts_session ON office_deposit_shifts(session_id);
+      `);
+    },
+  },
+  {
+    // Office: a card payout from the card agent (a bank message labelled 'card_payout') confirmed
+    // against a run of card sales days, with the agent's fee. Append-only: undo stamps it.
+    version: 121,
+    name: 'add_office_card_payouts',
+    up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS office_card_payouts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          deposit_id INTEGER NOT NULL,
+          from_date TEXT NOT NULL,
+          to_date TEXT NOT NULL,
+          card_sales_cents INTEGER NOT NULL,
+          payout_cents INTEGER NOT NULL,
+          fee_cents INTEGER NOT NULL,
+          note TEXT,
+          created_by TEXT,
+          created_by_name TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          undone_at TEXT,
+          undone_by_name TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_office_card_payouts_deposit ON office_card_payouts(deposit_id);
+      `);
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {

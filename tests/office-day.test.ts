@@ -1,0 +1,316 @@
+/**
+ * BackStreet Office — Day check: who may open it, and how each kind of payment is shown.
+ * One business day with: QR matched, QR with no money, cash rung but paid by QR, a card ticket,
+ * a short cash shift, a balanced shift, and bank money with no ticket.
+ */
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+
+const Module = require('module');
+const originalLoad = Module._load;
+const testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flo-office-day-'));
+Module._load = function (request: string) {
+  if (request === 'electron') {
+    return {
+      app: { isPackaged: true, getPath: () => testDir, getVersion: () => 'test' },
+      safeStorage: { isEncryptionAvailable: () => true, encryptString: (s: string) => Buffer.from(s, 'utf8'), decryptString: (b: Buffer) => b.toString('utf8') },
+    };
+  }
+  return originalLoad.apply(this, arguments as any);
+};
+process.env.JWT_SECRET = require('crypto').randomBytes(24).toString('hex');
+
+const express = require('express');
+const jwt = require('jsonwebtoken');
+const request = require('supertest');
+const { initDatabase, getDatabase, upsertSettings } = require('../main/db');
+const { getJWTSecret } = require('../main/routes/auth');
+const { officeRoutes } = require('../main/routes/office');
+const { addDeposits, setCardPayoutSenders } = require('../main/services/bank-check');
+const { officeDay, officeWeek } = require('../main/services/office-day');
+
+let passed = 0; let failed = 0;
+function assert(ok: boolean, msg: string) { if (ok) { passed++; console.log(`  ✓ ${msg}`); } else { failed++; console.error(`  ✗ ${msg}`); } }
+
+// Test-only server, bearer tokens and no cookies; rate-limited like the real one.
+const app = express(); // nosemgrep
+app.use(require('express-rate-limit')({ windowMs: 60_000, limit: 10_000, standardHeaders: true, legacyHeaders: false }));
+app.use(express.json());
+app.use((req: any, res: any, next: any) => {
+  try {
+    const user = jwt.verify(String(req.headers.authorization || '').replace('Bearer ', ''), getJWTSecret()) as any;
+    req.user = user; next();
+  } catch { res.status(401).json({ error: 'auth' }); }
+});
+app.use('/api/office', officeRoutes);
+const token = (role: string, extra: Record<string, unknown> = {}) => jwt.sign({ userId: `u-${role}`, role, tenantId: 1, ...extra }, getJWTSecret(), { expiresIn: '1h' });
+
+async function main() {
+  initDatabase();
+  const db = getDatabase();
+  for (const role of ['owner', 'manager', 'cashier']) {
+    db.prepare(`INSERT OR IGNORE INTO users (id, name, email, password, role, is_active, created_at, updated_at) VALUES (?, ?, ?, 'x', ?, 1, datetime('now'), datetime('now'))`)
+      .run(`u-${role}`, role, `${role}@office.test`, role);
+  }
+  upsertSettings({ country: 'KH', currency: 'USD', timezone: 'Asia/Phnom_Penh', business_day_start_time: '08:00', usd_khr_exchange_rate: '4100' });
+  const aclId = Number((db.prepare("INSERT INTO payment_methods (name) VALUES ('ACLEDA') ON CONFLICT(name) DO UPDATE SET name = name RETURNING id").get() as { id: number }).id);
+
+  // Two shifts on 5 Dec (Phnom Penh = UTC+7): day 11:00–16:30 short $14, night 16:30–01:30 balanced.
+  const shift = (opened: string, closed: string, name: string, expected: number, actual: number) => {
+    const id = Number(db.prepare(`INSERT INTO cash_sessions (opened_by, opened_by_name, opened_at, opening_float_cents, status, closed_at) VALUES ('u-owner', ?, ?, 10000, 'closed', ?)`)
+      .run(name, opened, closed).lastInsertRowid);
+    db.prepare(`INSERT INTO cash_reconciliations (session_id, cutoff_at, rate_khr_per_usd, expected_usd_cents, expected_khr_riel, expected_combined_usd_cents, actual_usd_cents, actual_khr_riel, variance_usd_cents, variance_khr_riel, variance_combined_usd_cents, status, created_at)
+      VALUES (?, ?, 4100, ?, 0, ?, ?, 0, ?, 0, ?, ?, ?)`).run(id, closed, expected, expected, actual, actual - expected, actual - expected, actual === expected ? 'balanced' : 'pending_review', closed);
+    return id;
+  };
+  const day = shift('2026-12-05 04:00:00', '2026-12-05 09:30:00', 'thida', 15000, 13600);
+  const night = shift('2026-12-05 09:30:00', '2026-12-05 18:30:00', 'bobo', 12000, 12000);
+  let n = 0;
+  const sale = (utc: string, amount: number, session: number, line: Record<string, unknown>) => {
+    n += 1;
+    const orderId = Number(db.prepare(`INSERT INTO orders (order_number, type, status, total, created_at, updated_at) VALUES (?, 'dine_in', 'completed', ?, ?, ?)`)
+      .run(`ORD-20261205-${String(n).padStart(4, '0')}`, amount, utc, utc).lastInsertRowid);
+    db.prepare(`INSERT INTO bills (bill_number, order_id, total, paid_amount, payment_status, payment_details, paid_at, created_at) VALUES (?, ?, ?, ?, 'paid', ?, ?, ?)`)
+      .run(`B-OD-${n}`, orderId, amount, amount, JSON.stringify([{ amount, timestamp: utc, taken_by_name: 'thida', cash_session_id: session, ...line }]), utc, utc);
+  };
+  const qr = { method: 'ACLEDA', payment_method_id: aclId };
+  sale('2026-12-05 05:00:00', 9.5, day, qr);              // 12:00 QR, bank got it
+  sale('2026-12-05 05:30:00', 12, day, qr);               // 12:30 QR, no money
+  sale('2026-12-05 06:00:00', 17.25, day, { method: 'cash' }); // 13:00 rung cash, bank got it by QR
+  sale('2026-12-05 06:10:00', 20, day, { method: 'cash' });    // 13:10 cash, in the short shift
+  sale('2026-12-05 07:00:00', 15, day, { method: 'card' });    // 14:00 card
+  sale('2026-12-05 12:00:00', 8, night, { method: 'cash' });   // 19:00 cash, balanced shift
+  sale('2026-12-05 13:00:00', 6, night, qr);              // 20:00 QR, bank got it
+  addDeposits([
+    'Received  9.50 USD from A PERSON,ABA Bank by KHQR,on 05-Dec-2026 11:59AM, at X , STAND:1 (Hash. aaaa0001).',
+    'Received  17.25 USD from B PERSON,ABA Bank by KHQR,on 05-Dec-2026 12:59PM, at X , STAND:1 (Hash. aaaa0002).',
+    'Received  6.00 USD from C PERSON,ABA Bank by KHQR,on 05-Dec-2026 07:59PM, at X , STAND:1 (Hash. aaaa0003).',
+    'Received  3.25 USD from D PERSON,ABA Bank by KHQR,on 05-Dec-2026 09:00PM, at X , STAND:1 (Hash. aaaa0004).',
+    'Received  500.00 USD from E PERSON,ABA Bank by KHQR,on 05-Dec-2026 09:30PM, at X , STAND:1 (Hash. aaaa0005).',
+  ].join('\n'), null);
+
+  console.log('\nWho may open Office');
+  const owner = await request(app).get('/api/office/day?date=2026-12-05').set('Authorization', `Bearer ${token('owner')}`);
+  assert(owner.status === 200, 'the owner can open Office');
+  for (const role of ['manager', 'cashier']) {
+    const r = await request(app).get('/api/office/day?date=2026-12-05').set('Authorization', `Bearer ${token(role)}`);
+    assert(r.status === 403, `a ${role} is refused (got ${r.status})`);
+  }
+  const phone = await request(app).get('/api/office/me').set('Authorization', `Bearer ${token('owner', { phoneLink: 'x' })}`);
+  assert(phone.status === 403, 'a staff phone link is refused, even with an owner role');
+  const none = await request(app).get('/api/office/me');
+  assert(none.status === 401, 'no login is refused');
+  const bad = await request(app).get('/api/office/day?date=2026-13-40').set('Authorization', `Bearer ${token('owner')}`);
+  assert(bad.status === 400, 'a bad date is refused');
+
+  console.log('\nThe day');
+  const d = officeDay('2026-12-05');
+  assert(d.shifts.length === 2, `two shifts (got ${d.shifts.length})`);
+  const [dayShift, nightShift] = d.shifts;
+  assert(dayShift.cashier === 'thida' && dayShift.cash.status === 'short' && dayShift.cash.differenceUsd === -14, 'the day shift is short $14.00');
+  assert(nightShift.cash.status === 'balanced', 'the night shift is balanced');
+  const st = (amount: number, method: string) => d.shifts.flatMap((s: any) => s.tickets).find((t: any) => t.amount === amount && t.method === method)?.status;
+  assert(st(9.5, 'qr') === 'ok', 'QR with a bank message is proven');
+  assert(st(12, 'qr') === 'no_money', 'QR with no bank message is "no money"');
+  assert(st(17.25, 'cash') === 'bank_got_it', 'a cash ticket the bank got by QR is flagged');
+  assert(st(20, 'cash') === 'shift_short', 'other cash in the short shift is "in a short shift", not red');
+  assert(st(15, 'card') === 'to_verify', 'card waits for the card payout check');
+  assert(st(8, 'cash') === 'ok', 'cash in a balanced shift is proven');
+  assert(dayShift.counts.notMatched === 2 && dayShift.counts.inShiftOff === 1, 'the day shift has 2 wrong tickets and 1 in the short drawer');
+  assert(d.bankOnly.length === 2 && d.bankOnly.some((b: any) => b.status === 'large' && b.amount === 500) && d.bankOnly.some((b: any) => b.status === 'bank_only' && b.amount === 3.25), 'bank money with no ticket: $3.25 and the $500 (large)');
+  assert(d.summary.problems === 5, `5 things to check: 2 tickets, 1 short shift, 2 bank lines (got ${d.summary.problems})`);
+  assert(d.summary.qr.matched === 2 && d.summary.qr.noMoney === 1, 'QR summary: 2 matched, 1 no money');
+  const times = dayShift.tickets.map((t: any) => t.time);
+  assert(times[0] === '12:00' && times[times.length - 1] === '14:00', 'times are shown in local time, in order');
+  const empty = officeDay('2026-12-01');
+  assert(empty.shifts.length === 0 && empty.summary.problems === 0, 'a day with nothing shows nothing to check');
+  const json = JSON.stringify(d);
+  assert(!/PERSON/.test(json), 'no payer names anywhere in the day');
+
+  console.log('\nExplain');
+  const ownerAuth = `Bearer ${token('owner')}`;
+  const ticketKey = (amount: number, method: string) => officeDay('2026-12-05').shifts.flatMap((s: any) => s.tickets).find((t: any) => t.amount === amount && t.method === method)?.key;
+  const noMoneyKey = ticketKey(12, 'qr');
+  const mgr = await request(app).post('/api/office/explain').set('Authorization', `Bearer ${token('manager')}`).send({ date: '2026-12-05', key: noMoneyKey, reason: 'paid_other_way' });
+  assert(mgr.status === 403, 'a manager cannot explain');
+  const badReason = await request(app).post('/api/office/explain').set('Authorization', ownerAuth).send({ date: '2026-12-05', key: noMoneyKey, reason: 'tip' });
+  assert(badReason.status === 400, 'a reason from another list is refused');
+  const noNote = await request(app).post('/api/office/explain').set('Authorization', ownerAuth).send({ date: '2026-12-05', key: noMoneyKey, reason: 'other', note: '  ' });
+  assert(noNote.status === 400, '"Other" needs a note');
+  const okKey = ticketKey(9.5, 'qr');
+  const notProblem = await request(app).post('/api/office/explain').set('Authorization', ownerAuth).send({ date: '2026-12-05', key: okKey, reason: 'other', note: 'x' });
+  assert(notProblem.status === 404, 'a proven line cannot be explained');
+  const done = await request(app).post('/api/office/explain').set('Authorization', ownerAuth).send({ date: '2026-12-05', key: noMoneyKey, reason: 'money_other_day', note: 'came on the 6th' });
+  assert(done.status === 200 && done.body.summary.problems === 4 && done.body.summary.explained === 1, `explaining one line leaves 4 to check (got ${done.body.summary?.problems})`);
+  const explainedTicket = done.body.shifts.flatMap((s: any) => s.tickets).find((t: any) => t.key === noMoneyKey);
+  assert(explainedTicket?.explanation?.reasonLabel === 'Money came on another day' && explainedTicket.explanation.note === 'came on the 6th' && explainedTicket.explanation.by === 'owner', 'the line shows the reason, the note and who explained it');
+  assert(explainedTicket?.status === 'no_money', 'the ticket itself is unchanged');
+  const again = await request(app).post('/api/office/explain').set('Authorization', ownerAuth).send({ date: '2026-12-05', key: noMoneyKey, reason: 'paid_other_way' });
+  assert(again.status === 409, 'a line cannot be explained twice');
+
+  // Make the day shift short by exactly the $17.25 rung as cash: one explanation closes both.
+  db.prepare('UPDATE cash_reconciliations SET variance_usd_cents = -1725, variance_combined_usd_cents = -1725, actual_usd_cents = expected_usd_cents - 1725 WHERE session_id = ?').run(day);
+  const linked = officeDay('2026-12-05');
+  const rung = linked.shifts[0].tickets.find((t: any) => t.amount === 17.25);
+  assert(rung?.links?.[0] === linked.shifts[0].key && linked.shifts[0].links?.includes(rung.key), 'the $17.25 rung as cash is linked to its shift short $17.25');
+  const both = await request(app).post('/api/office/explain').set('Authorization', ownerAuth).send({ date: '2026-12-05', key: rung.key, reason: 'rung_wrong', withLinks: true });
+  assert(both.status === 200 && both.body.summary.problems === 2 && both.body.summary.explained === 3, `one explanation closes the ticket and the shift (left ${both.body.summary?.problems})`);
+  const shiftAfter = both.body.shifts[0];
+  assert(shiftAfter.explanation?.reason === 'rung_wrong' && shiftAfter.explanation.alsoKeys.includes(rung.key), 'the shift says it was closed with the ticket');
+
+  const undo = await request(app).post(`/api/office/explain/${shiftAfter.explanation.id}/undo`).set('Authorization', ownerAuth).send({ date: '2026-12-05' });
+  assert(undo.status === 200 && undo.body.summary.problems === 4 && undo.body.summary.explained === 1, 'undo opens both linked lines again');
+  const undoAgain = await request(app).post(`/api/office/explain/${shiftAfter.explanation.id}/undo`).set('Authorization', ownerAuth).send({ date: '2026-12-05' });
+  assert(undoAgain.status === 404, 'undo twice is refused');
+  const kept = db.prepare('SELECT COUNT(*) AS n FROM office_explanations').get() as { n: number };
+  assert(kept.n === 3, 'undone explanations are kept, not deleted');
+
+  console.log('\nRiel counted as dollars');
+  db.prepare('UPDATE cash_reconciliations SET variance_usd_cents = 7317, variance_khr_riel = -300000, variance_combined_usd_cents = 0 WHERE session_id = ?').run(night);
+  const swapped = officeDay('2026-12-05').shifts.find((sh: any) => sh.sessionId === night);
+  assert(swapped?.cash.status === 'balanced' && swapped.cash.differenceUsd === 0 && swapped.cash.dollarsOnlyUsd === 73.17 && swapped.cash.differenceKhr === -300000, 'dollars +$73.17 and riel -300,000 together is balanced, not over');
+  db.prepare('UPDATE cash_reconciliations SET variance_usd_cents = 0, variance_khr_riel = 0, variance_combined_usd_cents = 0 WHERE session_id = ?').run(night);
+
+  console.log('\nCard payouts');
+  const payoutMsg = 'Received  14.55 USD from CARD AGENT,ABA Bank by KHQR,on 06-Dec-2026 05:00PM, at X , STAND:1 (Hash. cccc0001).';
+  addDeposits(payoutMsg, null);
+  const sunBefore = officeDay('2026-12-06');
+  assert(sunBefore.bankOnly.some((b: any) => b.amount === 14.55), 'before the agent is named, the payout is just bank money with no ticket');
+  const named = await request(app).post('/api/office/card/settings').set('Authorization', ownerAuth).send({ senders: ['card agent'], feePercent: 3 });
+  assert(named.status === 200 && named.body.senders[0] === 'CARD AGENT', 'the owner names the card agent');
+  addDeposits(payoutMsg, null);
+  const sunAfter = officeDay('2026-12-06');
+  assert(!sunAfter.bankOnly.some((b: any) => b.amount === 14.55), 'uploading again labels it a card payout: no longer bank money with no ticket');
+  const cp = await request(app).get('/api/office/card').set('Authorization', ownerAuth);
+  const line = cp.body.payouts.find((x: any) => x.amountCents === 1455);
+  assert(line?.suggestion?.from === '2026-12-05' && line.suggestion.to === '2026-12-05' && line.suggestion.salesCents === 1500 && line.suggestion.matches, 'Office suggests Saturday: card $15.00 less 3% = $14.55');
+  assert((await request(app).get('/api/office/card').set('Authorization', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot open card payouts');
+  const conf = await request(app).post('/api/office/card/confirm').set('Authorization', ownerAuth).send({ depositId: line.depositId, from: '2026-12-05', to: '2026-12-05' });
+  assert(conf.status === 200 && conf.body.payouts.find((x: any) => x.amountCents === 1455)?.confirmed?.feeCents === 45, 'confirmed with a $0.45 fee');
+  const satCard = officeDay('2026-12-05').shifts.flatMap((sh: any) => sh.tickets).filter((t: any) => t.method === 'card');
+  assert(satCard.length > 0 && satCard.every((t: any) => t.status === 'ok' && t.paidOut === '2026-12-06'), 'Saturday\'s card tickets show "Paid out 6 Dec"');
+  const twice = await request(app).post('/api/office/card/confirm').set('Authorization', ownerAuth).send({ depositId: line.depositId, from: '2026-12-05', to: '2026-12-05' });
+  assert(twice.status === 409, 'a payout cannot be confirmed twice');
+  const confirmedId = conf.body.payouts.find((x: any) => x.amountCents === 1455).confirmed.id;
+  const undoCard = await request(app).post(`/api/office/card/${confirmedId}/undo`).set('Authorization', ownerAuth).send({});
+  assert(undoCard.status === 200 && officeDay('2026-12-05').shifts.flatMap((sh: any) => sh.tickets).filter((t: any) => t.method === 'card').every((t: any) => t.status === 'to_verify'), 'undo puts the card tickets back to "to verify"');
+  setCardPayoutSenders([]);
+
+  console.log('\nWeek');
+  const wk = officeWeek('2026-12-05');
+  assert(wk.start === '2026-11-30' && wk.end === '2026-12-06' && wk.days.length === 7, 'the week runs Monday 30 Nov to Sunday 6 Dec');
+  const sat = wk.days.find((x: any) => x.date === '2026-12-05');
+  assert(sat?.state === 'to_check' && sat.problems === 4 && sat.explained === 1, `Saturday shows 4 to check, 1 explained (got ${sat?.state} ${sat?.problems})`);
+  assert(Math.abs(sat.sales - 87.75) < 0.001 && sat.cash === 45.25 && sat.card === 15 && sat.qr === 27.5, `Saturday sales add up by method (got ${sat?.sales})`);
+  const mon = wk.days.find((x: any) => x.date === '2026-11-30');
+  assert(mon?.state === 'empty' && mon.sales === 0, 'a day with no sales says so');
+  const wkHttp = await request(app).get('/api/office/week?date=2026-12-05').set('Authorization', ownerAuth);
+  assert(wkHttp.status === 200 && wkHttp.body.days.length === 7, 'the owner can open the week');
+  const wkMgr = await request(app).get('/api/office/week?date=2026-12-05').set('Authorization', `Bearer ${token('manager')}`);
+  assert(wkMgr.status === 403, 'a manager cannot open the week');
+
+  console.log('\nDeposits');
+  db.prepare(`INSERT INTO cash_envelopes (session_id, usd_cents, khr_riel, created_by, created_at) VALUES (?, 3600, 0, 'u-owner', '2026-12-05 09:30:00')`).run(day);
+  db.prepare(`INSERT INTO cash_envelopes (session_id, usd_cents, khr_riel, created_by, created_at) VALUES (?, 2000, 4000, 'u-owner', '2026-12-05 18:30:00')`).run(night);
+  const page = await request(app).get('/api/office/deposits').set('Authorization', ownerAuth);
+  assert(page.status === 200 && page.body.inSafe.length === 2 && page.body.inSafe[0].usdCents === 3600 && page.body.inSafe[1].khrRiel === 4000, 'both envelopes wait in the safe, with their amounts');
+  const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const base = { bank: 'ABA', on: '2026-12-06', usdCents: 5600, khrRiel: 4000, sessionIds: [day, night], photo };
+  const post = (body: Record<string, unknown>, auth = ownerAuth) => request(app).post('/api/office/deposits').set('Authorization', auth).send(body);
+  assert((await post(base, `Bearer ${token('manager')}`)).status === 403, 'a manager cannot record a deposit');
+  assert((await post({ ...base, photo: '' })).status === 400, 'a deposit needs the receipt photo');
+  assert((await post({ ...base, photo: 'data:text/html;base64,PGI+' })).status === 400, 'only an image is taken as the photo');
+  assert((await post({ ...base, bank: 'Wing' })).status === 400, 'only ABA or ACLEDA');
+  assert((await post({ ...base, on: '2099-01-01' })).status === 400, 'a deposit date cannot be in the future');
+  assert((await post({ ...base, usdCents: 0, khrRiel: 0 })).status === 400, 'a deposit needs an amount');
+  assert((await post({ ...base, sessionIds: [] })).status === 400, 'a deposit needs at least one envelope');
+  const saved = await post({ ...base, usdCents: 5500, note: 'one dollar short at the bank' });
+  assert(saved.status === 200 && saved.body.inSafe.length === 0, 'after the deposit nothing is left in the safe');
+  const dep = saved.body.deposits[0];
+  assert(dep.bank === 'ABA' && dep.on === '2026-12-06' && dep.usdCents === 5500 && dep.expectedUsdCents === 5600 && dep.expectedKhrRiel === 4000 && dep.shifts.length === 2, 'the deposit keeps the receipt amount and what the envelopes held');
+  const dayAfter = officeDay('2026-12-05');
+  assert(dayAfter.shifts.every((sh: any) => sh.banked?.on === '2026-12-06' && sh.banked.bank === 'ABA'), 'both shifts now show "Banked 6 Dec, ABA"');
+  assert((await post(base)).status === 409, 'an envelope cannot go into two deposits');
+  const pic = await request(app).get(`/api/office/deposits/${dep.id}/receipt`).set('Authorization', ownerAuth);
+  assert(pic.status === 200 && String(pic.headers['content-type']).startsWith('image/png'), 'the owner can see the receipt photo');
+  const picMgr = await request(app).get(`/api/office/deposits/${dep.id}/receipt`).set('Authorization', `Bearer ${token('manager')}`);
+  assert(picMgr.status === 403, 'a manager cannot see the receipt photo');
+  const undone = await request(app).post(`/api/office/deposits/${dep.id}/undo`).set('Authorization', ownerAuth).send({ note: 'wrong bank' });
+  assert(undone.status === 200 && undone.body.inSafe.length === 2 && undone.body.deposits.length === 0, 'undo puts the envelopes back in the safe');
+  assert(officeDay('2026-12-05').shifts.every((sh: any) => !sh.banked), 'the shifts no longer show as banked');
+  const keptDep = db.prepare('SELECT COUNT(*) AS n FROM office_deposits WHERE undone_at IS NOT NULL').get() as { n: number };
+  assert(keptDep.n === 1, 'an undone deposit is kept, not deleted');
+
+  console.log('\nOffice start date');
+  const setStart = (date: string | null, auth = ownerAuth) => request(app).post('/api/office/deposits/start').set('Authorization', auth).send({ date });
+  assert((await setStart('2026-12-06', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot set the start date');
+  assert((await setStart('06/12/2026')).status === 400, 'the start date must be a date');
+  const started = await setStart('2026-12-06');
+  assert(started.status === 200 && started.body.start === '2026-12-06' && started.body.inSafe.length === 0, 'envelopes before the start date are no longer listed as in the safe');
+  assert(officeDay('2026-12-05').shifts.every((sh: any) => sh.banked?.bank === 'before'), 'their shifts show "Banked before Office"');
+  assert((await post({ ...base, khrRiel: 4000 })).status === 400, 'an envelope from before the start date cannot go into a deposit');
+  const cleared = await setStart(null);
+  assert(cleared.status === 200 && cleared.body.start === null && cleared.body.inSafe.length === 2, 'removing the start date lists them again');
+
+  console.log('\nMoney out');
+  const before = JSON.stringify(officeDay('2026-12-05').shifts.map((sh: any) => sh.cash));
+  const payOut = (session: number, usd: number, khr: number, reason: string, at: string) => Number(db.prepare(`INSERT INTO cash_drawer_movements (business_date, movement_type, amount_cents, amount_khr_riel, reason, created_by, created_at, cash_session_id) VALUES ('2026-12-05', 'pay_out', ?, ?, ?, 'u-cashier', ?, ?)`)
+    .run(usd, khr, reason, at, session).lastInsertRowid);
+  payOut(day, 125, 0, 'Tip jar · bill INV-20261205-0004', '2026-12-05 05:10:00');
+  payOut(day, 300, 0, 'Gasolin', '2026-12-05 05:20:00');
+  const voided = payOut(day, 999, 0, 'mistake', '2026-12-05 05:25:00');
+  db.prepare("UPDATE cash_drawer_movements SET voided_at = '2026-12-05 05:26:00', voided_by = 'u-owner' WHERE id = ?").run(voided);
+  const marketMove = payOut(night, 2000, 8000, 'Market run', '2026-12-05 10:00:00');
+  let poN = 0;
+  const po = (kind: string, fields: Record<string, unknown>, lineType: string | null = null, supply = false) => {
+    poN += 1;
+    const cols = { number: `PO-T-${poN}`, kind, status: 'received', created_by: 'u-owner', created_at: '2026-12-05 03:00:00', updated_at: '2026-12-05 03:00:00', ...fields };
+    const keys = Object.keys(cols);
+    const id = Number(db.prepare(`INSERT INTO purchase_orders (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).run(...keys.map((k) => (cols as any)[k])).lastInsertRowid);
+    if (lineType || supply) db.prepare(`INSERT INTO purchase_order_lines (order_id, description, expense_type, created_at) VALUES (?, 'line', ?, '2026-12-05 03:00:00')`).run(id, lineType);
+    return id;
+  };
+  po('market', { vendor_name: 'Psar Leu', paid_with: 'till', payment_status: 'paid', received_at: '2026-12-05 10:00:00', paid_at: '2026-12-05 10:00:00', total_usd_cents: 2000, total_khr_riel: 8000, cash_movement_id: marketMove });
+  po('other', { vendor_name: 'Soap shop', paid_with: 'other', payment_status: 'paid', received_at: '2026-12-05 08:00:00', paid_at: '2026-12-05 08:00:00', total_usd_cents: 1500 }, 'cleaning');
+  po('other', { vendor_name: 'Next day', paid_with: 'other', payment_status: 'paid', received_at: '2026-12-06 08:00:00', paid_at: '2026-12-06 08:00:00', total_usd_cents: 700 }, 'repair');
+  const late = po('order', { vendor_name: 'Ice Co', payment_status: 'unpaid', due_date: '2026-12-01', received_at: '2026-11-28 03:00:00', total_usd_cents: 4000 });
+  po('order', { vendor_name: 'Meat Co', payment_status: 'unpaid', due_date: '2099-01-01', received_at: '2026-12-05 03:00:00', total_khr_riel: 120000 });
+  po('order', { vendor_name: 'Cancelled', status: 'cancelled', payment_status: 'unpaid', due_date: '2026-12-01', total_usd_cents: 100 });
+
+  const money = await request(app).get('/api/office/money?date=2026-12-05').set('Authorization', ownerAuth);
+  assert(money.status === 200, 'the owner can open Money out');
+  assert((await request(app).get('/api/office/money?date=2026-12-05').set('Authorization', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot open Money out');
+  const moneyLines = money.body.day.lines;
+  assert(moneyLines.length === 4, 'the day lists tips, the gas pay-out, the market run and the bill the owner paid (not the voided pay-out, not the next day)');
+  assert(moneyLines.find((l: any) => l.what.startsWith('Tip jar'))?.kind === 'tips', 'a tip-jar pay-out shows as tips to staff');
+  const market = moneyLines.find((l: any) => l.order?.vendor === 'Psar Leu');
+  assert(market?.source === 'till' && market.type === 'stock' && market.usdCents === 2000 && market.khrRiel === 8000, 'the market run paid from the till shows its order, in dollars and riel');
+  assert(moneyLines.find((l: any) => l.what === 'Gasolin')?.type === 'till_other', 'a pay-out with no order is till spending');
+  const soap = moneyLines.find((l: any) => l.order?.vendor === 'Soap shop');
+  assert(soap?.source === 'owner' && soap.type === 'cleaning', 'a bill paid outside the till shows as paid by the owner, typed as cleaning');
+  const tot = money.body.day.totals;
+  assert(tot.till.usdCents === 2300 && tot.till.khrRiel === 8000 && tot.owner.usdCents === 1500 && tot.tips.usdCents === 125, 'totals: till $23 + 8,000 riel, owner $15, tips $1.25');
+  assert(JSON.stringify(officeDay('2026-12-05').shifts.map((sh: any) => sh.cash)) === before, 'money out does not change any shift\'s short or over');
+  const owed = money.body.owed;
+  assert(owed.bills.length === 2 && owed.bills[0].vendor === 'Ice Co' && owed.bills[0].overdue && !owed.bills[1].overdue, 'owed bills: oldest due first, overdue marked, cancelled left out');
+  assert(owed.total.usdCents === 4000 && owed.total.khrRiel === 120000 && owed.overdue === 1, 'owed total in dollars and riel');
+  const spendWk = money.body.spending.week;
+  assert(spendWk.from === '2026-11-30' && spendWk.to === '2026-12-06', 'the week runs Monday to Sunday');
+  const spendRow = (t: string) => spendWk.rows.find((r: any) => r.type === t);
+  assert(spendRow('stock')?.usdCents === 2000 && spendRow('cleaning')?.usdCents === 1500 && spendRow('repair')?.usdCents === 700 && spendRow('till_other')?.usdCents === 300 && spendRow('tips')?.usdCents === 125, 'spending by type for the week');
+  assert(spendWk.totalUsdCents === 4500 && spendWk.totalKhrRiel === 8000, 'the week total leaves tips out');
+  assert(money.body.spending.month.from === '2026-12-01' && money.body.spending.month.to === '2026-12-31', 'the month runs 1 to 31 December');
+  const payIt = (auth = ownerAuth) => request(app).post(`/api/office/owed/${late}/paid?date=2026-12-05`).set('Authorization', auth).send({});
+  assert((await payIt(`Bearer ${token('manager')}`)).status === 403, 'a manager cannot mark a bill paid from Office');
+  const paidIt = await payIt();
+  assert(paidIt.status === 200 && paidIt.body.owed.bills.length === 1, 'marking the overdue bill paid takes it off the owed list');
+  const paidRow = db.prepare('SELECT paid_with, payment_status, cash_movement_id FROM purchase_orders WHERE id = ?').get(late) as any;
+  assert(paidRow.paid_with === 'other' && paidRow.payment_status === 'paid' && paidRow.cash_movement_id === null, 'Office pays outside the till: no cash leaves the drawer');
+  assert((await payIt()).status === 409, 'a bill cannot be paid twice');
+
+  console.log(`\n${passed} passed, ${failed} failed`);
+  if (failed) process.exit(1);
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });

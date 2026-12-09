@@ -1,0 +1,547 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import toast from 'react-hot-toast';
+import { Check, TrendingUp } from 'lucide-react';
+import api from '@/lib/api';
+import {
+  Btn, Card, ItemSearch, Label, MoneyInput, Pills, Segment, PaidWith, Phone, PhotoBoxes, ReviewScreen, Stepper, VendorPicker, NewVendorScreen,
+  emptyMoney, errorText, inputClass, money, moneyMinor, nowText, timeText, totalsText, unitsFor, whoText,
+  type Item, type Me, type MoneyValue, type Order, type Photo, type Vendor,
+} from './common';
+import { AskSheet, MicCard, heardName, nextQuestion, useHeard, type Heard } from './Voice';
+
+const STATUS: Record<Order['status'], { label: string; cls: string }> = {
+  draft: { label: 'Draft', cls: 'bg-neutral-100 text-neutral-700' },
+  ordered: { label: 'Ordered', cls: 'bg-sky-100 text-sky-800' },
+  confirmed: { label: 'Confirmed', cls: 'bg-violet-100 text-violet-800' },
+  received: { label: 'Received', cls: 'bg-emerald-100 text-emerald-800' },
+  cancelled: { label: 'Cancelled', cls: 'bg-rose-100 text-rose-800' },
+};
+export const StatusPill = ({ status }: { status: Order['status'] }) => <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${STATUS[status].cls}`}>{STATUS[status].label}</span>;
+const qtyText = (q: number | string | null, unit: string | null) => `${q ?? ''}${unit && unit !== 'each' ? ` ${unit}` : ''}`;
+
+/* ── sending ──────────────────────────────────────────────────────────── */
+
+function orderText(o: { number: string; note: string | null; lines: Array<{ description: string; quantity: number | null; unit: string | null }> }): string {
+  return [
+    `BackStreet Riverside — order ${o.number}`,
+    ...o.lines.map((l) => `- ${l.description}: ${qtyText(l.quantity, l.unit)}`),
+    ...(o.note ? [`Note: ${o.note}`] : []),
+    'Please reply with what you can deliver. Thank you!',
+  ].join('\n');
+}
+
+/** Opens the person's own Telegram or SMS app with the order typed in, then marks it sent. */
+export async function sendOrder(id: number, via: 'telegram' | 'sms'): Promise<Order | null> {
+  const { data } = await api.get(`/purchasing/orders/${id}`);
+  const order: Order = data.order;
+  const text = orderText(order);
+  let phone = '';
+  if (order.vendor_id) {
+    const res = await api.get('/purchasing/vendors', { params: { q: order.vendor_name } }).catch(() => null);
+    phone = (res?.data.vendors as Vendor[] | undefined)?.find((v) => v.id === order.vendor_id)?.phone ?? '';
+  }
+  try { await navigator.clipboard?.writeText(text); } catch { /* copying is only a convenience */ }
+  if (via === 'sms') {
+    window.location.href = `sms:${phone.replace(/\s+/g, '')}?&body=${encodeURIComponent(text)}`;
+  } else if (typeof navigator.share === 'function') {
+    try { await navigator.share({ text }); } catch { return null; }
+  } else {
+    window.open(`https://t.me/share/url?url=${encodeURIComponent(text)}`, '_blank', 'noopener');
+  }
+  const res = await api.post(`/purchasing/orders/${id}/ordered`, { sent_via: via });
+  toast.success('Sent. Marked as Ordered.');
+  return res.data.order;
+}
+
+/* ── new order (voice or tap) ─────────────────────────────────────────── */
+
+/* ── suggested order from sales ───────────────────────────────────────── */
+
+interface Suggestion {
+  supply_id: string; name: string; name_km: string | null; base_unit: string; pack_size: number | null;
+  usual_vendor_id: string | null; usual_vendor_name: string | null; needs_review: number;
+  area: 'kitchen' | 'bar' | 'both'; order_unit: string; per_day: number; suggested: number; estimate: boolean;
+}
+interface SuggestResult { days: number; cover: number; from: string; to: string; coverage_percent: number | null; items: Suggestion[] }
+
+const COVER = [{ value: '1', label: 'Today' }, { value: '2', label: '2 days' }, { value: '3', label: '3 days' }, { value: '7', label: 'Week' }];
+
+/** One tap fills the order with what the last 7 days of sales used, by recipe. Staff untick or change amounts. */
+export function SalesFill({ me, onAdd, onClose }: { me: Me; onAdd: (rows: Array<{ item: Item; quantity: number; unit: string }>) => void; onClose: () => void }) {
+  const [area, setArea] = useState<'kitchen' | 'bar'>(me.role === 'bartender' || me.role === 'bar' ? 'bar' : 'kitchen');
+  const [cover, setCover] = useState('1');
+  const [data, setData] = useState<SuggestResult | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [off, setOff] = useState<Record<string, boolean>>({});
+  const [amount, setAmount] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let live = true;
+    api.get('/purchasing/suggestions', { params: { days: 7, cover, area } })
+      .then((res) => { if (live) { setData(res.data); setFailed(false); setAmount({}); } })
+      .catch(() => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [area, cover]);
+
+  const rows = (data?.items ?? []).filter((s) => s.area === area || s.area === 'both');
+  const ticked = rows.filter((s) => !off[s.supply_id]);
+  const qty = (s: Suggestion) => amount[s.supply_id] ?? String(s.suggested);
+
+  const add = () => {
+    onAdd(ticked.filter((s) => Number(qty(s)) > 0).map((s) => ({
+      item: {
+        id: s.supply_id, name: s.name, name_km: s.name_km, base_unit: s.base_unit, pack_size: s.pack_size, pack_label: null,
+        category: null, stock_quantity: 0, unit_cost: null, needs_review: s.needs_review, usual_vendor_id: s.usual_vendor_id, usual_vendor_name: s.usual_vendor_name,
+      },
+      quantity: Number(qty(s)), unit: s.order_unit,
+    })));
+  };
+
+  return (
+    <Card tone="yellow" className="space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="flex items-center gap-2 font-semibold text-amber-900"><TrendingUp size={18} /> Fill from sales</p>
+        <button type="button" className="text-sm underline" onClick={onClose}>Close</button>
+      </div>
+      <Segment value={area} onChange={(v) => { setArea(v); setOff({}); }} options={[{ value: 'kitchen', label: 'Kitchen' }, { value: 'bar', label: 'Bar' }]} />
+      <div className="space-y-1">
+        <span className="text-sm font-semibold">Enough for</span>
+        <Pills value={cover} onChange={setCover} options={COVER} />
+      </div>
+      <p className="text-xs text-amber-900">
+        Estimate: average use in the last 7 days{data ? ` (${data.from.slice(5)} to ${data.to.slice(5)})` : ''}, from the menu recipes.
+        Recipes are not checked by the kitchen yet. Look in the fridge and change amounts before ordering.
+        {data?.coverage_percent !== null && data?.coverage_percent !== undefined ? ` ${data.coverage_percent}% of items sold have a recipe.` : ''}
+      </p>
+      {failed && <p className="text-sm text-rose-700">Could not load the sales. Try again.</p>}
+      {!data && !failed && <p className="text-sm text-neutral-500">Adding up sales…</p>}
+      {data && rows.length === 0 && <p className="text-sm text-neutral-500">No sales with recipes in the last 7 days.</p>}
+      {rows.length > 0 && (
+        <div className="max-h-96 divide-y overflow-y-auto rounded-xl border bg-white">
+          {rows.map((s) => {
+            const on = !off[s.supply_id];
+            return (
+              <div key={s.supply_id} className={`flex items-center gap-2 px-3 py-2 ${on ? '' : 'opacity-40'}`}>
+                <button type="button" aria-label={on ? 'Leave out' : 'Include'} onClick={() => setOff({ ...off, [s.supply_id]: on })}
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border-2 ${on ? 'border-neutral-900 bg-neutral-900 text-white' : 'border-neutral-300'}`}>
+                  {on && <Check size={16} />}
+                </button>
+                <div className="min-w-0 flex-1">
+                  {s.name_km && <p className="truncate text-base font-semibold leading-tight">{s.name_km}</p>}
+                  <p className={`truncate leading-tight ${s.name_km ? 'text-xs text-neutral-500' : 'font-semibold'}`}>{s.name}</p>
+                  <p className="text-[11px] text-neutral-400">about {s.per_day} {s.order_unit === 'each' ? '' : s.order_unit} a day</p>
+                </div>
+                <input inputMode="decimal" className="h-10 w-16 rounded-lg border text-center text-base font-semibold" value={qty(s)}
+                  onChange={(e) => setAmount({ ...amount, [s.supply_id]: e.target.value })} />
+                <span className="w-7 text-sm text-neutral-500">{s.order_unit === 'each' ? '' : s.order_unit}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <Btn tone="black" className="w-full" disabled={ticked.length === 0} onClick={add}>Add {ticked.length} item{ticked.length === 1 ? '' : 's'} to the order</Btn>
+    </Card>
+  );
+}
+
+export function OrderForm({ me, initial, onSaved, onBack }: { me: Me; initial?: Order | null; onSaved: (o: Order) => void; onBack: () => void }) {
+  const voice = useHeard(true, (initial?.lines ?? []).filter((l) => l.supply_id).map((l, i): Heard => ({
+    key: 10_000 + i, said: l.description, state: 'matched',
+    parsed: { name: l.description, quantity: l.quantity, unit: l.unit, unitWord: null, priceMinor: null, currency: null },
+    item: { id: l.supply_id as string, name: l.description, name_km: null, base_unit: l.base_unit ?? 'each', pack_size: l.unit === 'pack' ? 1 : null, pack_label: null, category: null, stock_quantity: 0, unit_cost: null, needs_review: l.needs_review, usual_vendor_id: l.usual_vendor_id, usual_vendor_name: l.usual_vendor_name },
+    choices: [], quantity: String(l.quantity ?? ''), unit: l.unit ?? l.base_unit ?? 'each', price: emptyMoney(),
+  })), { ai: Boolean(me.ai) });
+  const [note, setNote] = useState(initial?.note ?? '');
+  const [review, setReview] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const [asking, setAsking] = useState(false);
+  const [fromSales, setFromSales] = useState(false);
+  const question = asking ? nextQuestion(voice.heard, false) : null;
+  const lines = voice.heard.filter((h) => h.state === 'matched' || h.state === 'new');
+  const waiting = voice.heard.filter((h) => h.state === 'which' || h.state === 'looking');
+
+  const check = (): string | null => {
+    if (waiting.some((h) => h.state === 'which')) return `Which ${waiting.find((h) => h.state === 'which')?.parsed.name}? Tap one`;
+    if (lines.length === 0) return 'Say or tap what we need';
+    const missing = lines.find((h) => !(Number(h.quantity) > 0));
+    return missing ? `How much ${heardName(missing)}?` : null;
+  };
+
+  const save = async (andOrder: boolean) => {
+    if (nextQuestion(voice.heard, false)) { setAsking(true); return; }
+    const problem = check();
+    if (problem) { toast.error(problem); return; }
+    setSaving(true);
+    try {
+      const body = {
+        note: note.trim() || null,
+        lines: lines.map((h) => ({
+          ...(h.item ? { supply_id: h.item.id } : { new_item: { name: heardName(h), unit: h.unit === 'pack' ? 'each' : h.unit } }),
+          quantity: Number(h.quantity), unit: h.unit,
+        })),
+      };
+      let res = initial ? await api.put(`/purchasing/orders/${initial.id}`, body) : await api.post('/purchasing/orders', body);
+      if (andOrder) res = await api.post(`/purchasing/orders/${res.data.order.id}/ordered`, {});
+      toast.success(andOrder ? `Order ${res.data.order.number} saved` : 'Draft saved');
+      onSaved(res.data.order);
+    } catch (error) {
+      toast.error(errorText(error, 'Could not save the order'));
+      setReview(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (review) {
+    return (
+      <ReviewScreen sub="Order · check before saving" from={whoText(me.name, me.role)} fromSub={nowText()} sectionTitle={`Order · ${lines.length} items`}
+        rows={lines.map((h) => ({ label: `${h.state === 'new' ? 'New: ' : ''}${heardName(h)}`, value: qtyText(h.quantity, h.unit) }))}
+        extraRows={note.trim() ? [{ label: 'Note', value: note.trim() }] : []}
+        usd={0} khr={0} paid={null} photos={[]} confirmLabel="Save order"
+        onEdit={() => setReview(false)} onConfirm={() => void save(true)} saving={saving} />
+    );
+  }
+
+  return (
+    <Phone title={initial ? `Edit ${initial.number}` : 'New order'} sub={whoText(me.name, me.role)} onBack={onBack}
+      footer={(
+        <div className="grid grid-cols-2 gap-2">
+          <Btn disabled={saving} onClick={() => void save(false)}>Save draft</Btn>
+          <Btn tone="black" onClick={() => {
+            if (nextQuestion(voice.heard, false)) { setAsking(true); return; }
+            const p = check(); if (p) toast.error(p); else setReview(true);
+          }}>Review</Btn>
+        </div>
+      )}>
+      {fromSales
+        ? <SalesFill me={me} onClose={() => setFromSales(false)} onAdd={(rows) => { rows.forEach((r) => voice.addItem(r.item, r.quantity, r.unit)); setFromSales(false); toast.success(`Added ${rows.length} items. Check the amounts.`); }} />
+        : <Btn className="w-full" onClick={() => setFromSales(true)}><span className="flex items-center justify-center gap-2"><TrendingUp size={18} /> Fill from sales</span></Btn>}
+      <MicCard prompt="Say item and amount" example="“chicken five kilo … fish three … lemongrass two kilo”" onText={voice.addText} onAdded={() => setAsking(true)} />
+      {question && (
+        <AskSheet key={`${question.h.key}-${question.ask}`} question={question}
+          units={question.h.item ? unitsFor(question.h.item.base_unit, Boolean(question.h.item.pack_size)) : ['each', 'kg', 'g', 'l', 'ml']}
+          onAnswer={(change, choose) => (choose ? voice.choose(question.h, choose) : voice.patch(question.h.key, change))} />
+      )}
+      {voice.heard.length > 0 && (
+        <>
+          <Label>Heard</Label>
+          <div className="flex flex-wrap gap-2">
+            {voice.heard.map((h) => {
+              const cls = h.state === 'matched' ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                : h.state === 'which' ? 'border-amber-300 bg-amber-50 text-amber-900'
+                  : h.state === 'new' ? 'border-violet-300 bg-violet-50 text-violet-900' : 'border-neutral-200 bg-neutral-100 text-neutral-500';
+              const text = h.state === 'matched' ? `${heardName(h)} · ${qtyText(h.quantity, h.unit)}`
+                : h.state === 'which' ? `“${h.parsed.name}” · ${qtyText(h.quantity, h.unit)} — which?`
+                  : h.state === 'new' ? `New: ${heardName(h)} · ${qtyText(h.quantity, h.unit)}`
+                    : h.state === 'looking' ? `“${h.said}”…` : `“${h.said}”`;
+              return <button key={h.key} type="button" onClick={() => h.state === 'ignored' && voice.remove(h.key)} className={`rounded-full border px-3 py-1.5 text-sm font-semibold ${cls}`}>{text}</button>;
+            })}
+          </div>
+        </>
+      )}
+      {waiting.filter((h) => h.state === 'which').slice(0, 1).map((h) => (
+        <Card key={h.key} tone="yellow" className="space-y-2">
+          <p className="font-semibold text-amber-900">Which {h.parsed.name}?</p>
+          <div className="grid max-h-72 grid-cols-3 gap-2 overflow-y-auto">
+            {h.choices.map((c) => <Btn key={c.id} className="text-sm leading-tight" onClick={() => voice.choose(h, c)}>{c.name}</Btn>)}
+          </div>
+          <button type="button" className="text-xs underline" onClick={() => voice.patch(h.key, { state: 'new', choices: [] })}>None of these: add “{heardName(h)}” as new</button>
+        </Card>
+      ))}
+
+      <Label>Order · {lines.length} item{lines.length === 1 ? '' : 's'}</Label>
+      <Card className="divide-y p-0">
+        {lines.length === 0 && <p className="p-3 text-sm text-neutral-500">Nothing yet. Say it, or add by name below.</p>}
+        {lines.map((h) => <OrderLineRow key={h.key} h={h} onChange={(c) => voice.patch(h.key, c)} onRemove={() => voice.remove(h.key)} onOtherKinds={() => voice.patch(h.key, { state: 'which', choices: h.item ? [h.item, ...h.choices] : h.choices })} />)}
+      </Card>
+      <ItemSearch placeholder="Or add an item by name…" onPick={(item) => { voice.addItem(item); setAsking(true); }} />
+      <p className="px-1 text-xs text-neutral-500">No vendor needed now. Buy the usual way; add the vendor when it arrives.</p>
+      <label className="block space-y-1"><span className="text-sm font-semibold">Note</span><input className={inputClass} placeholder="Need before 10 am" value={note} onChange={(e) => setNote(e.target.value)} /></label>
+    </Phone>
+  );
+}
+
+function OrderLineRow({ h, onChange, onRemove, onOtherKinds }: { h: Heard; onChange: (c: Partial<Heard>) => void; onRemove: () => void; onOtherKinds: () => void }) {
+  const units = h.item ? unitsFor(h.item.base_unit, Boolean(h.item.pack_size)) : ['each', 'kg', 'g', 'l', 'ml'];
+  return (
+    <div className="flex items-center gap-2 p-3">
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-semibold">{heardName(h)}</p>
+        {h.state === 'new'
+          ? <p className="text-xs font-semibold text-violet-700">NEW item · manager tidies later</p>
+          : h.item?.usual_vendor_name ? <p className="text-xs text-emerald-700">Usually: {h.item.usual_vendor_name}</p> : <p className="text-xs text-neutral-500">No vendor yet</p>}
+        {h.state === 'matched' && h.choices.length > 0 && (
+          <button type="button" onClick={onOtherKinds} className="text-xs font-semibold text-blue-700 underline">Other kinds of {h.parsed.name} ({h.choices.length}) ›</button>
+        )}
+        {units.length > 1 && (
+          <div className="mt-1 flex gap-1">
+            {units.map((u) => <button key={u} type="button" onClick={() => onChange({ unit: u })} className={`rounded-full px-2 py-0.5 text-xs ${h.unit === u ? 'bg-neutral-900 text-white' : 'border'}`}>{u}</button>)}
+          </div>
+        )}
+      </div>
+      <Stepper value={h.quantity} unit={h.unit} onChange={(quantity) => (Number(quantity) === 0 && quantity !== '' ? onRemove() : onChange({ quantity }))} />
+    </div>
+  );
+}
+
+/* ── the list ─────────────────────────────────────────────────────────── */
+
+export interface OrderSummary {
+  id: number; number: string; kind: Order['kind']; status: Order['status']; vendor_name: string | null; usual_vendor_name: string | null;
+  created_at: string; sent_at: string | null; received_at: string | null; total_usd_cents: number; total_khr_riel: number;
+  line_count: number; items_summary: string | null; created_by_name: string | null; created_by_role: string | null;
+}
+
+type Tab = 'ordered' | 'received' | 'drafts';
+
+export function OrderCard({ o, me, onReceive, onEdit, onChanged }: { o: OrderSummary; me: Me; onReceive: (id: number) => void; onEdit: (id: number) => void; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const vendorLine = o.vendor_name ? `#${o.number} · ${o.vendor_name}` : o.usual_vendor_name ? `#${o.number} · usually ${o.usual_vendor_name}` : `#${o.number} · no vendor yet, add it when it arrives`;
+  const open = o.status === 'ordered' || o.status === 'confirmed';
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    try { await fn(); onChanged(); } catch (error) { toast.error(errorText(error, 'Did not work. Try again.')); } finally { setBusy(false); }
+  };
+  return (
+    <Card className="space-y-2">
+      <div className="flex items-start justify-between gap-2">
+        <p className="font-bold">{o.kind === 'order' ? whoText(o.created_by_name, o.created_by_role) : `${o.kind === 'market' ? 'Market' : 'Other'} · ${o.created_by_name ?? ''}`}</p>
+        <StatusPill status={o.status} />
+      </div>
+      <p className="text-sm text-neutral-700">{o.items_summary}{o.status === 'draft' ? ' · not saved yet' : ''}</p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="truncate text-xs text-neutral-500">{o.status === 'received' ? `#${o.number} · ${o.vendor_name ?? ''} · ${totalsText(o.total_usd_cents, o.total_khr_riel)}` : vendorLine}</p>
+        {open && me.can_receive && <button type="button" onClick={() => onReceive(o.id)} className="shrink-0 text-sm font-bold text-blue-700 underline">Receive ›</button>}
+      </div>
+      {open && !o.sent_at && me.can_order && (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            <Btn tone="blue" disabled={busy} onClick={() => void act(() => sendOrder(o.id, 'telegram'))}>Send on Telegram</Btn>
+            <Btn disabled={busy} onClick={() => void act(() => sendOrder(o.id, 'sms'))}>Send by SMS</Btn>
+          </div>
+          <p className="text-xs text-neutral-500">Opens your Telegram or SMS app with the order typed in.</p>
+        </>
+      )}
+      {open && o.sent_at && <p className="text-xs text-neutral-500">Sent {timeText(o.sent_at)}</p>}
+      {o.status === 'draft' && me.can_order && (
+        <div className="grid grid-cols-2 gap-2">
+          <Btn disabled={busy} onClick={() => onEdit(o.id)}>Edit</Btn>
+          <Btn tone="black" disabled={busy} onClick={() => void act(() => api.post(`/purchasing/orders/${o.id}/ordered`, {}))}>Save order</Btn>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+export function OrdersScreen({ me, onNew, onReceive, onEdit, onBack }: { me: Me; onNew: () => void; onReceive: (id: number) => void; onEdit: (id: number) => void; onBack: () => void }) {
+  const [tab, setTab] = useState<Tab>('ordered');
+  const [orders, setOrders] = useState<OrderSummary[] | null>(null);
+  const load = useCallback(() => {
+    api.get('/purchasing/orders', { params: { limit: 200 } })
+      .then(({ data }) => setOrders(data.orders || []))
+      .catch((error) => { toast.error(errorText(error, 'Could not load orders')); setOrders([]); });
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  const list = orders ?? [];
+  const groups: Record<Tab, OrderSummary[]> = {
+    ordered: list.filter((o) => o.status === 'ordered' || o.status === 'confirmed'),
+    received: list.filter((o) => o.status === 'received'),
+    drafts: list.filter((o) => o.status === 'draft'),
+  };
+  const tabs: Array<{ value: Tab; label: string }> = [
+    { value: 'ordered', label: `Ordered · ${groups.ordered.length}` },
+    { value: 'received', label: 'Received' },
+    { value: 'drafts', label: `Drafts · ${groups.drafts.length}` },
+  ];
+  return (
+    <Phone title="Purchasing" onBack={onBack} right={me.can_order ? <Btn tone="black" className="min-h-10 text-sm" onClick={onNew}>+ New order</Btn> : undefined}>
+      <div className="flex gap-2">
+        {tabs.map((t) => (
+          <button key={t.value} type="button" onClick={() => setTab(t.value)}
+            className={`min-h-10 rounded-full px-4 text-sm font-semibold ${tab === t.value ? 'bg-neutral-900 text-white' : 'border bg-white'}`}>{t.label}</button>
+        ))}
+      </div>
+      {orders === null && <p className="text-neutral-500">Loading…</p>}
+      {orders !== null && groups[tab].length === 0 && <p className="text-sm text-neutral-500">Nothing here.</p>}
+      {groups[tab].map((o) => <OrderCard key={o.id} o={o} me={me} onReceive={onReceive} onEdit={onEdit} onChanged={load} />)}
+    </Phone>
+  );
+}
+
+/* ── receive ──────────────────────────────────────────────────────────── */
+
+interface RLine { lineId: number; name: string; ordered: number; unit: string; got: string; delivered: boolean; changed: boolean; price: MoneyValue }
+
+export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; onDone: () => void; onBack: () => void }) {
+  const [order, setOrder] = useState<Order | null>(null);
+  const [vendor, setVendor] = useState<Vendor | null>(null);
+  const [hint, setHint] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [newVendor, setNewVendor] = useState<string | null>(null);
+  const [remember, setRemember] = useState(true);
+  const [lines, setLines] = useState<RLine[]>([]);
+  const [extras, setExtras] = useState<Array<{ key: number; id: string; name: string; unit: string; got: string }>>([]);
+  const [bill, setBill] = useState<MoneyValue>(emptyMoney());
+  const [photos, setPhotos] = useState<Photo[]>([]);
+  const [paid, setPaid] = useState<'till' | 'other'>('other');
+  const [review, setReview] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    api.get(`/purchasing/orders/${id}`).then(({ data }) => {
+      const o: Order = data.order;
+      setOrder(o);
+      if (o.vendor_id) {
+        setVendor({ id: o.vendor_id, name: o.vendor_name ?? '', phone: null, telegram: null, contact_name: null, address: null, send_via: null });
+        setHint(`Filled in from the order`);
+      } else {
+        const usual = o.lines.find((l) => l.usual_vendor_id);
+        if (usual?.usual_vendor_id) {
+          setVendor({ id: usual.usual_vendor_id, name: usual.usual_vendor_name ?? '', phone: null, telegram: null, contact_name: null, address: null, send_via: null });
+          setHint(`Filled in: ${usual.usual_vendor_name} sold you ${usual.description.toLowerCase()} last time`);
+        }
+      }
+      setLines(o.lines.filter((l) => l.supply_id).map((l) => ({
+        lineId: l.id, name: l.description, ordered: Number(l.quantity ?? 0), unit: l.unit ?? l.base_unit ?? 'each',
+        got: String(l.quantity ?? ''), delivered: true, changed: false, price: emptyMoney(),
+      })));
+    }).catch((error) => toast.error(errorText(error, 'Could not load the order')));
+  }, [id]);
+
+  if (newVendor !== null && order) {
+    return <NewVendorScreen initialName={newVendor} fromDelivery={order.lines.filter((l) => l.supply_id).map((l) => ({ id: l.supply_id as string, name: l.description }))}
+      onBack={() => setNewVendor(null)} onSaved={(v) => { setVendor(v); setHint(null); setNewVendor(null); setPicking(false); }} />;
+  }
+  if (!order) return <Phone title="Receive" onBack={onBack}><p className="text-neutral-500">Loading…</p></Phone>;
+
+  const upd = (lineId: number, c: Partial<RLine>) => setLines(lines.map((l) => (l.lineId === lineId ? { ...l, ...c } : l)));
+  const billMinor = moneyMinor(bill);
+  const totals = billMinor === null ? { usd: 0, khr: 0 } : { usd: bill.currency === 'USD' ? billMinor : 0, khr: bill.currency === 'KHR' ? billMinor : 0 };
+  const itemNames = lines.filter((l) => l.delivered).map((l) => l.name.toLowerCase().split(' ')[0]);
+
+  const check = (): string | null => {
+    if (!lines.some((l) => l.delivered && Number(l.got) > 0) && !extras.some((e) => Number(e.got) > 0)) return 'Tick at least one item that arrived';
+    if (bill.text.trim() && billMinor === null) return 'Check the bill total';
+    if (paid === 'till' && billMinor === null) return 'Cash from till needs the bill total';
+    return null;
+  };
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await api.post(`/purchasing/orders/${order.id}/receive`, {
+        vendor_id: vendor?.id ?? null, remember_vendor: remember, paid_with: paid,
+        photos: photos.map((p) => ({ media_id: p.media_id, kind: p.kind })),
+        ...(billMinor === null ? {} : { bill_total_minor: billMinor, bill_currency: bill.currency }),
+        lines: [
+          ...lines.map((l) => ({ line_id: l.lineId, received_quantity: l.delivered ? Number(l.got) || 0 : 0, unit: l.unit })),
+          ...extras.filter((e) => Number(e.got) > 0).map((e) => ({ supply_id: e.id, received_quantity: Number(e.got), unit: e.unit })),
+        ],
+      });
+      toast.success('Received. Stock updated.');
+      onDone();
+    } catch (error) {
+      toast.error(errorText(error, 'Could not save. Try again.'));
+      setReview(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (review) {
+    return (
+      <ReviewScreen sub={`Receive ${order.number} · check before saving`} from={vendor?.name ?? 'No vendor'} fromSub={`${me.name ?? ''} · ${nowText()}`} sectionTitle="Adds to stock"
+        rows={[
+          ...lines.map((l) => {
+            const got = Number(l.got) || 0;
+            if (!l.delivered || got === 0) return { label: l.name, value: 'Not delivered', tone: 'red' as const };
+            return { label: l.name, value: `${qtyText(got, l.unit)}${got < l.ordered ? ` · short ${Math.round((l.ordered - got) * 1000) / 1000}` : ''}` };
+          }),
+          ...extras.filter((e) => Number(e.got) > 0).map((e) => ({ label: `${e.name} (extra)`, value: qtyText(e.got, e.unit) })),
+        ]}
+        extraRows={vendor ? [{ label: `Remember ${vendor.name} for these items`, value: remember ? 'Yes' : 'No' }] : []}
+        usd={totals.usd} khr={totals.khr} paid={paid} photos={photos}
+        onEdit={() => setReview(false)} onConfirm={() => void save()} saving={saving} />
+    );
+  }
+
+  return (
+    <Phone title={`Receive · #${order.number}`} sub={`Ordered by ${order.created_by_name ?? ''} · ${timeText(order.sent_at ?? order.created_at)}`} onBack={onBack}
+      footer={<Btn tone="black" className="w-full" onClick={() => { const p = check(); if (p) toast.error(p); else setReview(true); }}>Review</Btn>}>
+      <Label>Who delivered?</Label>
+      {picking ? (
+        <VendorPicker canAdd={me.can_manage_vendors} onPick={(v) => { setVendor(v); setHint(null); setPicking(false); }} onNew={(name) => setNewVendor(name)} onCancel={() => setPicking(false)} />
+      ) : (
+        <Card className="space-y-2">
+          <p className="text-sm font-semibold">Vendor</p>
+          <div className="flex h-12 items-center rounded-xl border bg-white px-3 text-base font-semibold">{vendor?.name ?? <span className="font-normal text-neutral-400">Not chosen</span>}</div>
+          {hint && <p className="text-xs font-semibold text-emerald-700">{hint}</p>}
+          <div className="flex gap-2">
+            <Btn className="min-h-10 rounded-full text-sm" onClick={() => setPicking(true)}>Change</Btn>
+            {me.can_manage_vendors && <Btn className="min-h-10 rounded-full text-sm text-blue-700" onClick={() => setNewVendor('')}>+ New vendor</Btn>}
+          </div>
+          {vendor && (
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-0.5 size-5" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+              <span>Remember {vendor.name} for {itemNames.length > 2 ? 'these items' : itemNames.join(' and ')}</span>
+            </label>
+          )}
+        </Card>
+      )}
+
+      <Label>What arrived?</Label>
+      {lines.map((l) => {
+        const got = Number(l.got) || 0;
+        const short = l.delivered && got < l.ordered ? Math.round((l.ordered - got) * 1000) / 1000 : 0;
+        return (
+          <div key={l.lineId} className="space-y-1">
+            <Card className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <p className={`font-semibold ${l.delivered ? '' : 'text-neutral-400'}`}>{l.name}</p>
+                <p className="text-xs text-neutral-500">Ordered {qtyText(l.ordered, l.unit)}</p>
+              </div>
+              {!l.delivered ? (
+                <button type="button" onClick={() => upd(l.lineId, { delivered: true, got: String(l.ordered) })} className="text-sm font-bold text-rose-700">Not delivered</button>
+              ) : l.changed ? (
+                <Stepper value={l.got} unit={l.unit} onChange={(v) => upd(l.lineId, { got: v })} />
+              ) : (
+                <>
+                  <button type="button" onClick={() => upd(l.lineId, { changed: true })} className="text-base font-bold">{qtyText(l.got, l.unit)}</button>
+                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-600 text-white"><Check className="size-5" /></span>
+                </>
+              )}
+            </Card>
+            {l.delivered && (
+              <div className="flex justify-between px-1 text-xs">
+                {short > 0 ? <span className="font-semibold text-orange-700">Short {short}{l.unit === 'each' ? '' : ` ${l.unit}`} — will show on the order</span> : <span />}
+                <span className="flex gap-3">
+                  {!l.changed && <button type="button" className="underline" onClick={() => upd(l.lineId, { changed: true })}>Different amount</button>}
+                  <button type="button" className="text-rose-700 underline" onClick={() => upd(l.lineId, { delivered: false })}>Not delivered</button>
+                </span>
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {extras.map((e) => (
+        <Card key={e.key} className="flex items-center gap-2">
+          <div className="min-w-0 flex-1"><p className="font-semibold">{e.name}</p><p className="text-xs text-neutral-500">Extra, not on the order</p></div>
+          <Stepper value={e.got} unit={e.unit} onChange={(v) => setExtras(extras.map((x) => (x.key === e.key ? { ...x, got: v } : x)))} />
+        </Card>
+      ))}
+      <ItemSearch placeholder="Something else arrived? Add it…" onPick={(item) => setExtras([...extras, { key: Date.now(), id: item.id, name: item.name, unit: unitsFor(item.base_unit, false)[0], got: '1' }])} />
+
+      <Label>The bill</Label>
+      <PhotoBoxes photos={photos} onChange={setPhotos} slots={[{ kind: 'receipt', label: 'Take photo' }, { kind: 'receipt', label: 'From Telegram group', icon: 'telegram', camera: false }]} />
+      <p className="px-1 text-sm font-semibold">Bill total (from the paper)</p>
+      <MoneyInput big value={bill} onChange={setBill} placeholder="Total on the paper" />
+      <p className="px-1 text-xs text-neutral-500">Prices per item are optional. The total is split over the items by today’s cost, and the photo stays with the order.</p>
+      <PaidWith value={paid} onChange={setPaid} till={me.till} />
+      {billMinor !== null && <p className="px-1 text-right text-sm text-neutral-600">Bill {money(billMinor, bill.currency)}</p>}
+    </Phone>
+  );
+}
