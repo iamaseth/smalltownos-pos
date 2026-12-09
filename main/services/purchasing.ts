@@ -270,7 +270,7 @@ export function listPurchaseOrders(db: Db, filters: { status?: unknown; kind?: u
   if (filters.payment === 'unpaid' || filters.payment === 'paid') { where.push("o.status = 'received' AND o.payment_status = ?"); params.push(filters.payment); }
   if (filters.payment === 'overdue') { where.push("o.status = 'received' AND o.payment_status = 'unpaid' AND o.due_date < ?"); params.push(new Date().toISOString().slice(0, 10)); }
   const limit = Math.min(Math.max(Number(filters.limit) || 100, 1), 500);
-  return db.prepare(`
+  const rows = db.prepare(`
     SELECT o.id, o.number, o.kind, o.status, o.vendor_id, o.vendor_name, o.note, o.sent_via, o.sent_at, o.received_at,
       o.total_usd_cents, o.total_khr_riel, o.paid_with, o.created_at, u.name AS created_by_name, u.role AS created_by_role,
       o.payment_status, o.due_date, o.paid_at, o.vendor_invoice_number, o.vendor_invoice_date, o.bill_total_minor, o.bill_currency,
@@ -279,12 +279,20 @@ export function listPurchaseOrders(db: Db, filters: { status?: unknown; kind?: u
         SELECT l.description || CASE WHEN l.quantity IS NULL THEN '' ELSE ' ' || printf('%g', l.quantity) END
           || CASE WHEN l.unit IS NULL OR l.unit = 'each' THEN '' ELSE ' ' || l.unit END AS item
         FROM purchase_order_lines l WHERE l.order_id = o.id ORDER BY l.sort_order, l.id LIMIT 6) x) AS items_summary,
+      (SELECT json_group_array(json_object('name', y.description, 'quantity', y.quantity, 'unit', y.unit)) FROM (
+        SELECT l.description, l.quantity, l.unit FROM purchase_order_lines l WHERE l.order_id = o.id ORDER BY l.sort_order, l.id LIMIT 60) y) AS lines_json,
       (SELECT v.name FROM purchase_order_lines l JOIN supplies s ON s.id = l.supply_id JOIN vendors v ON v.id = s.vendor_id AND v.deleted_at IS NULL
         WHERE l.order_id = o.id ORDER BY l.sort_order, l.id LIMIT 1) AS usual_vendor_name
     FROM purchase_orders o LEFT JOIN users u ON u.id = o.created_by
     ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
     ORDER BY o.id DESC LIMIT ?
-  `).all(...params, limit);
+  `).all(...params, limit) as Array<Record<string, unknown> & { lines_json?: string | null }>;
+  // The items of each order, so the list can show them without opening every order.
+  return rows.map(({ lines_json: json, ...row }) => {
+    let lines: Array<{ name: string; quantity: number | null; unit: string | null }> = [];
+    try { lines = JSON.parse(json || '[]'); } catch { lines = []; }
+    return { ...row, lines };
+  });
 }
 
 /* ── orders ───────────────────────────────────────────────────────────── */
