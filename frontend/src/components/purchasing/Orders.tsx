@@ -8,7 +8,7 @@ import {
   Btn, Card, ItemSearch, Label, MoneyInput, Pills, Segment, PaidWith, Phone, PhotoBoxes, ReviewScreen, Stepper, VendorPicker, NewVendorScreen,
   emptyMoney, errorText, inputClass, money, moneyMinor, nowText, timeText, totalsText, unitsFor, whoText,
   type Item, type Me, type MoneyValue, type Order, type Photo, type Vendor,
-  photosForSave,
+  photosForSave, tr,
 } from './common';
 import { AskSheet, MicCard, heardName, nextQuestion, useHeard, type Heard } from './Voice';
 import { InvoiceList, type InvoiceRow } from './Door';
@@ -22,40 +22,6 @@ const STATUS: Record<Order['status'], { label: string; cls: string }> = {
 };
 export const StatusPill = ({ status }: { status: Order['status'] }) => <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${STATUS[status].cls}`}>{STATUS[status].label}</span>;
 const qtyText = (q: number | string | null, unit: string | null) => `${q ?? ''}${unit && unit !== 'each' ? ` ${unit}` : ''}`;
-
-/* ── sending ──────────────────────────────────────────────────────────── */
-
-function orderText(o: { number: string; note: string | null; lines: Array<{ description: string; quantity: number | null; unit: string | null }> }): string {
-  return [
-    `BackStreet Riverside — order ${o.number}`,
-    ...o.lines.map((l) => `- ${l.description}: ${qtyText(l.quantity, l.unit)}`),
-    ...(o.note ? [`Note: ${o.note}`] : []),
-    'Please reply with what you can deliver. Thank you!',
-  ].join('\n');
-}
-
-/** Opens the person's own Telegram or SMS app with the order typed in, then marks it sent. */
-export async function sendOrder(id: number, via: 'telegram' | 'sms'): Promise<Order | null> {
-  const { data } = await api.get(`/purchasing/orders/${id}`);
-  const order: Order = data.order;
-  const text = orderText(order);
-  let phone = '';
-  if (order.vendor_id) {
-    const res = await api.get('/purchasing/vendors', { params: { q: order.vendor_name } }).catch(() => null);
-    phone = (res?.data.vendors as Vendor[] | undefined)?.find((v) => v.id === order.vendor_id)?.phone ?? '';
-  }
-  try { await navigator.clipboard?.writeText(text); } catch { /* copying is only a convenience */ }
-  if (via === 'sms') {
-    window.location.href = `sms:${phone.replace(/\s+/g, '')}?&body=${encodeURIComponent(text)}`;
-  } else if (typeof navigator.share === 'function') {
-    try { await navigator.share({ text }); } catch { return null; }
-  } else {
-    window.open(`https://t.me/share/url?url=${encodeURIComponent(text)}`, '_blank', 'noopener');
-  }
-  const res = await api.post(`/purchasing/orders/${id}/ordered`, { sent_via: via });
-  toast.success('Sent. Marked as Ordered.');
-  return res.data.order;
-}
 
 /* ── new order (voice or tap) ─────────────────────────────────────────── */
 
@@ -295,87 +261,125 @@ export interface OrderSummary {
   id: number; number: string; kind: Order['kind']; status: Order['status']; vendor_name: string | null; usual_vendor_name: string | null;
   created_at: string; sent_at: string | null; received_at: string | null; total_usd_cents: number; total_khr_riel: number;
   line_count: number; items_summary: string | null; created_by_name: string | null; created_by_role: string | null;
-  vendor_id?: string | null;
+  vendor_id?: string | null; payment_status?: string | null; paid_with?: string | null;
+  lines?: Array<{ name: string; quantity: number | null; unit: string | null }>;
 }
 
 /**
- * The supplier's own link to this order (they tick, change amounts, add the invoice). We do not post to
- * Telegram groups ourselves yet: copy it, or share it and pick the supplier's group in Telegram.
+ * Copies while the tap is still "fresh": iPhones refuse to copy after waiting for the server,
+ * so the text is handed over as a promise. Falls back to copying when it arrives.
  */
-function SupplierLink({ o, onChanged }: { o: OrderSummary; onChanged: () => void }) {
-  const [url, setUrl] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const make = () => {
-    setBusy(true);
-    api.post(`/purchasing/orders/${o.id}/vendor-link`)
-      .then(({ data }) => {
-        const full = `${window.location.origin}${data.path}`;
-        setUrl(full);
-        navigator.clipboard?.writeText(full).then(() => setCopied(true)).catch(() => undefined);
-      })
-      .catch((error) => toast.error(errorText(error, 'Could not make the link')))
-      .finally(() => setBusy(false));
-  };
-  if (!url) return <Btn className="w-full" disabled={busy} onClick={make}>Supplier link (to copy into their group)</Btn>;
-  const message = `${o.vendor_name ?? 'Order'} #${o.number}: please tick what you can bring and add your invoice`;
-  return (
-    <Card tone="green" className="space-y-2">
-      <p className="break-all text-xs">{url}</p>
-      <div className="grid grid-cols-2 gap-2">
-        <Btn onClick={() => { navigator.clipboard?.writeText(url).then(() => setCopied(true)).catch(() => undefined); }}>{copied ? 'Copied' : 'Copy link'}</Btn>
-        <Btn tone="blue" onClick={() => window.open(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(message)}`, '_blank', 'noopener')}>Share to Telegram</Btn>
-      </div>
-      <p className="text-xs text-neutral-600">Paste it in the supplier’s Telegram group (or tap Share and pick the group). It works for 7 days; a new link replaces the old one.</p>
-      <Btn tone="ghost" className="w-full" onClick={() => { setUrl(null); onChanged(); }}>Done</Btn>
-    </Card>
-  );
+async function copyWhenReady(text: Promise<string>): Promise<boolean> {
+  try {
+    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((t) => new Blob([t], { type: 'text/plain' })) })]);
+      return true;
+    }
+  } catch { /* try the plain way */ }
+  try { await navigator.clipboard.writeText(await text); return true; } catch { return false; }
 }
 
-type Tab = 'ordered' | 'received' | 'drafts';
+/** What the supplier gets in their Telegram group: the items, then their link (tick, change, add invoice). */
+function supplierText(o: OrderSummary, link: string): string {
+  return [
+    `BackStreet order #${o.number}`,
+    ...(o.lines ?? []).map((l) => `- ${l.name} ${qtyText(l.quantity, l.unit)}`.trimEnd()),
+    '',
+    `Tick what you bring + invoice: ${link}`,
+  ].join('\n');
+}
 
+type Tab = 'draft' | 'sent' | 'received' | 'history';
+const vendorTitle = (o: OrderSummary) =>
+  o.kind === 'market' ? 'Market' : o.kind === 'other' ? (o.items_summary ?? 'Other') : o.vendor_name ?? o.usual_vendor_name ?? 'No vendor yet';
+
+/** One order: the vendor big, then its items, then one or two buttons. */
 export function OrderCard({ o, me, onReceive, onEdit, onChanged }: { o: OrderSummary; me: Me; onReceive: (id: number) => void; onEdit: (id: number) => void; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
-  const vendorLine = o.vendor_name ? `#${o.number} · ${o.vendor_name}` : o.usual_vendor_name ? `#${o.number} · usually ${o.usual_vendor_name}` : `#${o.number} · no vendor yet, add it when it arrives`;
-  const open = o.status === 'ordered' || o.status === 'confirmed';
-  const act = async (fn: () => Promise<unknown>) => {
+  const [copied, setCopied] = useState(false);
+  const [shown, setShown] = useState<string | null>(null);
+  const sent = o.status === 'ordered' || o.status === 'confirmed';
+  const canLink = Boolean(o.vendor_id) && o.kind === 'order' && me.can_order;
+  const lang = me.lang;
+
+  /** Draft: mark it sent. Both: copy the items + the supplier's link, to paste in their Telegram group. */
+  const copy = (markSent: boolean) => {
     setBusy(true);
-    try { await fn(); onChanged(); } catch (error) { toast.error(errorText(error, 'Did not work. Try again.')); } finally { setBusy(false); }
+    const text = (async () => {
+      if (markSent) await api.post(`/purchasing/orders/${o.id}/ordered`, {});
+      const { data } = await api.post(`/purchasing/orders/${o.id}/vendor-link`);
+      return supplierText(o, `${window.location.origin}${data.path}`);
+    })();
+    void copyWhenReady(text).then(async (ok) => {
+      if (ok) { setCopied(true); toast.success(tr(lang, 'បានចម្លង · បិទភ្ជាប់ក្នុង Telegram', 'Copied. Paste it in their Telegram group.')); }
+      else { try { setShown(await text); } catch { /* error shown below */ } }
+    });
+    text.catch((error) => toast.error(errorText(error, 'Did not work. Try again.')))
+      .finally(() => { setBusy(false); if (markSent) onChanged(); });
   };
+  const markSent = () => {
+    setBusy(true);
+    api.post(`/purchasing/orders/${o.id}/ordered`, {}).then(onChanged)
+      .catch((error) => toast.error(errorText(error, 'Did not work. Try again.'))).finally(() => setBusy(false));
+  };
+
+  const when = o.status === 'received' ? o.received_at : sent ? o.sent_at ?? o.created_at : o.created_at;
+  const lines = o.lines ?? [];
   return (
-    <Card className="space-y-2">
-      <div className="flex items-start justify-between gap-2">
-        <p className="font-bold">{o.kind === 'order' ? whoText(o.created_by_name, o.created_by_role) : `${o.kind === 'market' ? 'Market' : 'Other'} · ${o.created_by_name ?? ''}`}</p>
-        <StatusPill status={o.status} />
+    <Card className="space-y-3">
+      <div>
+        <div className="flex items-start justify-between gap-2">
+          <p className="min-w-0 text-xl font-bold leading-tight">{vendorTitle(o)}</p>
+          {o.status === 'confirmed' && <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-800">{tr(lang, 'បានបញ្ជាក់', 'Supplier OK')}</span>}
+          {o.status === 'cancelled' && <span className="shrink-0 rounded-full bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-800">{tr(lang, 'បោះបង់', 'Cancelled')}</span>}
+        </div>
+        <p className="text-xs text-neutral-500">#{o.number}{when ? ` · ${timeText(when)}` : ''}{o.created_by_name ? ` · ${o.created_by_name}` : ''}</p>
       </div>
-      <p className="text-sm text-neutral-700">{o.items_summary}{o.status === 'draft' ? ' · not saved yet' : ''}</p>
-      <div className="flex items-center justify-between gap-2">
-        <p className="truncate text-xs text-neutral-500">{o.status === 'received' ? `#${o.number} · ${o.vendor_name ?? ''} · ${totalsText(o.total_usd_cents, o.total_khr_riel)}` : vendorLine}</p>
-        {open && me.can_receive && <button type="button" onClick={() => onReceive(o.id)} className="shrink-0 text-sm font-bold text-blue-700 underline">Receive ›</button>}
-      </div>
-      {open && !o.sent_at && me.can_order && (
-        <>
-          <div className="grid grid-cols-2 gap-2">
-            <Btn tone="blue" disabled={busy} onClick={() => void act(() => sendOrder(o.id, 'telegram'))}>Send on Telegram</Btn>
-            <Btn disabled={busy} onClick={() => void act(() => sendOrder(o.id, 'sms'))}>Send by SMS</Btn>
-          </div>
-          <p className="text-xs text-neutral-500">Opens your Telegram or SMS app with the order typed in.</p>
-        </>
+
+      {lines.length > 0 && (
+        <ul className="divide-y rounded-xl border">
+          {lines.map((l, i) => (
+            <li key={i} className="flex items-center justify-between gap-3 px-3 py-2 text-base">
+              <span className="min-w-0">{l.name}</span>
+              <span className="shrink-0 font-bold">{qtyText(l.quantity, l.unit)}</span>
+            </li>
+          ))}
+        </ul>
       )}
-      {open && o.sent_at && <p className="text-xs text-neutral-500">Sent {timeText(o.sent_at)}</p>}
-      {(open || o.status === 'draft') && o.vendor_id && me.can_order && <SupplierLink o={o} onChanged={onChanged} />}
+
+      {o.status === 'received' && (
+        <p className="flex justify-between text-base font-semibold">
+          <span>{totalsText(o.total_usd_cents, o.total_khr_riel)}</span>
+          <span className={o.payment_status === 'unpaid' ? 'text-amber-700' : 'text-emerald-700'}>{o.payment_status === 'unpaid' ? tr(lang, 'មិនទាន់បង់', 'Not paid') : tr(lang, 'បានបង់', 'Paid')}</span>
+        </p>
+      )}
+
       {o.status === 'draft' && me.can_order && (
         <div className="grid grid-cols-2 gap-2">
-          <Btn disabled={busy} onClick={() => onEdit(o.id)}>Edit</Btn>
-          <Btn tone="black" disabled={busy} onClick={() => void act(() => api.post(`/purchasing/orders/${o.id}/ordered`, {}))}>Save order</Btn>
+          <Btn disabled={busy} onClick={() => onEdit(o.id)}>{tr(lang, 'កែ', 'Edit')}</Btn>
+          {canLink
+            ? <Btn tone="black" disabled={busy} onClick={() => copy(true)}>{tr(lang, 'ផ្ញើ · ចម្លង', 'Send · Copy')}</Btn>
+            : <Btn tone="black" disabled={busy} onClick={markSent}>{tr(lang, 'ផ្ញើ', 'Send')}</Btn>}
         </div>
+      )}
+      {sent && (
+        <div className={`grid gap-2 ${canLink && me.can_receive ? 'grid-cols-2' : 'grid-cols-1'}`}>
+          {canLink && <Btn tone="blue" disabled={busy} onClick={() => copy(false)}>{copied ? tr(lang, 'បានចម្លង ✓', 'Copied ✓') : tr(lang, 'ចម្លង', 'Copy')}</Btn>}
+          {me.can_receive && <Btn tone="green" disabled={busy} onClick={() => onReceive(o.id)}>{tr(lang, 'ទទួល', 'Receive')}</Btn>}
+        </div>
+      )}
+      {shown && (
+        <textarea readOnly value={shown} rows={6} onFocus={(e) => e.currentTarget.select()} className="w-full rounded-xl border p-2 text-sm" />
       )}
     </Card>
   );
 }
 
+const DAY_MS = 86_400_000;
+const ageDays = (at: string | null) => (at ? (Date.now() - new Date(`${at.replace(' ', 'T')}${at.endsWith('Z') ? '' : 'Z'}`).getTime()) / DAY_MS : Infinity);
+
 export function OrdersScreen({ me, onNew, onReceive, onEdit, onBack }: { me: Me; onNew: () => void; onReceive: (id: number) => void; onEdit: (id: number) => void; onBack: () => void }) {
-  const [tab, setTab] = useState<Tab>('ordered');
+  const [tab, setTab] = useState<Tab>('sent');
   const [orders, setOrders] = useState<OrderSummary[] | null>(null);
   const load = useCallback(() => {
     api.get('/purchasing/orders', { params: { limit: 200 } })
@@ -384,27 +388,33 @@ export function OrdersScreen({ me, onNew, onReceive, onEdit, onBack }: { me: Me;
   }, []);
   useEffect(() => { load(); }, [load]);
 
+  const lang = me.lang;
   const list = orders ?? [];
+  // Received this week; anything older (or cancelled) is History.
   const groups: Record<Tab, OrderSummary[]> = {
-    ordered: list.filter((o) => o.status === 'ordered' || o.status === 'confirmed'),
-    received: list.filter((o) => o.status === 'received'),
-    drafts: list.filter((o) => o.status === 'draft'),
+    draft: list.filter((o) => o.status === 'draft'),
+    sent: list.filter((o) => o.status === 'ordered' || o.status === 'confirmed'),
+    received: list.filter((o) => o.status === 'received' && ageDays(o.received_at) <= 7),
+    history: list.filter((o) => o.status === 'cancelled' || (o.status === 'received' && ageDays(o.received_at) > 7)),
   };
-  const tabs: Array<{ value: Tab; label: string }> = [
-    { value: 'ordered', label: `Ordered · ${groups.ordered.length}` },
-    { value: 'received', label: 'Received' },
-    { value: 'drafts', label: `Drafts · ${groups.drafts.length}` },
+  const tabs: Array<{ value: Tab; label: string; count?: number }> = [
+    { value: 'draft', label: tr(lang, 'មិនទាន់ផ្ញើ', 'Not sent'), count: groups.draft.length },
+    { value: 'sent', label: tr(lang, 'បានផ្ញើ', 'Sent'), count: groups.sent.length },
+    { value: 'received', label: tr(lang, 'បានទទួល', 'Received') },
+    { value: 'history', label: tr(lang, 'ប្រវត្តិ', 'History') },
   ];
   return (
-    <Phone title="Purchasing" onBack={onBack} right={me.can_order ? <Btn tone="black" className="min-h-10 text-sm" onClick={onNew}>+ New order</Btn> : undefined}>
-      <div className="flex gap-2">
+    <Phone title={tr(lang, 'ការបញ្ជាទិញ', 'Orders')} onBack={onBack} right={me.can_order ? <Btn tone="black" className="min-h-10 text-sm" onClick={onNew}>+ {tr(lang, 'ថ្មី', 'New')}</Btn> : undefined}>
+      <div className="grid grid-cols-4 gap-1 rounded-2xl bg-neutral-200 p-1">
         {tabs.map((t) => (
           <button key={t.value} type="button" onClick={() => setTab(t.value)}
-            className={`min-h-10 rounded-full px-4 text-sm font-semibold ${tab === t.value ? 'bg-neutral-900 text-white' : 'border bg-white'}`}>{t.label}</button>
+            className={`min-h-11 rounded-xl px-1 text-sm font-semibold ${tab === t.value ? 'bg-white shadow-sm' : 'text-neutral-600'}`}>
+            {t.label}{t.count ? <span className="ms-1 rounded-full bg-neutral-900 px-1.5 text-xs text-white">{t.count}</span> : null}
+          </button>
         ))}
       </div>
-      {orders === null && <p className="text-neutral-500">Loading…</p>}
-      {orders !== null && groups[tab].length === 0 && <p className="text-sm text-neutral-500">Nothing here.</p>}
+      {orders === null && <p className="text-neutral-500">…</p>}
+      {orders !== null && groups[tab].length === 0 && <p className="p-2 text-center text-neutral-500">{tr(lang, 'គ្មាន', 'Nothing here')}</p>}
       {groups[tab].map((o) => <OrderCard key={o.id} o={o} me={me} onReceive={onReceive} onEdit={onEdit} onChanged={load} />)}
     </Phone>
   );
@@ -454,7 +464,8 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
         const counted = data.door && l.door_quantity !== null && l.door_quantity !== undefined ? Number(l.door_quantity) : null;
         return {
           lineId: l.id, name: l.description, ordered: Number(l.quantity ?? 0), unit: l.unit ?? l.base_unit ?? 'each',
-          got: String(counted ?? l.quantity ?? ''), delivered: counted === null ? true : counted > 0, changed: counted !== null && counted !== Number(l.quantity ?? 0), price: emptyMoney(),
+          // Nothing is ticked until someone checks it arrived (the door count ticks what it counted).
+          got: String(counted ?? l.quantity ?? ''), delivered: counted !== null && counted > 0, changed: counted !== null && counted !== Number(l.quantity ?? 0), price: emptyMoney(),
         };
       }));
     }).catch((error) => toast.error(errorText(error, 'Could not load the order')));
@@ -545,36 +556,29 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
       <InvoiceList orderId={order.id} invoices={invoices} number={order.vendor_invoice_number} />
       <Label>What arrived?</Label>
       {door && <p className="px-1 text-sm font-semibold text-emerald-800">Counted at the door by {door.by_name ?? 'the kitchen'} at {timeText(door.checked_at)}. Check and change if needed.</p>}
+      {lines.length > 1 && lines.some((l) => !l.delivered) && (
+        <button type="button" className="px-1 text-left text-sm font-semibold text-emerald-800 underline" onClick={() => setLines(lines.map((l) => (l.delivered ? l : { ...l, delivered: true, got: String(l.ordered) })))}>Tick all</button>
+      )}
       {lines.map((l) => {
         const got = Number(l.got) || 0;
         const short = l.delivered && got < l.ordered ? Math.round((l.ordered - got) * 1000) / 1000 : 0;
+        const tick = () => upd(l.lineId, l.delivered ? { delivered: false, changed: false } : { delivered: true, got: l.got || String(l.ordered) });
         return (
           <div key={l.lineId} className="space-y-1">
-            <Card className="flex items-center gap-2">
-              <div className="min-w-0 flex-1">
-                <p className={`font-semibold ${l.delivered ? '' : 'text-neutral-400'}`}>{l.name}</p>
+            <Card className={`flex items-center gap-2 ${l.delivered ? '' : 'bg-neutral-50'}`}>
+              <button type="button" onClick={tick} className="min-w-0 flex-1 text-left">
+                <p className={`text-lg font-semibold ${l.delivered ? '' : 'text-neutral-500'}`}>{l.name}</p>
                 <p className="text-xs text-neutral-500">Ordered {qtyText(l.ordered, l.unit)}</p>
-              </div>
-              {!l.delivered ? (
-                <button type="button" onClick={() => upd(l.lineId, { delivered: true, got: String(l.ordered) })} className="text-sm font-bold text-rose-700">Not delivered</button>
-              ) : l.changed ? (
-                <Stepper value={l.got} unit={l.unit} onChange={(v) => upd(l.lineId, { got: v })} />
-              ) : (
-                <>
-                  <button type="button" onClick={() => upd(l.lineId, { changed: true })} className="text-base font-bold">{qtyText(l.got, l.unit)}</button>
-                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-600 text-white"><Check className="size-5" /></span>
-                </>
-              )}
+              </button>
+              {l.delivered && (l.changed
+                ? <Stepper value={l.got} unit={l.unit} onChange={(v) => upd(l.lineId, { got: v })} />
+                : <button type="button" onClick={() => upd(l.lineId, { changed: true })} className="rounded-lg border px-2 py-1 text-base font-bold">{qtyText(l.got, l.unit)}</button>)}
+              <button type="button" aria-label={l.delivered ? 'Untick' : 'Tick: it arrived'} aria-pressed={l.delivered} onClick={tick}
+                className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border-2 ${l.delivered ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-neutral-400 bg-white'}`}>
+                {l.delivered && <Check className="size-6" />}
+              </button>
             </Card>
-            {l.delivered && (
-              <div className="flex justify-between px-1 text-xs">
-                {short > 0 ? <span className="font-semibold text-orange-700">Short {short}{l.unit === 'each' ? '' : ` ${l.unit}`} — will show on the order</span> : <span />}
-                <span className="flex gap-3">
-                  {!l.changed && <button type="button" className="underline" onClick={() => upd(l.lineId, { changed: true })}>Different amount</button>}
-                  <button type="button" className="text-rose-700 underline" onClick={() => upd(l.lineId, { delivered: false })}>Not delivered</button>
-                </span>
-              </div>
-            )}
+            {short > 0 && <p className="px-1 text-xs font-semibold text-orange-700">Short {short}{l.unit === 'each' ? '' : ` ${l.unit}`}</p>}
           </div>
         );
       })}
