@@ -12,7 +12,6 @@ import api from '@/lib/api';
 import { Btn, Card, ItemSearch, Label, Phone, VendorPicker, bigName, errorText, smallName, timeText, tr, type Item, type Lang, type Me, type Vendor } from './common';
 import { MicCard, heardName, useHeard } from './Voice';
 import { PhotoThumb } from './ItemPhoto';
-import { Arriving, DoorCheck, type ArrivingOrder } from './Door';
 import { Count, OnHand } from './Count';
 import { OrderCard, type OrderSummary } from './Orders';
 
@@ -150,8 +149,6 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   const [data, setData] = useState<AreaListData | null>(null);
   const [needsArea, setNeedsArea] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [door, setDoor] = useState<ArrivingOrder | null>(null);
-  const [doorKey, setDoorKey] = useState(0);
   const [barTab, setBarTab] = useState<'list' | 'onhand' | 'count'>('list');
   const voice = useHeard(true, [], { ai: Boolean(me.ai) });
 
@@ -164,7 +161,6 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
 
   const lang = me.lang;
   if (needsArea) return <AreaPick onPicked={load} right={right} lang={lang} />;
-  if (door) return <DoorCheck order={door} right={right} lang={lang} onBack={() => setDoor(null)} onDone={() => { setDoor(null); setDoorKey((k) => k + 1); }} />;
   if (!data) return <Phone title={lang === 'en' ? 'AI list' : 'ត្រូវទិញ'} onBack={onBack}><p className="text-neutral-500">…</p></Phone>;
 
   const change = (line: ListLine, quantity: number) => {
@@ -227,13 +223,11 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   }
   const byVendor = [...groupsMap.entries()].map(([name, lines]) => ({ name, lines }));
   return (
-    <Phone title={lang === 'en' ? 'AI list' : 'ត្រូវទិញ'} sub={`${me.name ? `${me.name} · ` : ''}${lang === 'en' ? AREA[data.area].en : `${AREA[data.area].km} · ${AREA[data.area].en}`} · by ${cutoffText(data.cutoff)}`} onBack={onBack}
-      right={<div className="flex items-center gap-2"><span className="text-xs leading-tight text-neutral-500">{sinceText(lang, data.since)}</span>{right}</div>}
+    <Phone title={tr(lang, 'បញ្ជី AI', 'AI list')} sub={`${lang === 'en' ? AREA[data.area].en : AREA[data.area].km} · ${sinceText(lang, data.since)}`} onBack={onBack} right={right}
       footer={data.done_at
-        ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-50 text-base font-semibold text-emerald-800"><Check className="size-5" /> {tr(lang, 'រួចរាល់', 'Done')} {timeText(data.done_at)}</div>
-        : <Btn tone="black" className="w-full text-lg" onClick={done}>{tr(lang, 'រួចរាល់', 'Done')}</Btn>}>
+        ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-50 text-base font-semibold text-emerald-800"><Check className="size-5" /> {tr(lang, 'បានផ្ញើទៅអ្នកគ្រប់គ្រង', 'Sent to the manager')} {timeText(data.done_at)}</div>
+        : <Btn tone="black" className="w-full text-lg" onClick={done}>{tr(lang, 'ផ្ញើទៅអ្នកគ្រប់គ្រង', 'Send to the manager')}</Btn>}>
       {barTabs}
-      <Arriving key={doorKey} onOpen={setDoor} lang={lang} />
       <div className="rounded-2xl bg-white px-4">
         {open.length === 0 && <p className="py-4 text-neutral-500">{tr(lang, 'មិនមានអ្វីទេ', 'Nothing yet. Tap the mic.')}</p>}
         {byVendor.map((g) => (
@@ -246,7 +240,7 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
         ))}
       </div>
 
-      <MicCard prompt={tr(lang, 'ចុច ហើយនិយាយ', 'tap and say it')} example="“chicken five kilo … eggs sixty”" onText={voice.addText} />
+      <MicCard compact prompt={tr(lang, 'និយាយដើម្បីបន្ថែម', 'Say it to add more')} example="“parsley one kilo”" onText={voice.addText} />
       {which && (
         <Card tone="yellow" className="space-y-2">
           <p className="font-semibold text-amber-900">“{which.parsed.name}” · {tr(lang, 'មួយណា?', 'which one?')}</p>
@@ -268,7 +262,7 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
           <Btn tone="green" className="w-full" disabled={adding} onClick={addHeard}>{tr(lang, 'បញ្ចូល', 'Add to the list')}</Btn>
         </Card>
       )}
-      <ItemSearch placeholder={tr(lang, 'ស្វែងរក', 'or find by name…')} onPick={addItem} />
+      <ItemSearch placeholder={tr(lang, 'ឬស្វែងរកតាមឈ្មោះ', 'or find by name…')} onPick={addItem} />
 
       {sent.length > 0 && (
         <>

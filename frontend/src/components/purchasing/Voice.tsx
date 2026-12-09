@@ -35,7 +35,7 @@ interface Piece { id: number; text: string; on: boolean }
  * Voice capture: each sentence you say (or type) becomes its own line first. Tick, fix or delete lines,
  * then Add sends only the ticked ones on. English or Khmer.
  */
-export function MicCard({ prompt, example, onText, single, onAdded }: { prompt: string; example: string; onText: (text: string) => void; single?: boolean; onAdded?: () => void }) {
+export function MicCard({ prompt, example, onText, single, onAdded, compact }: { prompt: string; example: string; onText: (text: string) => void; single?: boolean; onAdded?: () => void; compact?: boolean }) {
   const [lang, setLang] = useState<Lang>(savedLang);
   const [listening, setListening] = useState(false);
   const [interim, setInterim] = useState('');
@@ -126,8 +126,8 @@ export function MicCard({ prompt, example, onText, single, onAdded }: { prompt: 
         ))}
       </div>
       <button type="button" onClick={toggle} aria-label={listening ? 'Stop listening' : 'Start listening'}
-        className={`mx-auto flex h-24 w-24 items-center justify-center rounded-full text-white shadow-lg ring-8 ${listening ? 'animate-pulse bg-red-600 ring-red-200' : 'bg-red-700 ring-red-100'} ${supported ? '' : 'opacity-60'}`}>
-        {supported ? <Mic className="size-10" /> : <MicOff className="size-10" />}
+        className={`mx-auto flex ${compact ? 'h-16 w-16 ring-4' : 'h-24 w-24 ring-8'} items-center justify-center rounded-full text-white shadow-lg ${listening ? 'animate-pulse bg-red-600 ring-red-200' : 'bg-red-700 ring-red-100'} ${supported ? '' : 'opacity-60'}`}>
+        {supported ? <Mic className={compact ? 'size-7' : 'size-10'} /> : <MicOff className={compact ? 'size-7' : 'size-10'} />}
       </button>
       <div className="text-center">
         <p className="text-base font-bold">{listening ? (lang === 'km' ? 'កំពុងស្តាប់… Listening, tap to stop' : 'Listening… tap to stop') : prompt}</p>
@@ -167,11 +167,11 @@ export function MicCard({ prompt, example, onText, single, onAdded }: { prompt: 
         </div>
       )}
 
-      <div className="flex gap-2">
+      {!compact && <div className="flex gap-2">
         <input value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') addTyped(); }}
           placeholder={lang === 'km' ? 'ឬវាយ: សាច់គោ ២ គីឡូ ៤០០០០' : 'Or type: beef 2 kg 40000'} className="h-12 w-full rounded-xl border bg-white px-3 text-base" />
         <button type="button" onClick={addTyped} className="h-12 shrink-0 rounded-xl bg-neutral-900 px-4 font-semibold text-white">{T('បន្ថែម', 'Add')}</button>
-      </div>
+      </div>}
     </Card>
   );
 }
