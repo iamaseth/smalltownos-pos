@@ -97,9 +97,6 @@ function LineRow({ line, onChange, showArea, onOpen, lang }: { line: ListLine; o
       <p className="line-clamp-1 text-sm text-[#414844]">
         {[small, showArea ? (lang === 'en' ? AREA[line.area].en : AREA[line.area].km) : null, showArea && line.added_by_name ? line.added_by_name : null].filter(Boolean).join(' · ')}
       </p>
-      {line.edited && line.used !== null && (
-        <p className="text-sm font-semibold text-amber-800">{tr(lang, 'ចុងភៅបានប្តូរ · លក់', 'Changed by the kitchen · sales')} {amountText(line.used, line.unit)}</p>
-      )}
       {line.is_new && <p className="text-sm font-semibold text-violet-700">{tr(lang, 'ថ្មី', 'new')}{onOpen ? ` · ${tr(lang, 'ចុចដើម្បីរៀបចំ', 'tap to tidy')}` : ''}</p>}
       {line.sent && <p className="text-sm font-semibold text-[#1B4332]">{tr(lang, 'បានផ្ញើ', 'sent')}</p>}
     </div>
