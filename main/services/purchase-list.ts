@@ -10,12 +10,12 @@
  * - Send makes one draft order per vendor (plus one Market list for the rest), using the orders that
  *   already exist, so the vendor link, receiving and bills work as before. Sent lines are locked.
  */
-import { getDatabase, getSettingValue, localDateInTimezone, now, tenantBusinessDayStartTime, upsertSettings, withTxn } from '../db';
+import { dayBoundsInTimezone, getDatabase, getSettingValue, localDateInTimezone, now, tenantBusinessDayStartTime, upsertSettings, withTxn } from '../db';
 import { resolveRegionalSnapshot } from '../countries';
 import { createSupply, getSupply, type SupplyRecord } from './supplies';
 import { convertQuantity, isSupplyUnit, roundQuantity } from './units';
 import { photoUrl, photoVersions } from './item-photos';
-import { createPurchaseOrder, markOrdered, MARKET_VENDOR_NAME, PurchasingError, rememberWord, suggestFromSales } from './purchasing';
+import { createPurchaseOrder, markOrdered, MARKET_VENDOR_NAME, PurchasingError, rememberWord } from './purchasing';
 import { namesLookAlike, normalizeName } from '../../shared/purchasing';
 
 type Db = ReturnType<typeof getDatabase>;
@@ -88,17 +88,24 @@ export function cutoffTime(): string {
 
 /* ── the day's list ───────────────────────────────────────────────────── */
 
-export function businessToday(db: Db): string {
-  let tz = 'Asia/Phnom_Penh';
+function timezone(): string {
   try {
-    tz = resolveRegionalSnapshot({
+    return resolveRegionalSnapshot({
       country: getSettingValue('country') ?? undefined,
       currency: getSettingValue('currency') ?? undefined,
       timezone: getSettingValue('timezone') ?? undefined,
-    }).timezone || tz;
-  } catch { /* Cambodia */ }
-  const date = localDateInTimezone(new Date(), tz, tenantBusinessDayStartTime(db));
-  return date;
+    }).timezone || 'Asia/Phnom_Penh';
+  } catch { return 'Asia/Phnom_Penh'; }
+}
+
+export function businessToday(db: Db): string {
+  return localDateInTimezone(new Date(), timezone(), tenantBusinessDayStartTime(db));
+}
+
+function addDays(date: string, delta: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + delta);
+  return d.toISOString().slice(0, 10);
 }
 
 const stepOf = (unit: string) => (unit === 'g' || unit === 'ml' ? 100 : unit === 'kg' || unit === 'l' ? 0.5 : 1);
@@ -116,32 +123,147 @@ function areaRow(db: Db, id: number, area: Area) {
     { seeded_at: string | null; done_at: string | null; done_by: string | null };
 }
 
+/* ── which days of sales the list covers (fresh food is bought every 1–3 days) ── */
+
+const DAYS_KEY = 'purchase_list_days';
+const DAY_CHOICES = 7;
+const BAR_MENU = /(beer|drink|spirit|wine|cocktail|liquor|bar\b|coffee|tea\b|juice|shake|soft|water)/i;
+
+function allDays(): Record<string, string[]> {
+  try {
+    const parsed = JSON.parse(getSettingValue(DAYS_KEY) || '{}');
+    return parsed && typeof parsed === 'object' ? parsed as Record<string, string[]> : {};
+  } catch { return {}; }
+}
+
+/** The days this list covers. Yesterday until someone picks other days. */
+export function listDays(date: string, area: Area): string[] {
+  const picked = allDays()[`${date}:${area}`];
+  const ok = Array.isArray(picked) ? picked.filter((d) => typeof d === 'string' && dayChoices(date).includes(d)) : [];
+  return ok.length > 0 ? [...ok].sort().reverse() : [addDays(date, -1)];
+}
+
+/** Today (so far) and the 7 days before it, newest first. */
+export function dayChoices(date: string): string[] {
+  return Array.from({ length: DAY_CHOICES + 1 }, (_, i) => addDays(date, -i));
+}
+
+export interface DishUse { name: string; sold: number }
+interface Usage { used: number; unit: string; bar: boolean; kitchen: boolean; dishes: DishUse[] }
+
 /**
- * First open of the day: what the menu used, from the register's sales (one day's worth). Only things used
- * at least half a step a day (¼ kg, ¼ l, half a piece): a pinch of pepper a day is not bought every morning,
- * and a long list is hard to read. Anything else is added by voice when it runs out.
+ * What the menu used on these days, from the register's sales and the recipes:
+ * per ingredient, the amount (in kg / l / each) and which dishes used it (10 Hamburger, 2 Steak).
  */
-function seed(db: Db, id: number, area: Area, actorUserId: string): void {
-  const suggested = suggestFromSales(db, { days: 7, cover: 1, area }).items
-    .filter((s) => (s.area === area || s.area === 'both') && s.per_day >= stepOf(s.order_unit) / 2);
+export function salesUsage(db: Db, days: string[]): Map<string, Usage> {
+  const tz = timezone();
+  const startTime = tenantBusinessDayStartTime(db);
+  const query = db.prepare(`
+    SELECT ri.supply_id, ri.unit, p.name AS dish, COALESCE(pc.name, c.name, '') AS menu_group,
+      SUM(oi.quantity) AS sold,
+      SUM(oi.quantity * ri.quantity / COALESCE(NULLIF(r.yield_quantity, 0), 1)) AS used
+    FROM order_items oi
+    JOIN orders o ON o.id = oi.order_id
+    JOIN products p ON p.id = oi.product_id
+    LEFT JOIN categories c ON c.id = p.category_id
+    LEFT JOIN categories pc ON pc.id = c.parent_id
+    JOIN recipes r ON r.product_id = oi.product_id
+    JOIN recipe_items ri ON ri.recipe_id = r.id AND ri.supply_id IS NOT NULL
+    WHERE oi.created_at >= ? AND oi.created_at < ?
+      AND oi.voided_at IS NULL AND COALESCE(oi.status, '') <> 'cancelled' AND COALESCE(o.status, '') <> 'cancelled'
+    GROUP BY ri.supply_id, ri.unit, p.id
+  `);
+  const baseOf = db.prepare('SELECT base_unit FROM supplies WHERE id = ? AND deleted_at IS NULL AND is_active = 1');
+  const bases = new Map<string, string | null>();
+  const out = new Map<string, Usage & { dishMap: Map<string, number> }>();
+  for (const day of [...new Set(days)]) {
+    const [start, end] = dayBoundsInTimezone(day, tz, startTime);
+    const rows = query.all(start, end) as Array<{ supply_id: string; unit: string; dish: string; menu_group: string; sold: number; used: number }>;
+    for (const row of rows) {
+      if (!bases.has(row.supply_id)) bases.set(row.supply_id, (baseOf.get(row.supply_id) as { base_unit: string } | undefined)?.base_unit ?? null);
+      const base = bases.get(row.supply_id);
+      if (!base) continue;
+      const unit = orderUnitOf(base);
+      let used: number;
+      try { used = row.unit === unit ? row.used : convertQuantity(row.used, row.unit, unit); } catch { continue; }
+      const u = out.get(row.supply_id) ?? { used: 0, unit, bar: false, kitchen: false, dishes: [], dishMap: new Map<string, number>() };
+      u.used += used;
+      if (BAR_MENU.test(row.menu_group)) u.bar = true; else u.kitchen = true;
+      u.dishMap.set(row.dish, (u.dishMap.get(row.dish) ?? 0) + row.sold);
+      out.set(row.supply_id, u);
+    }
+  }
+  const result = new Map<string, Usage>();
+  for (const [id, u] of out) {
+    const dishes = [...u.dishMap.entries()].map(([name, sold]) => ({ name, sold: Math.round(sold * 100) / 100 })).sort((x, y) => y.sold - x.sold);
+    result.set(id, { used: u.used, unit: u.unit, bar: u.bar, kitchen: u.kitchen, dishes });
+  }
+  return result;
+}
+
+const fitsArea = (u: Usage, area: Area) => (area === 'bar' ? u.bar : u.kitchen);
+
+/**
+ * Fills the list from what the menu used on the chosen days. Only things used at least half a step
+ * (¼ kg, ¼ l, half a piece): a pinch of pepper is not bought every time, and a long list is hard to read.
+ * Anything else is added by voice when it runs out.
+ */
+function seed(db: Db, id: number, date: string, area: Area): void {
+  const usage = salesUsage(db, listDays(date, area));
+  const already = new Set((db.prepare(`
+    SELECT supply_id FROM purchase_list_lines WHERE list_id = ? AND area = ? AND supply_id IS NOT NULL
+      AND (removed_at IS NULL OR updated_by IS NOT NULL)
+  `).all(id, area) as Array<{ supply_id: string }>).map((r) => r.supply_id));
   const at = now();
   const insert = db.prepare(`
     INSERT INTO purchase_list_lines (list_id, area, supply_id, quantity, unit, source, added_by, updated_by, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, 'pos', NULL, NULL, ?, ?)
   `);
-  for (const s of suggested) insert.run(id, area, s.supply_id, s.suggested, s.order_unit, at, at);
+  for (const [supplyId, u] of usage) {
+    if (!fitsArea(u, area) || already.has(supplyId)) continue;
+    const step = u.unit === 'each' ? 1 : 0.5;
+    if (u.used < stepOf(u.unit) / 2) continue;
+    insert.run(id, area, supplyId, Math.max(step, Math.ceil(u.used / step - 1e-9) * step), u.unit, at, at);
+  }
   db.prepare('UPDATE purchase_list_areas SET seeded_at = ? WHERE list_id = ? AND area = ?').run(at, id, area);
+}
+
+/**
+ * The kitchen picks which days to buy for (e.g. Tue + Mon + Sun). Lines the register filled and nobody
+ * changed are worked out again; anything a person typed, changed or added stays as it is.
+ */
+export function setListDays(db: Db, area: Area, days: unknown, actorUserId: string) {
+  const date = businessToday(db);
+  const choices = dayChoices(date);
+  const picked = Array.isArray(days) ? [...new Set(days.filter((d): d is string => typeof d === 'string' && choices.includes(d)))] : [];
+  if (picked.length === 0) throw new PurchasingError(400, 'Choose at least one day');
+  withTxn(() => {
+    const id = listId(db, date);
+    const row = areaRow(db, id, area);
+    if (row.done_at) throw new PurchasingError(409, 'This list is already done');
+    const keep = Object.fromEntries(Object.entries(allDays()).filter(([k]) => k.slice(0, 10) >= addDays(date, -14)));
+    upsertSettings({ [DAYS_KEY]: JSON.stringify({ ...keep, [`${date}:${area}`]: picked }) });
+    const at = now();
+    db.prepare(`
+      UPDATE purchase_list_lines SET removed_at = ?, updated_at = ?
+      WHERE list_id = ? AND area = ? AND source = 'pos' AND updated_by IS NULL AND order_id IS NULL AND removed_at IS NULL
+    `).run(at, at, id, area);
+    seed(db, id, date, area);
+  });
   void actorUserId;
+  return areaList(db, area, actorUserId);
 }
 
 export interface ListLine {
   id: number; area: Area; supply_id: string | null; name: string; name_km: string | null; said: string | null; is_new: boolean;
   quantity: number; unit: string; step: number; source: 'pos' | 'staff'; photo: string | null; sent: boolean;
+  /** From the register on the list's days: how much the menu used, and which dishes (10 Hamburger, 2 Steak). */
+  used: number | null; used_by: DishUse[];
   added_by_name: string | null; vendor_key: string; vendor_name: string; vendor_choice: string | null; usual_vendor_name: string | null;
 }
 
 
-function readLines(db: Db, id: number, area: Area | null): ListLine[] {
+function readLines(db: Db, id: number, area: Area | null, usage: Partial<Record<Area, Map<string, Usage>>> = {}): ListLine[] {
   const rows = db.prepare(`
     SELECT l.*, s.name, s.name_km, s.vendor_id AS usual_vendor_id, v.name AS usual_vendor_name,
       cv.name AS chosen_vendor_name, u.name AS added_by_name
@@ -166,6 +288,7 @@ function readLines(db: Db, id: number, area: Area | null): ListLine[] {
     else if (!usualIsMarket) { vendorKey = usualId as string; vendorName = usualName as string; }
     else { vendorKey = MARKET; vendorName = MARKET_VENDOR_NAME; }
     const unit = String(r.unit);
+    const use = supplyId ? usage[r.area as Area]?.get(supplyId) : undefined;
     return {
       id: Number(r.id), area: r.area as Area, supply_id: supplyId,
       name: (r.name as string | null) ?? String(r.said ?? ''), name_km: (r.name_km as string | null) ?? null,
@@ -174,6 +297,7 @@ function readLines(db: Db, id: number, area: Area | null): ListLine[] {
       photo: supplyId ? photoUrl('supply', supplyId, photos.get(supplyId)) : null,
       sent: r.order_id !== null && r.order_id !== undefined,
       added_by_name: (r.added_by_name as string | null) ?? null,
+      used: use ? Math.round(use.used * 100) / 100 : null, used_by: use?.dishes ?? [],
       vendor_key: vendorKey, vendor_name: vendorName, vendor_choice: choice, usual_vendor_name: usualIsMarket ? null : usualName,
     };
   });
@@ -186,12 +310,18 @@ export function areaList(db: Db, area: unknown, actorUserId: string) {
   const id = withTxn(() => {
     const listIdValue = listId(db, date);
     const row = areaRow(db, listIdValue, area);
-    if (!row.seeded_at) seed(db, listIdValue, area, actorUserId);
+    if (!row.seeded_at) seed(db, listIdValue, date, area);
     return listIdValue;
   });
+  void actorUserId;
   const row = areaRow(db, id, area);
   const doneBy = row.done_by ? (db.prepare('SELECT name FROM users WHERE id = ?').get(row.done_by) as { name: string } | undefined)?.name ?? null : null;
-  return { date, area, cutoff: cutoffTime(), done_at: row.done_at, done_by_name: doneBy, lines: readLines(db, id, area) };
+  const days = listDays(date, area);
+  return {
+    date, area, cutoff: cutoffTime(), done_at: row.done_at, done_by_name: doneBy,
+    days, day_choices: dayChoices(date),
+    lines: readLines(db, id, area, { [area]: salesUsage(db, days) }),
+  };
 }
 
 function loadLine(db: Db, lineId: unknown) {
@@ -309,9 +439,9 @@ export function managerList(db: Db) {
       SELECT a.seeded_at, a.done_at, u.name AS done_by_name FROM purchase_list_areas a LEFT JOIN users u ON u.id = a.done_by
       WHERE a.list_id = ? AND a.area = ?
     `).get(id, area) as { seeded_at: string | null; done_at: string | null; done_by_name: string | null } | undefined;
-    return { area, opened: Boolean(row?.seeded_at), done_at: row?.done_at ?? null, done_by_name: row?.done_by_name ?? null };
+    return { area, days: listDays(date, area), opened: Boolean(row?.seeded_at), done_at: row?.done_at ?? null, done_by_name: row?.done_by_name ?? null };
   });
-  const lines = readLines(db, id, null);
+  const lines = readLines(db, id, null, { kitchen: salesUsage(db, listDays(date, 'kitchen')), bar: salesUsage(db, listDays(date, 'bar')) });
   const toSend = lines.filter((l) => !l.sent);
   const groups = new Map<string, { key: string; name: string; lines: ListLine[] }>();
   for (const line of toSend) {

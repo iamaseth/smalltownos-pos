@@ -62,6 +62,8 @@ async function main(): Promise<void> {
   db.prepare(`INSERT INTO products (id, category_id, name, price, is_active, sort_order) VALUES ('p-fries', NULL, 'Fries', 2, 1, 3)`).run();
   db.prepare(`INSERT INTO recipes (id, product_id, yield_quantity, is_active) VALUES ('r-fries', 'p-fries', 1, 1)`).run();
   db.prepare(`INSERT INTO recipe_items (id, recipe_id, supply_id, quantity, unit) VALUES ('ri-4', 'r-fries', ?, 2, 'g')`).run(salt.id);
+  // Yesterday (the list's days until someone picks others), and more sales three days ago.
+  sell('p-burger', 5, '-1 days'); sell('p-angkor', 10, '-1 days'); sell('p-fries', 10, '-1 days');
   sell('p-burger', 35, '-3 days'); sell('p-angkor', 70, '-3 days'); sell('p-fries', 70, '-3 days');
 
   const app = createApp({ '/api/purchasing': purchasingRoutes });
@@ -86,7 +88,9 @@ async function main(): Promise<void> {
     let k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
     const kBeef = k.lines.find((l: any) => l.supply_id === beef.id);
     const kEggs = k.lines.find((l: any) => l.supply_id === eggs.id);
-    // 35 burgers × 150 g in 7 days = 0.75 kg a day → 1 kg (half-kilo steps); 5 eggs a day
+    // Yesterday: 5 burgers × 150 g = 0.75 kg → 1 kg (half-kilo steps); 5 eggs
+    assertOrThrow(kBeef && kBeef.used === 0.75 && kBeef.used_by.length === 1 && kBeef.used_by[0].name === 'Burger' && kBeef.used_by[0].sold === 5, 'beef shows what used it: 5 Burger, 0.75 kg');
+    assertOrThrow(Array.isArray(k.days) && k.days.length === 1 && k.day_choices.length === 8 && k.days[0] === k.day_choices[1], 'the list covers yesterday until other days are picked; today + 7 days to choose from');
     assertOrThrow(kBeef && kBeef.quantity === 1 && kBeef.unit === 'kg' && kBeef.source === 'pos' && kBeef.step === 0.5 && kBeef.name_km === 'សាច់គោ', 'beef 1 kg from sales, Khmer name, half-kilo steps');
     assertOrThrow(kEggs && kEggs.quantity === 5 && kEggs.unit === 'each', 'eggs 5 from sales');
     assertOrThrow(!k.lines.some((l: any) => l.supply_id === beer.id), 'beer is not on the kitchen list');
@@ -118,11 +122,27 @@ async function main(): Promise<void> {
     assertEqualOrThrow(count(db, 'SELECT COUNT(*) AS n FROM supplies'), suppliesBefore, 'no ingredient is created by the kitchen');
     assertEqualOrThrow((await api(baseUrl, '/api/purchasing/list/lines', { method: 'POST', headers: K, body: { lines: [{ said: '   ' }] } })).status, 400, 'empty words refused');
 
+    console.log('\n─── which days to buy for ───');
+    const barList = (await api(baseUrl, '/api/purchasing/list', { headers: B })).data;
+    const threeAgo = barList.day_choices[3];
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing/list/days', { method: 'POST', headers: B, body: { days: [] } })).status, 400, 'at least one day');
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing/list/days', { method: 'POST', headers: B, body: { days: ['2020-01-01'] } })).status, 400, 'only today and the last 7 days');
+    const barDays = (await api(baseUrl, '/api/purchasing/list/days', { method: 'POST', headers: B, body: { days: [barList.day_choices[1], threeAgo] } })).data;
+    const angkor = barDays.lines.find((l: any) => l.supply_id === beer.id);
+    assertOrThrow(angkor && angkor.quantity === 80 && angkor.used_by[0].sold === 80 && barDays.days.length === 2, 'yesterday + 3 days ago: Angkor 80 (80 sold)');
+    assertOrThrow(barDays.lines.find((l: any) => l.supply_id === eggs.id)?.quantity === 12, 'a line a person added stays as it is');
+    const kDays = (await api(baseUrl, '/api/purchasing/list/days', { method: 'POST', headers: K, body: { days: [k.day_choices[1], k.day_choices[3]] } })).data;
+    assertOrThrow(kDays.lines.find((l: any) => l.supply_id === beef.id).quantity === 2 && kDays.lines.find((l: any) => l.supply_id === beef.id).used === 6, 'beef changed by the kitchen stays 2 kg; shows 6 kg used (40 Burger)');
+    assertEqualOrThrow(kDays.lines.filter((l: any) => l.supply_id === beef.id).length, 1, 'still one beef line');
+    assertOrThrow(!kDays.lines.some((l: any) => l.supply_id === salt.id), 'salt (160 g over two days) still too little to fill in');
+
     console.log('\n─── done ───');
     await api(baseUrl, '/api/purchasing/list/done', { method: 'POST', headers: K, body: {} });
     let all = (await api(baseUrl, '/api/purchasing/list/all', { headers: M })).data;
     assertOrThrow(all.areas.find((a: any) => a.area === 'kitchen').done_by_name === 'srv-kitchen', 'manager sees the kitchen is done, and by whom');
     assertOrThrow(all.areas.find((a: any) => a.area === 'bar').done_at === null, 'bar not done yet');
+    assertEqualOrThrow(all.areas.find((a: any) => a.area === 'bar').days.length, 2, 'manager sees which days each list covers');
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing/list/days', { method: 'POST', headers: K, body: { days: [k.day_choices[1]] } })).status, 409, 'days cannot change after Done');
 
     console.log('\n─── manager: tidy, move, send ───');
     db.prepare(`INSERT INTO vendors (id, name, is_active, created_at, updated_at) VALUES ('v-meat', 'Sok Meat', 1, ?, ?), ('v-eggs', 'Egg Farm', 1, ?, ?)`).run(now(), now(), now(), now());
