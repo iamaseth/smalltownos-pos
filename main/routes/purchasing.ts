@@ -9,7 +9,7 @@ import { PurchasingPhoneError, CODE_MINUTES as PHONE_CODE_MINUTES, allowedPeople
 import { arrivingOrders, doorCheck, doorPaymentOf, invoicePhoto, invoicesOf, payAtDoor } from '../services/purchase-delivery';
 import { langOf, setLangOf } from '../services/purchase-list';
 import { onHand, saveCounts, spotCheck } from '../services/purchase-count';
-import { addLines, areaList, areaOf, isArea, managerList, markDone, moveLine, resolveLine, sendList, setAreaOf, setLineQuantity, type Area } from '../services/purchase-list';
+import { addLines, areaList, areaOf, isArea, managerList, markDone, moveLine, resolveLine, returnMissingToList, sendList, setAreaOf, setLineQuantity, type Area } from '../services/purchase-list';
 import {
   PurchasingError,
   addVendorItems,
@@ -144,11 +144,17 @@ router.post('/orders/:id/ordered', requirePermission('purchasing.order'), handle
 }));
 
 router.post('/orders/:id/cancel', requirePermission('purchasing.order'), handle((req, res) => {
-  res.json({ order: cancelPurchaseOrder(getDatabase(), orderId(req.params.id), userId(req)) });
+  const id = orderId(req.params.id);
+  const order = cancelPurchaseOrder(getDatabase(), id, userId(req));
+  res.json({ order, back_on_list: returnMissingToList(getDatabase(), id, userId(req)) });
 }));
 
 router.post('/orders/:id/receive', requirePermission('purchasing.receive'), handle((req, res) => {
-  res.json({ order: receivePurchaseOrder(getDatabase(), orderId(req.params.id), req.body || {}, till(req), userId(req)) });
+  const id = orderId(req.params.id);
+  const order = receivePurchaseOrder(getDatabase(), id, req.body || {}, till(req), userId(req));
+  // Short or not delivered: back on the next list (kitchen or bar), so nobody has to remember it.
+  const back = returnMissingToList(getDatabase(), id, userId(req));
+  res.json({ order, back_on_list: back });
 }));
 
 router.post('/orders/:id/pay', requirePermission('purchasing.receive'), handle((req, res) => {
