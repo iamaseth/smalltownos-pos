@@ -140,6 +140,11 @@ function cuts(): Partial<Record<Area, string>> {
 export function salesWindow(db: Db, area: Area): { from: string; to: string; first: boolean } {
   const cut = cuts()[area];
   if (cut) return { from: cut, to: now(), first: false };
+  // Sent before the starting point was kept: start from the last time this area's list was sent.
+  const lastSent = (db.prepare(`
+    SELECT MAX(o.created_at) AS at FROM purchase_list_lines l JOIN purchase_orders o ON o.id = l.order_id WHERE l.area = ?
+  `).get(area) as { at: string | null } | undefined)?.at;
+  if (lastSent) return { from: lastSent, to: now(), first: false };
   const [from] = dayBoundsInTimezone(addDays(businessToday(db), -1), timezone(), tenantBusinessDayStartTime(db));
   return { from, to: now(), first: true };
 }
@@ -205,11 +210,14 @@ const fitsArea = (u: Usage, area: Area) => (area === 'bar' ? u.bar : u.kitchen);
  * time, and a long list is hard to read. Lines a person typed, changed, added or took off are never touched.
  */
 function refresh(db: Db, id: number, area: Area): void {
-  const usage = salesUsage(db, salesWindow(db, area));
-  const lines = db.prepare(`
-    SELECT id, supply_id, quantity, source, updated_by, removed_at, order_id FROM purchase_list_lines
+  const window = salesWindow(db, area);
+  const usage = salesUsage(db, window);
+  // Only this list's lines count: anything changed or taken off before the last order belongs to the old list.
+  const lines = (db.prepare(`
+    SELECT id, supply_id, quantity, source, updated_by, removed_at, order_id, updated_at FROM purchase_list_lines
     WHERE list_id = ? AND area = ? AND supply_id IS NOT NULL
-  `).all(id, area) as Array<{ id: number; supply_id: string; quantity: number; source: string; updated_by: string | null; removed_at: string | null; order_id: number | null }>;
+  `).all(id, area) as Array<{ id: number; supply_id: string; quantity: number; source: string; updated_by: string | null; removed_at: string | null; order_id: number | null; updated_at: string }>)
+    .filter((l) => l.order_id !== null || !l.removed_at || l.updated_at >= window.from);
   const bySupply = new Map<string, typeof lines>();
   for (const l of lines) bySupply.set(l.supply_id, [...(bySupply.get(l.supply_id) ?? []), l]);
   const at = now();
@@ -296,7 +304,15 @@ export function areaList(db: Db, area: unknown, actorUserId: string) {
   const id = withTxn(() => {
     const listIdValue = listId(db, date);
     const row = areaRow(db, listIdValue, area);
-    if (!row.done_at) refresh(db, listIdValue, area); // after Done the amounts stay as the kitchen left them
+    // Sent to the manager and everything already sent on to the suppliers: the next list starts.
+    if (row.done_at) {
+      const waiting = db.prepare('SELECT 1 FROM purchase_list_lines WHERE list_id = ? AND area = ? AND removed_at IS NULL AND order_id IS NULL LIMIT 1').get(listIdValue, area);
+      if (!waiting) {
+        db.prepare('UPDATE purchase_list_areas SET done_at = NULL, done_by = NULL WHERE list_id = ? AND area = ?').run(listIdValue, area);
+        row.done_at = null;
+      }
+    }
+    if (!row.done_at) refresh(db, listIdValue, area); // while waiting for the manager the amounts stay as the kitchen left them
     return listIdValue;
   });
   void actorUserId;
@@ -535,8 +551,13 @@ export function sendList(db: Db, actorUserId: string) {
     }
     const made: Array<{ id: number; number: string; vendor_name: string; items: number }> = [];
     // The next list counts sales from now on, so nothing is ordered twice and nothing is missed.
-    const sentAreas = new Set(lines.map((l) => l.area));
-    upsertSettings({ [CUT_KEY]: JSON.stringify({ ...cuts(), ...Object.fromEntries([...sentAreas].map((a) => [a, now()])) }) });
+    // The next list starts where this one stopped counting: when the kitchen (or bar) tapped Send to the
+    // manager, else now. Sales after that go on the next list, so nothing is missed or counted twice.
+    // The area's list opens again (not 'sent to the manager' any more) and keeps up with sales.
+    const sentAreas = [...new Set(lines.map((l) => l.area))];
+    const doneAt = (area: Area) => (db.prepare('SELECT done_at FROM purchase_list_areas WHERE list_id = ? AND area = ?').get(id, area) as { done_at: string | null } | undefined)?.done_at ?? null;
+    upsertSettings({ [CUT_KEY]: JSON.stringify({ ...cuts(), ...Object.fromEntries(sentAreas.map((a) => [a, doneAt(a) ?? now()])) }) });
+    for (const a of sentAreas) db.prepare('UPDATE purchase_list_areas SET done_at = NULL, done_by = NULL WHERE list_id = ? AND area = ?').run(id, a);
     const mark = db.prepare('UPDATE purchase_list_lines SET order_id = ?, updated_by = ?, updated_at = ? WHERE id = ?');
     for (const [key, group] of byVendor) {
       // Kitchen and bar asking for the same thing in the same unit become one line for the vendor.
