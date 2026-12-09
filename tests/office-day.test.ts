@@ -44,6 +44,7 @@ app.use((req: any, res: any, next: any) => {
   } catch { res.status(401).json({ error: 'auth' }); }
 });
 app.use('/api/office', officeRoutes);
+app.use('/api/deposits', require('../main/routes/deposits').depositRoutes);
 const token = (role: string, extra: Record<string, unknown> = {}) => jwt.sign({ userId: `u-${role}`, role, tenantId: 1, ...extra }, getJWTSecret(), { expiresIn: '1h' });
 
 async function main() {
@@ -253,6 +254,24 @@ async function main() {
   const cleared = await setStart(null);
   assert(cleared.status === 200 && cleared.body.start === null && cleared.body.inSafe.length === 2, 'removing the start date lists them again');
 
+  console.log('\nBank deposit mini app');
+  const cashierAuth = `Bearer ${token('cashier')}`;
+  assert((await request(app).get('/api/deposits').set('Authorization', cashierAuth)).status === 403, 'a cashier cannot record deposits until the owner allows it');
+  assert((await request(app).get('/api/deposits').set('Authorization', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot either, by default');
+  db.prepare(`INSERT INTO user_permission_overrides (user_id, permission_id, effect, updated_by) VALUES ('u-cashier', 'cash.bank-deposits', 'allow', 'u-owner')`).run();
+  const staffView = await request(app).get('/api/deposits').set('Authorization', cashierAuth);
+  assert(staffView.status === 200 && staffView.body.inSafe.length === 2 && Array.isArray(staffView.body.recent), 'once allowed, the cashier sees the envelopes in the safe');
+  assert(staffView.body.deposits === undefined, 'staff see only the last few deposits, not the full history');
+  const recorded = await request(app).post('/api/deposits').set('Authorization', cashierAuth)
+    .send({ bank: 'ACLEDA', on: '2026-12-06', usdCents: 5600, khrRiel: 4000, sessionIds: [day, night], photo, wentBy: 'driver' });
+  assert(recorded.status === 200 && recorded.body.inSafe.length === 0 && recorded.body.recent.length === 1, 'the cashier records the deposit with the receipt photo');
+  const row = db.prepare('SELECT id, created_by_name, note, bank FROM office_deposits WHERE undone_at IS NULL ORDER BY id DESC LIMIT 1').get() as any;
+  assert(row.created_by_name === 'cashier' && row.bank === 'ACLEDA' && String(row.note).includes('Went to the bank: driver'), 'Office sees who recorded it and who went to the bank');
+  assert((await request(app).post('/api/deposits').set('Authorization', cashierAuth).send({ bank: 'ABA', on: '2026-12-06', usdCents: 100, sessionIds: [day], photo })).status === 409, 'an envelope already banked cannot be recorded again');
+  assert((await request(app).post(`/api/office/deposits/${row.id}/undo`).set('Authorization', cashierAuth).send({})).status === 403, 'only the owner can undo a deposit (in Office)');
+  const ownerUndo = await request(app).post(`/api/office/deposits/${row.id}/undo`).set('Authorization', ownerAuth).send({ note: 'test' });
+  assert(ownerUndo.status === 200 && ownerUndo.body.inSafe.length === 2, 'the owner undoes it in Office and the envelopes are back in the safe');
+
   console.log('\nMoney out');
   const before = JSON.stringify(officeDay('2026-12-05').shifts.map((sh: any) => sh.cash));
   const payOut = (session: number, usd: number, khr: number, reason: string, at: string) => Number(db.prepare(`INSERT INTO cash_drawer_movements (business_date, movement_type, amount_cents, amount_khr_riel, reason, created_by, created_at, cash_session_id) VALUES ('2026-12-05', 'pay_out', ?, ?, ?, 'u-cashier', ?, ?)`)
@@ -308,6 +327,102 @@ async function main() {
   const paidRow = db.prepare('SELECT paid_with, payment_status, cash_movement_id FROM purchase_orders WHERE id = ?').get(late) as any;
   assert(paidRow.paid_with === 'other' && paidRow.payment_status === 'paid' && paidRow.cash_movement_id === null, 'Office pays outside the till: no cash leaves the drawer');
   assert((await payIt()).status === 409, 'a bill cannot be paid twice');
+
+  console.log('\nBooks');
+  let catN = 0;
+  const cat = (name: string, parent: string | null) => { catN += 1; const id = `cat-${catN}`; db.prepare('INSERT INTO categories (id, name, parent_id) VALUES (?, ?, ?)').run(id, name, parent); return id; };
+  const western = cat('WESTERN', null);
+  const beer = cat('BEER', null);
+  const mystery = cat('SPECIALS', null);
+  const burgerCat = cat('Burger', western);
+  const draftCat = cat('Draft', beer);
+  const prod = (name: string, c: string) => { const id = `prod-${name}`; db.prepare('INSERT INTO products (id, name, category_id) VALUES (?, ?, ?)').run(id, name, c); return id; };
+  const burger = prod('Burger', burgerCat); const draft = prod('Draft', draftCat); const special = prod('Special', mystery);
+  const billOf = (num: string) => db.prepare('SELECT b.id, b.order_id FROM bills b WHERE b.bill_number = ?').get(num) as { id: number; order_id: number };
+  const item = (order: number, product: string, name: string, amount: number, comped = false) => db.prepare(`INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity, subtotal, total, comped_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?)`).run(order, product, name, amount, amount, amount, comped ? '2026-12-05 05:00:00' : null);
+  // Bill 1 ($9.50 QR): burger $6 + beer $3.50. Bill 4 ($20 cash): burgers $22 less a $2 discount.
+  const b1 = billOf('B-OD-1'); db.prepare('UPDATE bills SET subtotal = 9.5 WHERE id = ?').run(b1.id);
+  item(b1.order_id, burger, 'Burger', 6); item(b1.order_id, draft, 'Draft', 3.5); item(b1.order_id, draft, 'Free beer', 3.5, true);
+  const b4 = billOf('B-OD-4'); db.prepare('UPDATE bills SET subtotal = 22, discount_amount = 2 WHERE id = ?').run(b4.id);
+  item(b4.order_id, burger, 'Burger', 22);
+  const b5 = billOf('B-OD-5'); db.prepare('UPDATE bills SET subtotal = 15 WHERE id = ?').run(b5.id);
+  item(b5.order_id, special, 'Special', 15);
+  for (const num of ['B-OD-2', 'B-OD-3', 'B-OD-6', 'B-OD-7']) {
+    const b = billOf(num); const total = (db.prepare('SELECT total FROM bills WHERE id = ?').get(b.id) as { total: number }).total;
+    db.prepare('UPDATE bills SET subtotal = ? WHERE id = ?').run(total, b.id); item(b.order_id, draft, 'Draft', total);
+  }
+  assert((await request(app).get('/api/office/books?date=2026-12-05').set('Authorization', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot open the books');
+  const books = await request(app).get('/api/office/books?date=2026-12-05').set('Authorization', ownerAuth);
+  assert(books.status === 200, 'the owner can open the books');
+  const bd = books.body.day;
+  assert(bd.checks.balancedUsd && bd.checks.balancedKhr, 'debits equal credits, in dollars and in riel');
+  assert(bd.checks.matchesDay, 'cash, card and QR booked are the Day view\'s boxes');
+  const salesE = bd.entries.find((e: any) => e.key === 'sales');
+  const acct = (code: string) => salesE.lines.find((l: any) => l.code === code) ?? { debitUsd: 0, creditUsd: 0 };
+  assert(acct('10110').debitUsd === 45.25 && acct('10220').debitUsd === 15 && acct('10230').debitUsd === 27.5, 'money in: cash $45.25, card $15, QR $27.50');
+  assert(acct('40100').creditUsd === 28 && acct('49000').debitUsd === 2, 'food sales $28 (burgers), discount $2 booked on its own');
+  assert(acct('40200').creditUsd === 3.5 + 12 + 17.25 + 8 + 6, 'drink sales by menu group; a free beer is not a sale');
+  assert(acct('49999').creditUsd === 15, 'a menu group with no account yet goes to uncategorized income');
+  assert(bd.needsAccount.some((x: any) => x.code === '49999' && x.usd === 15), 'and it is listed as needing an account');
+  const revenue = salesE.lines.filter((l: any) => l.code.startsWith('4')).reduce((a: number, l: any) => a + l.creditUsd - l.debitUsd, 0);
+  assert(Math.abs(revenue - 87.75) < 0.001, 'sales booked equal the money taken ($87.75)');
+  const out = bd.entries.filter((e: any) => e.key !== 'sales');
+  assert(out.some((e: any) => e.lines.some((l: any) => l.code === '61400' && l.debitUsd === 15) && e.lines.some((l: any) => l.code === '39007')), 'the cleaning bill the owner paid: cleaning expense, paid by the owner');
+  assert(out.some((e: any) => e.lines.some((l: any) => l.code === '50000' && l.debitUsd === 20 && l.debitKhr === 8000) && e.lines.some((l: any) => l.code === '10105' && l.creditKhr === 8000)), 'the market run from the till: stock cost, dollars and riel out of the drawer');
+  assert(bd.notBooked.length === 1 && bd.notBooked[0].usd === 1.25, 'tips to staff are not booked as an expense');
+
+  const badAcct = await request(app).post('/api/office/books/settings?date=2026-12-05').set('Authorization', ownerAuth).send({ groups: { [mystery]: '61400' } });
+  assert(badAcct.status === 400, 'a menu group can only go to a sales account');
+  const setIt = await request(app).post('/api/office/books/settings?date=2026-12-05').set('Authorization', ownerAuth).send({ groups: { [mystery]: '40100' }, kinds: { till_other: '61800' } });
+  const salesAfter = setIt.body.day.entries.find((e: any) => e.key === 'sales');
+  assert(setIt.status === 200 && salesAfter.lines.find((l: any) => l.code === '40100').creditUsd === 43 && !salesAfter.lines.some((l: any) => l.code === '49999'), 'once the owner picks food sales, it moves there');
+  assert(setIt.body.day.entries.some((e: any) => e.lines.some((l: any) => l.code === '61800' && l.debitUsd === 3)), 'and the gas pay-out goes to transport once chosen');
+  const vat = await request(app).post('/api/office/books/settings?date=2026-12-05').set('Authorization', ownerAuth).send({ vat: 'included' });
+  const vs = vat.body.day.entries.find((e: any) => e.key === 'sales');
+  const vatLine = vs.lines.find((l: any) => l.code === '23300');
+  assert(vat.body.day.checks.balancedUsd && vatLine && Math.abs(vatLine.creditUsd - 87.75 / 11) < 0.011, 'with VAT included in prices, 1/11 of sales is VAT owed, and it still balances');
+  await request(app).post('/api/office/books/settings').set('Authorization', ownerAuth).send({ vat: 'none' });
+  const month = await request(app).get('/api/office/books/month?date=2026-12-05').set('Authorization', ownerAuth);
+  assert(month.status === 200 && month.body.balanced && month.body.from === '2026-12-01', 'the month adds up the days and balances');
+
+  console.log('\nProfit and loss, receivables');
+  assert((await request(app).get('/api/office/reports/pl?date=2026-12-05').set('Authorization', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot open profit and loss');
+  const plRes = await request(app).get('/api/office/reports/pl?date=2026-12-05').set('Authorization', ownerAuth);
+  const plSec = (k: string) => plRes.body.sections.find((x: any) => x.key === k);
+  assert(plRes.status === 200 && plRes.body.from === '2026-12-01' && plRes.body.balanced, 'profit and loss for December, from books that balance');
+  assert(Math.abs(plSec('sales').usd - 87.75) < 0.001, 'sales in profit and loss = sales booked ($87.75)');
+  assert(Math.abs(plRes.body.grossProfitUsd - (plSec('sales').usd - plSec('cost').usd)) < 0.001, 'gross profit = sales − cost of food and drinks');
+  assert(Math.abs(plRes.body.netUsd - (plRes.body.grossProfitUsd - plSec('expenses').usd)) < 0.001, 'net profit = gross profit − running costs');
+  assert(plSec('cost').lines.some((l: any) => l.code === '50000'), 'the market run is cost of food and drinks');
+  const tabOrder = Number(db.prepare(`INSERT INTO orders (order_number, type, status, total, tab_name, created_at, updated_at) VALUES ('ORD-TAB-1', 'dine_in', 'completed', 12, 'Mr Tom', '2026-12-05 08:00:00', '2026-12-05 08:00:00')`).run().lastInsertRowid);
+  db.prepare(`INSERT INTO bills (bill_number, order_id, total, balance, payment_status, created_at) VALUES ('B-TAB-1', ?, 12, 12, 'unpaid', '2026-12-05 08:00:00')`).run(tabOrder);
+  assert((await request(app).get('/api/office/receivables').set('Authorization', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot open receivables');
+  const rc = await request(app).get('/api/office/receivables').set('Authorization', ownerAuth);
+  assert(rc.status === 200 && rc.body.unpaid.bills.some((b: any) => b.label === 'Mr Tom' && b.usd === 12), 'an unpaid tab is owed to BackStreet');
+  assert(Math.abs(rc.body.totalUsd - (rc.body.card.usd + rc.body.unpaid.usd)) < 0.001, 'total owed = card agent + unpaid bills');
+
+  console.log('\nTax');
+  assert((await request(app).get('/api/office/tax?date=2026-12-05').set('Authorization', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot open tax');
+  const tx = await request(app).get('/api/office/tax?date=2026-12-05').set('Authorization', ownerAuth);
+  assert(tx.status === 200 && tx.body.dueOn === '2027-01-25', 'December is filed by 25 January');
+  assert(Math.abs(tx.body.prepayment.usd - tx.body.turnoverUsd * 0.01) < 0.006 && tx.body.turnoverUsd > 0, 'prepayment of tax on income is 1% of sales');
+  assert(tx.body.vatReturn === null, 'not VAT-registered: no VAT lines');
+  await request(app).post('/api/office/books/settings').set('Authorization', ownerAuth).send({ vat: 'included' });
+  const txv = await request(app).get('/api/office/tax?date=2026-12-05').set('Authorization', ownerAuth);
+  assert(txv.body.vatReturn && txv.body.vatReturn.outputUsd > 0 && Math.abs(txv.body.vatReturn.payableUsd - txv.body.vatReturn.outputUsd) < 0.001, 'VAT-registered: VAT on sales is owed (no purchase tax invoices yet)');
+  assert(Math.abs(txv.body.turnoverUsd + txv.body.vatReturn.outputUsd - tx.body.turnoverUsd) < 0.02, 'sales for the 1% leave the VAT out');
+  await request(app).post('/api/office/books/settings').set('Authorization', ownerAuth).send({ vat: 'none' });
+
+  console.log('\nBank reconciliation');
+  assert((await request(app).get('/api/office/bankrec?date=2026-12-05').set('Authorization', `Bearer ${token('manager')}`)).status === 403, 'a manager cannot open bank reconciliation');
+  const br = await request(app).get('/api/office/bankrec?date=2026-12-05').set('Authorization', ownerAuth);
+  assert(br.status === 200 && br.body.from === '2026-12-01', 'bank reconciliation for December');
+  assert(br.body.arrived.count === 6 && Math.abs(br.body.arrived.usd - 550.55) < 0.001, 'every bank payment is counted: 5 QR messages and the card payout ($550.55)');
+  assert(br.body.byKind.unexplained.count === 2 && br.body.byKind.card_unconfirmed.count === 1, 'not explained yet: $3.25 and $500 with no ticket; the card payout waits to be confirmed');
+  assert(br.body.byKind.qr.count === 2 && br.body.byKind.qr_rung_other.count === 1, 'QR sales matched to tickets, one rung as cash');
+  assert(br.body.onTheWay.qrNoMoney.count === 1 && br.body.onTheWay.qrNoMoney.usd === 12, 'missing: the QR rung with no money ($12)');
+  const kinds = Object.values(br.body.byKind) as { usd: number; count: number }[];
+  assert(kinds.reduce((a, k) => a + k.count, 0) === br.body.arrived.count, 'each payment is in exactly one group');
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);

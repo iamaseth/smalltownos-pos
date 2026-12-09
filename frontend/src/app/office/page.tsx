@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { BankCheck } from '@/components/reports/BankCheck';
+import { shrinkPhoto } from '@/lib/receipt-photo';
 import Link from 'next/link';
 import { CalendarDays, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import api from '@/lib/api';
@@ -50,7 +51,7 @@ type WeekState = 'done' | 'to_check' | 'waiting' | 'empty' | 'future';
 interface WeekDay { date: string; sales: number; cash: number; card: number; qr: number; tickets: number; problems: number; explained: number; waiting: number; state: WeekState }
 interface Week { start: string; end: string; today: string; days: WeekDay[] }
 
-interface Envelope { sessionId: number; cashier: string; date: string; closedAt: string | null; usdCents: number; khrRiel: number }
+interface Envelope { sessionId: number; cashier: string; date: string; part?: 'morning' | 'night'; closedAt: string | null; usdCents: number; khrRiel: number }
 interface Deposit {
   id: number; bank: 'ABA' | 'ACLEDA'; on: string; usdCents: number; khrRiel: number; expectedUsdCents: number; expectedKhrRiel: number;
   note: string | null; by: string; at: string; shifts: { sessionId: number; cashier: string; date: string; usdCents: number; khrRiel: number }[];
@@ -110,6 +111,88 @@ const COPY = {
   viewCard: 'Card',
   viewMoney: 'Money out',
   viewBank: 'Bank',
+  viewBooks: 'Books',
+  pages: { bankrec: 'Bank reconciliation', sales: 'Sales check', payables: 'Payables', receivables: 'Receivables', reports: 'Reports', tax: 'Tax', accounting: 'Accounting' } as Record<string, string>,
+  subs: { bankrec: 'This month', bank: 'Add bank messages', deposits: 'Deposits', card: 'Card payouts', day: 'Day', week: 'Week', month: 'Month' } as Record<string, string>,
+  pl: {
+    title: 'Profit and loss',
+    sales: 'Sales', cost: 'Cost of food and drinks', expenses: 'Running costs', other: 'Other income and costs',
+    total: 'Total', gross: 'Gross profit', margin: (p: number) => `${p}% of sales`, net: 'Net profit',
+    about: (v: string, rate: string) => `about ${v} with riel at ${rate}`,
+    noCost: 'No purchases are recorded yet, so food and drink costs are missing and profit looks too high. Record purchases in the POS (Order & Receive) to fill it in.',
+    uncategorized: 'Some money is still uncategorized. Choose accounts under Accounting → Which account.',
+    loading: 'Adding up the month…',
+  },
+  br: {
+    atBank: 'Money that arrived at the bank',
+    qr: 'QR sales', qrOther: 'QR sales rung as cash or card', card: 'Card payouts', cardNo: 'Card payouts not confirmed yet',
+    cash: 'Cash deposits', explained: 'Explained', open: 'Not explained yet', total: 'Total',
+    missing: 'Missing — should be at the bank',
+    qrNoMoney: (n: number) => `QR rung, but no money arrived (${n} tickets)`,
+    inSafe: (n: number) => `Envelopes still in the safe (${n})`,
+    cardWaiting: (n: number) => `Card sales not paid out yet (${n} days)`,
+    openTitle: 'Not explained yet — what was this money?',
+    none: 'Every bank payment is explained.',
+    covers: (a: string, b: string) => `Bank messages cover ${a} to ${b}. Add new ones under "Add bank messages".`,
+    noMessages: 'No bank messages for this month yet. Add them under "Add bank messages".',
+    note: 'Note (optional)', save: 'Save', aba: (v: string, n: number) => `ABA: ${n} cash deposits recorded (${v}), checked by their receipt photos.`,
+  },
+  tx: {
+    title: 'Monthly tax return',
+    period: (from: string, to: string) => `${from} – ${to}`,
+    due: (d: string) => `File and pay on the GDT e-filing by ${d}.`,
+    partial: 'This month is not over yet, so these figures will still grow.',
+    item: 'Tax', base: 'Based on', amount: 'Amount', riel: 'In riel',
+    ptoi: 'Prepayment of tax on income', ptoiBase: (v: string) => `1% of sales (${v}), taxes included except VAT`,
+    vat: 'VAT', vatNone: 'Not VAT-registered, so there is no VAT to declare. Change this under Accounting → Which account → VAT.',
+    vatOut: 'VAT on sales', vatIn: 'VAT on purchases (tax invoices)', vatPay: 'VAT to pay',
+    wht: 'Withholding tax', whtNone: 'Rent and services with withholding (10% rent, 15% services without a VAT invoice) are not recorded in Office yet.',
+    salary: 'Tax on salary', salaryNone: 'Wages are not in Office yet.',
+    rielNote: (rate: string) => `Riel at ${rate} per dollar (the rate set in the POS). The GDT uses its own official rate; use that when you file.`,
+    check: 'These are the figures to enter on the GDT return. Check them with your accountant before you file.',
+  },
+  rc: {
+    card: 'Card agent owes', cardNote: (fee: number) => `Card sales not paid out yet. The agent pays sales minus ${fee}%.`,
+    unpaid: 'Unpaid bills', noUnpaid: 'No unpaid bills.', noCard: 'Nothing waiting from the card agent.',
+    total: 'Owed to BackStreet', days: (n: number) => `${n} days`, age: (n: number) => (n === 0 ? 'today' : `${n} days ago`),
+  },
+  bk: {
+    balanced: 'Balanced',
+    notBalanced: 'Does not balance',
+    matches: 'Same as the Day view',
+    notMatches: 'Different from the Day view',
+    needs: (v: string, name: string) => `${v} went to ${name}. Choose an account for it below.`,
+    sales: 'Sales of the day',
+    code: 'Code',
+    account: 'Account',
+    debit: 'Debit',
+    credit: 'Credit',
+    total: 'Total',
+    none: 'Nothing to book this day.',
+    tips: (v: string) => `Tips to staff (${v}) are not an expense and are not booked.`,
+    setup: 'Which account',
+    groups: 'Menu groups',
+    kinds: 'Spending kinds',
+    vat: 'VAT',
+    vatNone: 'Not VAT-registered',
+    vatIncluded: 'VAT-registered, menu prices include VAT',
+    save: 'Save',
+    saved: 'Saved.',
+    month: 'By account',
+    showMonth: 'Show this month',
+    monthTitle: (from: string, to: string, n: number) => `${from} – ${to} · ${n} days`,
+    revenue: 'Sales',
+    expense: 'Spending',
+    other: 'Money and balances',
+    toi: 'TOI 01',
+    chart: 'Chart of accounts',
+    showChart: 'Show all accounts',
+    hideChart: 'Hide accounts',
+    kindNames: {
+      stock: 'Food and drink stock', cleaning: 'Cleaning', repair: 'Repairs', equipment: 'Equipment', transport: 'Transport',
+      music: 'Music', other: 'Other', till_other: 'Till pay-outs, no bill',
+    } as Record<string, string>,
+  },
   mo: {
     fromTill: 'From the till',
     byOwner: 'Paid by you or bank',
@@ -168,6 +251,8 @@ const COPY = {
   bankedShort: (on: string) => `Banked ${on}`,
   beforeOffice: 'Banked before Office',
   dp: {
+    morning: 'Morning',
+    night: 'Night',
     inSafe: 'Envelopes in the safe',
     none: 'No envelopes waiting. Every closed shift has been banked.',
     selectAll: 'Tick all',
@@ -566,28 +651,6 @@ function WeekTable({ week, onPick }: { week: Week; onPick: (d: string) => void }
 const riel = (n: number) => `${Math.round(n).toLocaleString('en-US')}៛`;
 const both = (usdCents: number, khr: number) => [usdCents || !khr ? usd(usdCents / 100) : '', khr ? riel(khr) : ''].filter(Boolean).join(' + ');
 
-function shrinkPhoto(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    // Read as a data URL: the page only allows data: images, not blob: ones.
-    const reader = new FileReader();
-    const img = new Image();
-    reader.onload = () => { img.src = String(reader.result); };
-    reader.onerror = () => reject(new Error('bad file'));
-    img.onload = () => {
-      const scale = Math.min(1, 1400 / Math.max(img.width, img.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
-      const ctx = canvas.getContext('2d');
-      if (!ctx) { reject(new Error('no canvas')); return; }
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      resolve(canvas.toDataURL('image/jpeg', 0.72));
-    };
-    img.onerror = () => reject(new Error('bad image'));
-    reader.readAsDataURL(file);
-  });
-}
-
 function cents(text: string): number | null {
   const t = text.trim().split(',').join('');
   if (!t) return 0;
@@ -683,6 +746,7 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
               <label className={`flex cursor-pointer items-center gap-3 px-3 py-2.5 ${ticked.includes(e.sessionId) ? 'bg-emerald-50' : 'hover:bg-neutral-50'}`}>
                 <input type="checkbox" checked={ticked.includes(e.sessionId)} onChange={() => toggle(e.sessionId)} className="size-5" />
                 <span className="w-24 font-semibold">{dayLabel(e.date)}</span>
+                <span className="w-16 font-semibold">{e.part === 'night' ? COPY.dp.night : COPY.dp.morning}</span>
                 <span className="capitalize text-neutral-700">{e.cashier}</span>
                 <span className="ml-auto text-lg font-black tabular-nums">{both(e.usdCents, e.khrRiel)}</span>
               </label>
@@ -972,6 +1036,464 @@ function MoneyView({ page, date, onPage }: { page: MoneyPage; date: string; onPa
   );
 }
 
+interface BookLine { code: string; name: string; debitUsd: number; creditUsd: number; debitKhr: number; creditKhr: number }
+interface OfficeAccountRow { code: string; name: string; type: string; toi: string | null; monthly: string | null; khmer: string | null; heading?: true }
+interface BooksPage {
+  day: {
+    date: string; entries: { key: string; title: string; lines: BookLine[] }[];
+    totals: { debitUsd: number; creditUsd: number; debitKhr: number; creditKhr: number };
+    checks: { balancedUsd: boolean; balancedKhr: boolean; matchesDay: boolean };
+    needsAccount: { code: string; usd: number; khr: number }[];
+    notBooked: { what: string; usd: number; khr: number }[];
+  };
+  settings: { groups: Record<string, string>; kinds: Record<string, string>; vat: 'none' | 'included' };
+  groups: { id: string; name: string }[];
+  accounts: OfficeAccountRow[];
+}
+interface BooksMonthData { from: string; to: string; days: number; balanced: boolean; accounts: { code: string; name: string; type: string; toi: string | null; usd: number; khr: number }[]; totals: { revenueUsd: number; expenseUsd: number; expenseKhr: number } }
+
+function BooksView({ page, date, period, onPage }: { page: BooksPage; date: string; period: 'day' | 'month'; onPage: (p: BooksPage) => void }) {
+  const [groups, setGroups] = useState(page.settings.groups);
+  const [kinds, setKinds] = useState(page.settings.kinds);
+  const [vat, setVat] = useState(page.settings.vat);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [month, setMonth] = useState<BooksMonthData | null>(null);
+  const [showChart, setShowChart] = useState(false);
+  const d = page.day;
+  const ok = d.checks.balancedUsd && d.checks.balancedKhr;
+  const name = (code: string) => page.accounts.find((x) => x.code === code)?.name ?? code;
+  const money = (usdV: number, khr: number) => {
+    if (!usdV && !khr) return '';
+    const neg = usdV < 0 || (!usdV && khr < 0);
+    return `${neg ? '−' : ''}${both(Math.round(Math.abs(usdV) * 100), Math.abs(khr))}`;
+  };
+  const options = (types: string[]) => page.accounts.filter((x) => !x.heading && types.includes(x.type));
+  const save = () => {
+    setBusy(true); setNote(null);
+    api.post('/office/books/settings', { groups, kinds, vat }, { params: { date } })
+      .then(({ data }) => { onPage(data); setNote(COPY.bk.saved); })
+      .catch((x) => setNote(errorText(x)))
+      .finally(() => setBusy(false));
+  };
+  useEffect(() => {
+    if (period !== 'month') return;
+    let live = true;
+    api.get('/office/books/month', { params: { date } })
+      .then(({ data }) => { if (live) setMonth(data); })
+      .catch((x) => { if (live) setNote(errorText(x)); });
+    return () => { live = false; };
+  }, [period, date, page]);
+  const pill = (good: boolean, yes: string, no: string) => (
+    <span className={`rounded-full px-3 py-1 text-sm font-semibold ${good ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800'}`}>{good ? '✓ ' : '! '}{good ? yes : no}</span>
+  );
+  const select = 'h-9 rounded-md border border-neutral-300 bg-white px-2 text-sm';
+  return (
+    <div className="space-y-3">
+      {period === 'day' && (<>
+      <div className="flex flex-wrap items-center gap-2">
+        {pill(ok, COPY.bk.balanced, COPY.bk.notBalanced)}
+        {pill(d.checks.matchesDay, COPY.bk.matches, COPY.bk.notMatches)}
+      </div>
+      {d.needsAccount.map((n) => (
+        <p key={n.code} className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">{COPY.bk.needs(money(n.usd, n.khr), `${n.code} ${name(n.code)}`)}</p>
+      ))}
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <div className="grid grid-cols-[4rem_1fr_8rem_8rem] gap-x-3 border-b border-neutral-200 px-3 py-1.5 text-xs font-semibold text-neutral-600">
+          <span>{COPY.bk.code}</span><span>{COPY.bk.account}</span><span className="text-right">{COPY.bk.debit}</span><span className="text-right">{COPY.bk.credit}</span>
+        </div>
+        {d.entries.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.bk.none}</p>}
+        {d.entries.map((e) => (
+          <div key={e.key} className="border-b border-neutral-100 last:border-b-0">
+            <p className="px-3 pt-2 text-sm font-bold">{e.key === 'sales' ? COPY.bk.sales : e.title}</p>
+            <ul className="pb-1.5 text-sm">
+              {e.lines.map((l) => (
+                <li key={l.code} className="grid grid-cols-[4rem_1fr_8rem_8rem] gap-x-3 px-3 py-0.5">
+                  <span className="tabular-nums text-neutral-500">{l.code}</span>
+                  <span className={`${l.creditUsd || l.creditKhr ? 'pl-6' : ''} ${l.code === '49999' || l.code === '69999' ? 'font-semibold text-amber-800' : ''}`}>{l.name}</span>
+                  <span className="text-right tabular-nums">{money(l.debitUsd, l.debitKhr)}</span>
+                  <span className="text-right tabular-nums">{money(l.creditUsd, l.creditKhr)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        {d.entries.length > 0 && (
+          <div className="grid grid-cols-[4rem_1fr_8rem_8rem] gap-x-3 border-t border-neutral-200 px-3 py-1.5 text-sm font-bold">
+            <span /><span>{COPY.bk.total}</span>
+            <span className="text-right tabular-nums">{money(d.totals.debitUsd, d.totals.debitKhr)}</span>
+            <span className="text-right tabular-nums">{money(d.totals.creditUsd, d.totals.creditKhr)}</span>
+          </div>
+        )}
+      </section>
+      {d.notBooked.length > 0 && (
+        <p className="px-1 text-sm text-neutral-600">{COPY.bk.tips(both(Math.round(d.notBooked.reduce((a, x) => a + x.usd, 0) * 100), d.notBooked.reduce((a, x) => a + x.khr, 0)))}</p>
+      )}
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.bk.setup}</h2>
+        <div className="grid gap-4 p-3 sm:grid-cols-3">
+          <div className="space-y-1.5">
+            <h3 className="text-sm font-bold">{COPY.bk.groups}</h3>
+            {page.groups.map((g) => (
+              <label key={g.id} className="flex items-center gap-2 text-sm">
+                <span className="w-24 shrink-0 truncate">{g.name}</span>
+                <select className={`${select} min-w-0 flex-1`} value={groups[g.id] ?? '49999'} onChange={(x) => setGroups({ ...groups, [g.id]: x.target.value })}>
+                  {options(['Revenue']).map((o) => <option key={o.code} value={o.code}>{o.code} {o.name}</option>)}
+                </select>
+              </label>
+            ))}
+          </div>
+          <div className="space-y-1.5">
+            <h3 className="text-sm font-bold">{COPY.bk.kinds}</h3>
+            {Object.keys(kinds).map((k) => (
+              <label key={k} className="flex flex-wrap items-center gap-x-2 text-sm">
+                <span className="w-full">{COPY.bk.kindNames[k] ?? k}</span>
+                <select className={`${select} min-w-0 flex-1`} value={kinds[k]} onChange={(x) => setKinds({ ...kinds, [k]: x.target.value })}>
+                  {options(['Expense', 'Asset']).map((o) => <option key={o.code} value={o.code}>{o.code} {o.name}</option>)}
+                </select>
+              </label>
+            ))}
+          </div>
+          <div className="space-y-1.5">
+            <h3 className="text-sm font-bold">{COPY.bk.vat}</h3>
+            {(['none', 'included'] as const).map((v) => (
+              <label key={v} className="flex items-center gap-2 text-sm">
+                <input type="radio" name="vat" checked={vat === v} onChange={() => setVat(v)} className="size-4" />
+                {v === 'none' ? COPY.bk.vatNone : COPY.bk.vatIncluded}
+              </label>
+            ))}
+            <div className="flex items-center gap-3 pt-2">
+              <button type="button" disabled={busy} onClick={save} className="h-9 rounded-md bg-neutral-900 px-4 text-sm font-semibold text-white disabled:opacity-40">{COPY.bk.save}</button>
+              {note && <span className="text-sm font-semibold text-neutral-700">{note}</span>}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      </>)}
+
+      {period === 'month' && (
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <div className="flex flex-wrap items-baseline gap-3 border-b border-neutral-100 px-3 py-2">
+          <h2 className="font-bold">{COPY.bk.month}</h2>
+          {month && <span className="text-xs text-neutral-600">{COPY.bk.monthTitle(dayLabel(month.from), dayLabel(month.to), month.days)}</span>}
+          {!month && <span className="ml-auto text-sm text-neutral-500">{COPY.loading}</span>}
+          {month && <span className="ml-auto">{pill(month.balanced, COPY.bk.balanced, COPY.bk.notBalanced)}</span>}
+        </div>
+        {month && (['Revenue', 'Expense', 'other'] as const).map((grp) => {
+          const rows = month.accounts.filter((x) => (grp === 'other' ? x.type !== 'Revenue' && x.type !== 'Expense' : x.type === grp));
+          if (rows.length === 0) return null;
+          return (
+            <div key={grp} className="border-b border-neutral-100 last:border-b-0">
+              <p className="px-3 pt-2 text-sm font-bold">{grp === 'Revenue' ? COPY.bk.revenue : grp === 'Expense' ? COPY.bk.expense : COPY.bk.other}</p>
+              <ul className="pb-1.5 text-sm">
+                {rows.map((x) => (
+                  <li key={x.code} className="grid grid-cols-[4rem_1fr_3.5rem_9rem] gap-x-3 px-3 py-0.5">
+                    <span className="tabular-nums text-neutral-500">{x.code}</span><span>{x.name}</span>
+                    <span className="text-xs text-neutral-500">{x.toi ?? ''}</span>
+                    <span className="text-right tabular-nums">{money(x.usd, x.khr)}</span>
+                  </li>
+                ))}
+                {grp !== 'other' && (
+                  <li className="grid grid-cols-[4rem_1fr_3.5rem_9rem] gap-x-3 px-3 pt-1 font-bold">
+                    <span /><span>{COPY.bk.total}</span><span />
+                    <span className="text-right tabular-nums">{grp === 'Revenue' ? money(month.totals.revenueUsd, 0) : money(month.totals.expenseUsd, month.totals.expenseKhr)}</span>
+                  </li>
+                )}
+              </ul>
+            </div>
+          );
+        })}
+      </section>
+      )}
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <div className="flex items-center border-b border-neutral-100 px-3 py-2">
+          <h2 className="font-bold">{COPY.bk.chart}</h2>
+          <button type="button" onClick={() => setShowChart((v) => !v)} className="ml-auto text-sm font-semibold underline">{showChart ? COPY.bk.hideChart : COPY.bk.showChart}</button>
+        </div>
+        {showChart && (
+          <ul className="divide-y divide-neutral-100 text-sm">
+            {page.accounts.map((x) => (
+              <li key={x.code} className={`grid grid-cols-[4rem_1fr_5rem_3.5rem] gap-x-3 px-3 py-1 ${x.heading ? 'font-bold' : ''}`}>
+                <span className="tabular-nums text-neutral-500">{x.code}</span>
+                <span>{x.name}{x.khmer ? <span className="ml-2 text-neutral-500">{x.khmer}</span> : null}</span>
+                <span className="text-neutral-600">{x.type}</span>
+                <span className="text-xs text-neutral-500">{x.toi ?? ''}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+interface PlData {
+  from: string; to: string; days: number; rate: number; balanced: boolean;
+  sections: { key: 'sales' | 'cost' | 'expenses' | 'other'; lines: { code: string; name: string; toi: string | null; usd: number; khr: number }[]; usd: number; khr: number }[];
+  grossProfitUsd: number; grossMarginPct: number | null; netUsd: number; netKhr: number; netAsUsd: number;
+}
+
+function money2(usdV: number, khr = 0): string {
+  if (!usdV && !khr) return usd(0);
+  const neg = usdV < 0 || (!usdV && khr < 0);
+  return `${neg ? '−' : ''}${both(Math.round(Math.abs(usdV) * 100), Math.abs(khr))}`;
+}
+
+function PlView({ data }: { data: PlData }) {
+  const sec = (k: PlData['sections'][number]['key']) => data.sections.find((x) => x.key === k);
+  const sales = sec('sales');
+  const cost = sec('cost');
+  const uncategorized = data.sections.some((x) => x.lines.some((l) => l.code === '49999' || l.code === '69999'));
+  const row = 'grid grid-cols-[4rem_1fr_3.5rem_13rem] gap-x-3 px-3 py-0.5';
+  const block = (k: PlData['sections'][number]['key'], title: string) => {
+    const x = sec(k);
+    if (!x || (x.lines.length === 0 && k !== 'cost')) return null;
+    return (
+      <div className="border-b border-neutral-100 py-1.5">
+        <p className="px-3 text-sm font-bold">{title}</p>
+        <ul className="text-sm">
+          {x.lines.map((l) => (
+            <li key={l.code} className={row}>
+              <span className="tabular-nums text-neutral-500">{l.code}</span>
+              <span className={l.code === '49999' || l.code === '69999' ? 'font-semibold text-amber-800' : ''}>{l.name}</span>
+              <span className="text-xs text-neutral-500">{l.toi ?? ''}</span>
+              <span className="text-right tabular-nums">{money2(l.usd, l.khr)}</span>
+            </li>
+          ))}
+          <li className={`${row} font-bold`}><span /><span>{COPY.pl.total}</span><span /><span className="text-right tabular-nums">{money2(x.usd, x.khr)}</span></li>
+        </ul>
+      </div>
+    );
+  };
+  return (
+    <div className="space-y-3">
+      {cost && cost.lines.length === 0 && <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">{COPY.pl.noCost}</p>}
+      {uncategorized && <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">{COPY.pl.uncategorized}</p>}
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <div className="flex flex-wrap items-baseline gap-3 border-b border-neutral-200 px-3 py-2">
+          <h2 className="font-bold">{COPY.pl.title}</h2>
+          <span className="text-xs text-neutral-600">{COPY.bk.monthTitle(dayLabel(data.from), dayLabel(data.to), data.days)}</span>
+        </div>
+        {block('sales', COPY.pl.sales)}
+        {block('cost', COPY.pl.cost)}
+        <div className={`${row} border-b border-neutral-200 py-1.5 font-bold`}>
+          <span /><span>{COPY.pl.gross}{data.grossMarginPct !== null && sales && sales.usd > 0 ? <span className="ml-2 text-xs font-normal text-neutral-600">{COPY.pl.margin(data.grossMarginPct)}</span> : null}</span><span />
+          <span className="text-right tabular-nums">{money2(data.grossProfitUsd)}</span>
+        </div>
+        {block('expenses', COPY.pl.expenses)}
+        {block('other', COPY.pl.other)}
+        <div className={`${row} py-2 text-base font-black`}>
+          <span /><span>{COPY.pl.net}</span><span />
+          <span className="text-right tabular-nums">{money2(data.netUsd, data.netKhr)}{data.netKhr !== 0 && <span className="block text-xs font-normal text-neutral-600">{COPY.pl.about(money2(data.netAsUsd), data.rate.toLocaleString('en-US'))}</span>}</span>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+interface ReceivablesData {
+  today: string;
+  card: { days: { date: string; usd: number }[]; usd: number; feePercent: number };
+  unpaid: { bills: { id: number; label: string; order: string | null; created: string; ageDays: number; usd: number }[]; usd: number };
+  totalUsd: number;
+}
+
+function ReceivablesView({ data }: { data: ReceivablesData }) {
+  const box = 'rounded-xl border px-3 py-2';
+  return (
+    <div className="space-y-3">
+      <section className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className={`${box} border-neutral-300 bg-white`}><p className="text-xs font-semibold text-neutral-600">{COPY.rc.total}</p><p className="text-lg font-bold tabular-nums">{money2(data.totalUsd)}</p></div>
+        <div className={`${box} border-blue-200 bg-blue-50/50`}><p className="text-xs font-semibold text-neutral-600">{COPY.rc.card}</p><p className="text-lg font-bold tabular-nums">{money2(data.card.usd)}</p></div>
+        <div className={`${box} border-amber-200 bg-amber-50/50`}><p className="text-xs font-semibold text-neutral-600">{COPY.rc.unpaid}</p><p className="text-lg font-bold tabular-nums">{money2(data.unpaid.usd)}</p></div>
+      </section>
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="flex flex-wrap items-baseline gap-x-3 border-b border-neutral-100 px-3 py-2 font-bold">{COPY.rc.card}<span className="text-xs font-normal text-neutral-600">{COPY.rc.cardNote(data.card.feePercent)}</span></h2>
+        {data.card.days.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.rc.noCard}</p>}
+        <ul className="grid grid-cols-2 gap-x-6 px-3 py-1.5 text-sm sm:grid-cols-4">
+          {data.card.days.map((d) => (
+            <li key={d.date} className="flex justify-between py-0.5"><span>{dayLabel(d.date)}</span><span className="tabular-nums">{money2(d.usd)}</span></li>
+          ))}
+        </ul>
+      </section>
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.rc.unpaid}</h2>
+        {data.unpaid.bills.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.rc.noUnpaid}</p>}
+        <ul className="divide-y divide-neutral-100 text-sm">
+          {data.unpaid.bills.map((b) => (
+            <li key={b.id} className="flex flex-wrap items-center gap-x-4 px-3 py-1.5">
+              <span className="min-w-32 flex-1 font-semibold">{b.label || b.order || b.id}{b.order && b.label ? <span className="ml-2 font-normal text-neutral-500">{b.order}</span> : null}</span>
+              <span className="text-neutral-600">{dayLabel(b.created)}</span>
+              <span className={b.ageDays > 7 ? 'font-semibold text-red-700' : 'text-neutral-600'}>{COPY.rc.age(b.ageDays)}</span>
+              <span className="w-24 text-right font-bold tabular-nums">{money2(b.usd)}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
+interface TaxData {
+  from: string; to: string; complete: boolean; dueOn: string; vat: 'none' | 'included'; rate: number; turnoverUsd: number;
+  prepayment: { rate: number; baseUsd: number; usd: number };
+  vatReturn: { outputUsd: number; inputUsd: number; payableUsd: number } | null;
+  withholding: { usd: number; recorded: boolean };
+  salary: { recorded: boolean };
+}
+
+function TaxView({ data }: { data: TaxData }) {
+  const riel = (v: number) => `${Math.round(v * data.rate).toLocaleString('en-US')}៛`;
+  const row = 'grid grid-cols-[1fr_8rem_9rem] items-baseline gap-x-3 px-3 py-2';
+  const note = 'px-3 pb-2 text-sm text-neutral-600';
+  return (
+    <div className="space-y-3">
+      <p className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-900">{COPY.tx.due(dayLabel(data.dueOn))}</p>
+      {!data.complete && <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">{COPY.tx.partial}</p>}
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <div className="flex flex-wrap items-baseline gap-3 border-b border-neutral-200 px-3 py-2">
+          <h2 className="font-bold">{COPY.tx.title}</h2>
+          <span className="text-xs text-neutral-600">{COPY.tx.period(dayLabel(data.from), dayLabel(data.to))}</span>
+        </div>
+        <div className={`${row} border-b border-neutral-100 text-xs font-semibold text-neutral-600`}><span>{COPY.tx.item}</span><span className="text-right">{COPY.tx.amount}</span><span className="text-right">{COPY.tx.riel}</span></div>
+
+        <div className="border-b border-neutral-100">
+          <div className={row}><span className="font-bold">{COPY.tx.ptoi}</span><span className="text-right font-bold tabular-nums">{money2(data.prepayment.usd)}</span><span className="text-right tabular-nums text-neutral-700">{riel(data.prepayment.usd)}</span></div>
+          <p className={note}>{COPY.tx.ptoiBase(money2(data.prepayment.baseUsd))}</p>
+        </div>
+
+        <div className="border-b border-neutral-100">
+          {data.vatReturn ? (
+            <>
+              <div className={row}><span className="font-bold">{COPY.tx.vat}</span><span /><span /></div>
+              <div className={`${row} py-0.5 text-sm`}><span className="pl-4">{COPY.tx.vatOut}</span><span className="text-right tabular-nums">{money2(data.vatReturn.outputUsd)}</span><span className="text-right tabular-nums text-neutral-700">{riel(data.vatReturn.outputUsd)}</span></div>
+              <div className={`${row} py-0.5 text-sm`}><span className="pl-4">{COPY.tx.vatIn}</span><span className="text-right tabular-nums">{money2(-data.vatReturn.inputUsd)}</span><span className="text-right tabular-nums text-neutral-700">{riel(data.vatReturn.inputUsd)}</span></div>
+              <div className={row}><span className="pl-4 font-bold">{COPY.tx.vatPay}</span><span className="text-right font-bold tabular-nums">{money2(data.vatReturn.payableUsd)}</span><span className="text-right tabular-nums text-neutral-700">{riel(data.vatReturn.payableUsd)}</span></div>
+            </>
+          ) : (
+            <>
+              <div className={row}><span className="font-bold">{COPY.tx.vat}</span><span className="text-right tabular-nums">{money2(0)}</span><span /></div>
+              <p className={note}>{COPY.tx.vatNone}</p>
+            </>
+          )}
+        </div>
+
+        <div className="border-b border-neutral-100">
+          <div className={row}><span className="font-bold">{COPY.tx.wht}</span><span className="text-right tabular-nums">{money2(data.withholding.usd)}</span><span className="text-right tabular-nums text-neutral-700">{data.withholding.recorded ? riel(data.withholding.usd) : ''}</span></div>
+          {!data.withholding.recorded && <p className={note}>{COPY.tx.whtNone}</p>}
+        </div>
+
+        <div>
+          <div className={row}><span className="font-bold">{COPY.tx.salary}</span><span /><span /></div>
+          {!data.salary.recorded && <p className={note}>{COPY.tx.salaryNone}</p>}
+        </div>
+      </section>
+      <p className="px-1 text-sm text-neutral-600">{COPY.tx.rielNote(data.rate.toLocaleString('en-US'))}</p>
+      <p className="px-1 text-sm font-semibold text-neutral-700">{COPY.tx.check}</p>
+    </div>
+  );
+}
+
+interface BankRecData {
+  from: string; to: string; rate: number;
+  coverage: { first: string | null; last: string | null; messages: number };
+  arrived: { usd: number; count: number };
+  open: { usd: number; count: number };
+  byKind: Record<'qr' | 'qr_rung_other' | 'card' | 'card_unconfirmed' | 'cash_deposit' | 'explained' | 'unexplained', { usd: number; count: number }>;
+  lines: { key: string; date: string; time: string; amount: number; currency: string; usd: number; kind: string; detail: string; reason?: string }[];
+  onTheWay: { qrNoMoney: { usd: number; count: number }; inSafe: { usd: number; khr: number; count: number }; card: { usd: number; days: number } };
+  aba: { usd: number; khr: number; count: number };
+  reasons: { code: string; label: string }[];
+}
+
+function BankRecView({ data, onChanged }: { data: BankRecData; onChanged: () => void }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [reason, setReason] = useState('');
+  const [note, setNote] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const k = data.byKind;
+  const row = 'flex items-baseline justify-between gap-3 px-3 py-1.5';
+  const item = (label: string, v: { usd: number; count: number }, tone = '') => (v.count === 0 ? null : (
+    <li className={`${row} ${tone}`}><span>{label}<span className="ml-2 text-xs text-neutral-500">{v.count}</span></span><span className="tabular-nums">{money2(v.usd)}</span></li>
+  ));
+  const unexplained = data.lines.filter((l) => l.kind === 'unexplained');
+  const save = (l: BankRecData['lines'][number]) => {
+    setErr(null);
+    api.post('/office/explain', { date: l.date, key: l.key, reason, note, withLinks: false })
+      .then(() => { setOpen(null); setReason(''); setNote(''); onChanged(); })
+      .catch((x) => setErr(errorText(x)));
+  };
+  const amount = (l: BankRecData['lines'][number]) => (l.currency === 'KHR' ? `${Math.round(l.amount).toLocaleString('en-US')}៛` : money2(l.amount));
+  return (
+    <div className="space-y-3">
+      <p className="px-1 text-sm text-neutral-600">{data.coverage.first && data.coverage.last ? COPY.br.covers(dayLabel(data.coverage.first.slice(0, 10)), dayLabel(data.coverage.last.slice(0, 10))) : COPY.br.noMessages}</p>
+      <div className="grid gap-3 md:grid-cols-2">
+        <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+          <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.br.atBank}</h2>
+          <ul className="text-sm">
+            {item(COPY.br.qr, k.qr)}
+            {item(COPY.br.qrOther, k.qr_rung_other)}
+            {item(COPY.br.card, k.card)}
+            {item(COPY.br.cardNo, k.card_unconfirmed, 'text-amber-800')}
+            {item(COPY.br.cash, k.cash_deposit)}
+            {item(COPY.br.explained, k.explained)}
+            {item(COPY.br.open, k.unexplained, 'font-semibold text-red-700')}
+            <li className={`${row} border-t border-neutral-200 font-bold`}><span>{COPY.br.total}</span><span className="tabular-nums">{money2(data.arrived.usd)}</span></li>
+          </ul>
+          {data.aba.count > 0 && <p className="border-t border-neutral-100 px-3 py-1.5 text-xs text-neutral-600">{COPY.br.aba(money2(data.aba.usd, data.aba.khr), data.aba.count)}</p>}
+        </section>
+        <section className="overflow-hidden rounded-2xl border border-amber-200 bg-white">
+          <h2 className="border-b border-amber-100 px-3 py-2 font-bold">{COPY.br.missing}</h2>
+          <ul className="text-sm">
+            <li className={row}><span>{COPY.br.qrNoMoney(data.onTheWay.qrNoMoney.count)}</span><span className="tabular-nums">{money2(data.onTheWay.qrNoMoney.usd)}</span></li>
+            <li className={row}><span>{COPY.br.inSafe(data.onTheWay.inSafe.count)}</span><span className="tabular-nums">{money2(data.onTheWay.inSafe.usd, data.onTheWay.inSafe.khr)}</span></li>
+            <li className={row}><span>{COPY.br.cardWaiting(data.onTheWay.card.days)}</span><span className="tabular-nums">{money2(data.onTheWay.card.usd)}</span></li>
+          </ul>
+        </section>
+      </div>
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.br.openTitle}</h2>
+        {err && <p className="px-3 py-1 text-sm font-semibold text-red-700">{err}</p>}
+        {unexplained.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.br.none}</p>}
+        <ul className="divide-y divide-neutral-100 text-sm">
+          {unexplained.map((l) => (
+            <li key={l.key} className="px-3 py-1.5">
+              <div className="flex flex-wrap items-center gap-x-4">
+                <span className="w-28">{dayLabel(l.date)}</span>
+                <span className="w-12 tabular-nums text-neutral-600">{l.time}</span>
+                <span className="w-28 text-right font-bold tabular-nums">{amount(l)}</span>
+                <button type="button" onClick={() => { setOpen(open === l.key ? null : l.key); setReason(''); setNote(''); }}
+                  className="ml-auto rounded-md border border-red-300 px-3 py-0.5 text-sm font-semibold text-red-700">{COPY.explain}</button>
+              </div>
+              {open === l.key && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {data.reasons.map((r) => (
+                    <button key={r.code} type="button" onClick={() => setReason(r.code)}
+                      className={`rounded-full border px-3 py-1 text-sm ${reason === r.code ? 'border-neutral-900 bg-neutral-900 text-white' : 'border-neutral-300'}`}>{r.label}</button>
+                  ))}
+                  <input value={note} onChange={(x) => setNote(x.target.value)} placeholder={COPY.br.note} className="h-8 min-w-40 flex-1 rounded-md border border-neutral-300 px-2" />
+                  <button type="button" disabled={!reason} onClick={() => save(l)} className="h-8 rounded-md bg-neutral-900 px-4 font-semibold text-white disabled:opacity-40">{COPY.br.save}</button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
+type OfficePageKey = 'bankrec' | 'sales' | 'payables' | 'receivables' | 'reports' | 'tax' | 'accounting';
+type View = 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec';
+const PAGES: OfficePageKey[] = ['sales', 'bankrec', 'payables', 'receivables', 'reports', 'tax', 'accounting'];
+const PAGE_OF: Record<View, OfficePageKey> = { bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
+const FIRST_VIEW: Record<OfficePageKey, View> = { bankrec: 'bankrec', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'pl', tax: 'tax', accounting: 'books' };
+const monthLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+
 export default function OfficePage() {
   const [today, setToday] = useState<string | null>(null);
   const [date, setDate] = useState<string | null>(null);
@@ -979,7 +1501,32 @@ export default function OfficePage() {
   const [day, setDay] = useState<Day | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
-  const [view, setView] = useState<'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank'>('day');
+  const [view, setView] = useState<View>('day');
+  const [books, setBooks] = useState<BooksPage | null>(null);
+  const [booksPeriod, setBooksPeriod] = useState<'day' | 'month'>('day');
+  const [pl, setPl] = useState<PlData | null>(null);
+  const [recv, setRecv] = useState<ReceivablesData | null>(null);
+  const page = PAGE_OF[view];
+  const subs: { id: string; active: boolean; go: () => void }[] =
+    page === 'bankrec' ? (['bankrec', 'bank', 'deposits', 'card'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
+      : page === 'sales' ? (['day', 'week'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
+        : page === 'accounting' ? (['day', 'month'] as const).map((v) => ({ id: v, active: booksPeriod === v, go: () => setBooksPeriod(v) }))
+          : [];
+  const bookMonth = (view === 'books' && booksPeriod === 'month') || view === 'pl' || view === 'tax' || view === 'bankrec';
+  const [brec, setBrec] = useState<BankRecData | null>(null);
+  const [tax, setTax] = useState<TaxData | null>(null);
+  const openPage = (pg: OfficePageKey) => setView(FIRST_VIEW[pg]);
+  const step = (n: number) => {
+    if (!date) return date;
+    if (view === 'week') return shiftDate(date, 7 * n);
+    if (bookMonth) {
+      const d = new Date(`${date.slice(0, 7)}-01T12:00:00Z`);
+      d.setUTCMonth(d.getUTCMonth() + n);
+      const first = d.toISOString().slice(0, 10);
+      return first > (today ?? first) ? (today ?? first) : first;
+    }
+    return shiftDate(date, n);
+  };
   const [money, setMoney] = useState<MoneyPage | null>(null);
   const [card, setCard] = useState<CardPage | null>(null);
   const [dep, setDep] = useState<DepositsPage | null>(null);
@@ -1009,6 +1556,46 @@ export default function OfficePage() {
     let live = true;
     api.get('/office/week', { params: { date } })
       .then(({ data }) => { if (live) setWeek(data); })
+      .catch((e) => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [date, tick, view]);
+  useEffect(() => {
+    if (!date || view !== 'pl') return;
+    let live = true;
+    api.get('/office/reports/pl', { params: { date } })
+      .then(({ data }) => { if (live) setPl(data); })
+      .catch((e) => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [date, tick, view]);
+  useEffect(() => {
+    if (!date || view !== 'bankrec') return;
+    let live = true;
+    api.get('/office/bankrec', { params: { date } })
+      .then(({ data }) => { if (live) setBrec(data); })
+      .catch((e) => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [date, tick, view]);
+  useEffect(() => {
+    if (!date || view !== 'tax') return;
+    let live = true;
+    api.get('/office/tax', { params: { date } })
+      .then(({ data }) => { if (live) setTax(data); })
+      .catch((e) => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [date, tick, view]);
+  useEffect(() => {
+    if (view !== 'receivables') return;
+    let live = true;
+    api.get('/office/receivables')
+      .then(({ data }) => { if (live) setRecv(data); })
+      .catch((e) => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [tick, view]);
+  useEffect(() => {
+    if (!date || view !== 'books') return;
+    let live = true;
+    api.get('/office/books', { params: { date } })
+      .then(({ data }) => { if (live) setBooks(data); })
       .catch((e) => { if (live) setError(errorText(e)); });
     return () => { live = false; };
   }, [date, tick, view]);
@@ -1044,23 +1631,42 @@ export default function OfficePage() {
 
   const dayBtn = (active: boolean) => `h-9 rounded-lg px-3 text-sm font-semibold ${active ? 'bg-[#27995f] text-white' : 'border border-neutral-200 bg-white hover:bg-neutral-50'}`;
   return (
-    <main className="mx-auto max-w-6xl space-y-3 p-3 pb-10 sm:px-6 sm:py-4">
-      <nav className="flex flex-wrap items-center gap-2" aria-label={COPY.pickDate}>
-        <h1 className="mr-1 text-2xl font-bold tracking-tight">{COPY.title}</h1>
-        <div className="flex h-9 max-w-full overflow-x-auto rounded-lg border border-neutral-200 bg-white p-0.5" role="tablist">
-          {(['day', 'week', 'money', 'deposits', 'card', 'bank'] as const).map((v) => (
-            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
-              className={`shrink-0 whitespace-nowrap rounded-md px-2.5 text-sm font-semibold ${view === v ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{v === 'day' ? COPY.viewDay : v === 'week' ? COPY.viewWeek : v === 'money' ? COPY.viewMoney : v === 'deposits' ? COPY.viewDeposits : v === 'card' ? COPY.viewCard : COPY.viewBank}</button>
+    <div className="mx-auto flex max-w-7xl gap-5 p-3 pb-10 sm:px-6 sm:py-4">
+      <aside className="hidden w-40 shrink-0 md:block">
+        <h1 className="px-2 pb-3 text-2xl font-bold tracking-tight">{COPY.title}</h1>
+        <nav className="space-y-0.5" aria-label={COPY.title}>
+          {PAGES.map((pg) => (
+            <button key={pg} type="button" aria-current={page === pg ? 'page' : undefined} onClick={() => openPage(pg)}
+              className={`block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold ${page === pg ? 'bg-neutral-900 text-white' : 'text-neutral-700 hover:bg-neutral-100'}`}>{COPY.pages[pg]}</button>
           ))}
-        </div>
-        {(view === 'day' || view === 'week' || view === 'money') && (
+        </nav>
+        <Link href="/dashboard" className="mt-4 block rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm font-semibold">{COPY.pos}</Link>
+      </aside>
+    <main className="min-w-0 flex-1 space-y-3">
+      <div className="flex gap-1 overflow-x-auto md:hidden" role="tablist">
+        {PAGES.map((pg) => (
+          <button key={pg} type="button" role="tab" aria-selected={page === pg} onClick={() => openPage(pg)}
+            className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm font-semibold ${page === pg ? 'bg-neutral-900 text-white' : 'bg-white text-neutral-700'}`}>{COPY.pages[pg]}</button>
+        ))}
+      </div>
+      <nav className="flex flex-wrap items-center gap-2" aria-label={COPY.pickDate}>
+        <h2 className="mr-1 text-xl font-bold tracking-tight">{COPY.pages[page]}</h2>
+        {subs.length > 1 && (
+          <div className="flex h-9 rounded-lg border border-neutral-200 bg-white p-0.5" role="tablist">
+            {subs.map((sb) => (
+              <button key={sb.id} type="button" role="tab" aria-selected={sb.active} onClick={sb.go}
+                className={`whitespace-nowrap rounded-md px-3 text-sm font-semibold ${sb.active ? 'bg-neutral-900 text-white' : 'text-neutral-700'}`}>{COPY.subs[sb.id]}</button>
+            ))}
+          </div>
+        )}
+        {(view === 'day' || view === 'week' || view === 'money' || view === 'books' || view === 'pl' || view === 'tax' || view === 'bankrec') && (
           <>
         <button type="button" className={dayBtn(date === today)} onClick={() => setDate(today)}>{COPY.today}</button>
-        <button type="button" className={dayBtn(date === shiftDate(today, -1))} onClick={() => setDate(shiftDate(today, -1))}>{COPY.yesterday}</button>
+        {view === 'day' && <button type="button" className={dayBtn(date === shiftDate(today, -1))} onClick={() => setDate(shiftDate(today, -1))}>{COPY.yesterday}</button>}
         <div className="flex h-9 items-center rounded-lg border border-neutral-200 bg-white">
-          <button type="button" aria-label={view === 'week' ? COPY.prevWeek : 'Previous day'} className="flex size-9 items-center justify-center" onClick={() => setDate(shiftDate(date, view === 'week' ? -7 : -1))}><ChevronLeft className="size-5" /></button>
-          <span className="min-w-24 text-center text-sm font-bold">{view === 'week' && week ? COPY.weekLabel(dayLabel(week.start), dayLabel(week.end)) : dayLabel(date)}</span>
-          <button type="button" aria-label={view === 'week' ? COPY.nextWeek : 'Next day'} className="flex size-9 items-center justify-center disabled:opacity-30" disabled={view === 'week' ? (week ? week.end >= today : true) : date >= today} onClick={() => setDate(shiftDate(date, view === 'week' ? 7 : 1))}><ChevronRight className="size-5" /></button>
+          <button type="button" aria-label={view === 'week' ? COPY.prevWeek : 'Previous'} className="flex size-9 items-center justify-center" onClick={() => setDate(step(-1))}><ChevronLeft className="size-5" /></button>
+          <span className="min-w-24 text-center text-sm font-bold">{view === 'week' && week ? COPY.weekLabel(dayLabel(week.start), dayLabel(week.end)) : bookMonth ? monthLabel(date) : dayLabel(date)}</span>
+          <button type="button" aria-label={view === 'week' ? COPY.nextWeek : 'Next'} className="flex size-9 items-center justify-center disabled:opacity-30" disabled={view === 'week' ? (week ? week.end >= today : true) : bookMonth ? date.slice(0, 7) >= today.slice(0, 7) : date >= today} onClick={() => setDate(step(1))}><ChevronRight className="size-5" /></button>
         </div>
         <label className="flex h-9 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-2 text-sm">
           <CalendarDays className="size-5" aria-hidden />
@@ -1071,7 +1677,7 @@ export default function OfficePage() {
         <button type="button" aria-label={COPY.refresh} onClick={() => setTick((n) => n + 1)} className="ml-auto flex size-9 items-center justify-center rounded-lg border border-neutral-200 bg-white">
           <RefreshCw className={`size-5 ${loading ? 'animate-spin' : ''}`} />
         </button>
-        <Link href="/dashboard" className="flex h-9 items-center rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold">{COPY.pos}</Link>
+        <Link href="/dashboard" className="flex h-9 items-center rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold md:hidden">{COPY.pos}</Link>
       </nav>
 
       {error && <p className="rounded-xl bg-red-100 p-3 font-semibold text-red-800">{error}</p>}
@@ -1081,6 +1687,11 @@ export default function OfficePage() {
       {view === 'card' && card && <CardView page={card} onPage={setCard} />}
       {view === 'money' && money && <MoneyView page={money} date={date} onPage={setMoney} />}
       {view === 'bank' && <BankCheck />}
+      {view === 'pl' && (pl && pl.from.slice(0, 7) === date.slice(0, 7) ? <PlView data={pl} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
+      {view === 'receivables' && recv && <ReceivablesView data={recv} />}
+      {view === 'bankrec' && (brec && brec.from.slice(0, 7) === date.slice(0, 7) ? <BankRecView data={brec} onChanged={() => setTick((n) => n + 1)} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
+      {view === 'tax' && (tax && tax.from.slice(0, 7) === date.slice(0, 7) ? <TaxView data={tax} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
+      {view === 'books' && books && <BooksView page={books} date={date} period={booksPeriod} onPage={setBooks} />}
 
       {view === 'week' && week && <WeekTable week={week} onPick={(d) => { setDate(d); setView('day'); }} />}
 
@@ -1136,5 +1747,6 @@ export default function OfficePage() {
         );
       })()}
     </main>
+    </div>
   );
 }
