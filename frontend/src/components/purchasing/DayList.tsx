@@ -13,7 +13,7 @@ import { Btn, Card, ItemSearch, Label, Phone, VendorPicker, bigName, errorText, 
 import { MicCard, heardName, useHeard } from './Voice';
 import { PhotoThumb } from './ItemPhoto';
 import { BarToOrder, Count, OnHand } from './Count';
-import { OrderCard, type OrderSummary } from './Orders';
+import { OrderCard, openTelegram, type OrderSummary } from './Orders';
 
 type Area = 'kitchen' | 'bar';
 
@@ -454,14 +454,19 @@ export function ManagerList({ me, onBack, onEdit }: { me: Me; onBack: () => void
   const late = nowHm >= data.cutoff;
   /** One supplier at a time. A supplier's order is marked sent; Market goes to Receive as the shopping list. */
   const sendOne = (key: string, name: string) => {
+    // A supplier: Telegram opens with the order typed in; Ly picks their group and taps send.
+    const win = key !== 'market' ? window.open('', '_blank') : null;
     setSending(key);
     api.post('/purchasing/list/send', { vendor: key })
       .then(async ({ data: d }) => {
-        for (const o of d.orders as Array<{ id: number }>) if (key !== 'market') await api.post(`/purchasing/orders/${o.id}/ordered`, {}).catch(() => undefined);
+        const made = d.orders as Array<{ id: number }>;
+        for (const o of made) if (key !== 'market') await api.post(`/purchasing/orders/${o.id}/ordered`, {}).catch(() => undefined);
         toast.success(`${tr(lang, 'បានផ្ញើ', 'Sent')}: ${name}`);
         load();
+        if (key !== 'market' && made[0]) await openTelegram(made[0].id, win);
+        else if (win) win.close();
       })
-      .catch((error) => toast.error(errorText(error, 'Could not send')))
+      .catch((error) => { if (win) win.close(); toast.error(errorText(error, 'Could not send')); })
       .finally(() => setSending(null));
   };
   const closeSheet = () => { setSheet(null); load(); };
@@ -492,7 +497,7 @@ export function ManagerList({ me, onBack, onEdit }: { me: Me; onBack: () => void
             {g.key !== 'new' && (
               <button type="button" disabled={sending !== null} onClick={() => sendOne(g.key, g.name)}
                 className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-full bg-[#1B4332] px-4 text-sm font-semibold text-white active:scale-[0.98] disabled:opacity-50">
-                <Send className="size-4" /> {sending === g.key ? '…' : tr(lang, 'ផ្ញើ', 'Send')}
+                <Send className="size-4" /> {sending === g.key ? '…' : g.key === 'market' ? tr(lang, 'ផ្ញើ', 'Send') : tr(lang, 'ផ្ញើ Telegram', 'Send · Telegram')}
               </button>
             )}
           </div>

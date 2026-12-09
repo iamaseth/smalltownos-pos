@@ -295,6 +295,20 @@ function telegramUrl(o: OrderSummary, link: string): string {
   return `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(items)}`;
 }
 
+/**
+ * After Send on Ordering: Telegram opens straight away with the order typed in. The window is opened on the
+ * tap (phones block it later) and pointed at Telegram once the order and its supplier link are ready.
+ */
+export async function openTelegram(orderId: number, win: Window | null): Promise<void> {
+  const [{ data: d }, { data: link }] = await Promise.all([
+    api.get(`/purchasing/orders/${orderId}`),
+    api.post(`/purchasing/orders/${orderId}/vendor-link`),
+  ]);
+  const o: Order = d.order;
+  const url = telegramUrl({ number: o.number, lines: o.lines.map((l) => ({ name: l.description, quantity: l.quantity, unit: l.unit })) } as OrderSummary, `${window.location.origin}${link.path}`);
+  if (win) win.location.href = url; else window.location.href = url;
+}
+
 type Tab = 'draft' | 'sent' | 'received' | 'history';
 const vendorTitle = (o: OrderSummary) =>
   o.kind === 'market' ? T('ផ្សារ', 'Market') : o.kind === 'other' ? (o.items_summary ?? T('ផ្សេង', 'Other')) : o.vendor_name ?? o.usual_vendor_name ?? T('មិនទាន់មានអ្នកផ្គត់ផ្គង់', 'No vendor yet');
