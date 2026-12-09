@@ -24,11 +24,11 @@ type View =
 
 function Tile({ tone, icon, title, sub, onClick }: { tone: string; icon: React.ReactNode; title: string; sub: string; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className={`flex min-h-28 w-full items-center gap-4 rounded-2xl px-5 py-5 text-left text-white shadow-sm active:scale-[0.99] ${tone}`}>
-      <span className="shrink-0">{icon}</span>
+    <button type="button" onClick={onClick} className={`flex aspect-square w-full flex-col justify-between rounded-2xl p-4 text-left text-white shadow-sm active:scale-[0.98] ${tone}`}>
+      <span>{icon}</span>
       <span>
         <span className="block text-2xl font-bold leading-tight">{title}</span>
-        <span className="block text-sm text-white/85">{sub}</span>
+        <span className="block text-sm leading-snug text-white/85">{sub}</span>
       </span>
     </button>
   );
@@ -100,20 +100,22 @@ function PurchasingApp({ phone }: { phone: PhoneMode | null }) {
           <Smartphone className="size-6" /><span><span className="block font-bold">Phones</span><span className="block text-xs text-neutral-500">Approve a phone once; then just a PIN</span></span>
         </button>
       )}
+      <div className="grid grid-cols-2 gap-3">
       {me.can_manage_vendors && (
-        <Tile tone="bg-[#0362A0]" icon={<ClipboardList className="size-9" />} title="Today's list" sub="Kitchen and bar: check, tidy, send" onClick={() => setView({ name: 'list' })} />
+        <Tile tone="bg-[#0362A0]" icon={<ClipboardList className="size-9" />} title="AI list" sub="From sales: check, send" onClick={() => setView({ name: 'list' })} />
       )}
       {me.can_receive && (
-        <Tile tone="bg-[#c2410c]" icon={<ShoppingBag className="size-9" />} title="Market / Other" sub="Wet market items, or other things (wifi, repairs)" onClick={() => setView({ name: 'market' })} />
+        <Tile tone="bg-[#c2410c]" icon={<ShoppingBag className="size-9" />} title="Market" sub="Wet market, wifi, repairs" onClick={() => setView({ name: 'market' })} />
       )}
       {me.can_order && (
-        <Tile tone="bg-neutral-900" icon={<ShoppingCart className="size-9" />} title="Order" sub="Speak or tap what we need" onClick={() => setView({ name: 'order', edit: null })} />
+        <Tile tone="bg-neutral-900" icon={<ShoppingCart className="size-9" />} title="Order" sub="Say it or tap it" onClick={() => setView({ name: 'order', edit: null })} />
       )}
       {me.can_receive && (
         <Tile tone="bg-[#166534]" icon={<Truck className="size-9" />} title="Receive"
           sub={waiting.length === 0 ? 'Nothing waiting' : `${waiting.length} deliver${waiting.length === 1 ? 'y' : 'ies'} waiting`}
           onClick={() => setView({ name: 'orders' })} />
       )}
+      </div>
 
       <Label>Waiting to arrive</Label>
       {waiting.length === 0 && <p className="px-1 text-sm text-neutral-500">No orders waiting.</p>}
@@ -126,7 +128,7 @@ function PurchasingApp({ phone }: { phone: PhoneMode | null }) {
           {me.can_receive && <button type="button" onClick={() => setView({ name: 'receive', id: o.id })} className="shrink-0 text-sm font-bold text-emerald-800">Receive ›</button>}
         </Card>
       ))}
-      <button type="button" onClick={() => setView({ name: 'orders' })} className="block w-full py-3 text-center text-sm font-semibold text-blue-700 underline">All orders and drafts ›</button>
+      <button type="button" onClick={() => setView({ name: 'orders' })} className="block w-full py-3 text-center text-sm font-semibold text-blue-700 underline">All orders ›</button>
     </Phone>
   );
 }
