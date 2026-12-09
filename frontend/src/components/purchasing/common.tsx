@@ -35,6 +35,19 @@ export interface Me { name: string | null; role: string | null; can_order: boole
 export type Lang = 'km' | 'en';
 /** Khmer mode: "ខ្មែរ · English". English mode: English only. */
 export const tr = (lang: Lang | undefined, km: string, en: string) => (lang === 'en' ? en : `${km} · ${en}`);
+/**
+ * The language of the person using the app, for the shared pieces (buttons, pickers, review) that are not
+ * given it directly. Set by the Purchasing page when it knows who is signed in.
+ */
+let uiLang: Lang | undefined;
+export const setUiLang = (lang: Lang | undefined) => { uiLang = lang; };
+export const T = (km: string, en: string) => tr(uiLang, km, en);
+
+/** A sentence in Khmer with the English under it (or English only when the person chose EN). */
+export function Two({ lang, km, en, className = '' }: { lang?: Lang; km: string; en: string; className?: string }) {
+  if (lang === 'en') return <span className={className}>{en}</span>;
+  return <span className={className}>{km}<span className="block text-[0.8em] font-normal text-neutral-500">{en}</span></span>;
+}
 /** The big name and the small one under it. */
 export const bigName = (lang: Lang | undefined, name: string, nameKm: string | null) => (lang === 'en' ? name : nameKm || name);
 export const smallName = (lang: Lang | undefined, name: string, nameKm: string | null) => (lang === 'en' ? nameKm : nameKm ? name : null);
@@ -80,10 +93,10 @@ export const moneyFrom = (minor: number | null, currency: PurchaseCurrency | nul
   : { text: currency === 'USD' ? (minor / 100).toFixed(2) : String(minor), currency, manual: true });
 export const moneyMinor = (v: MoneyValue): number | null => (v.text.trim() ? parseAmountMinor(v.text, v.currency) : null);
 
-export function MoneyInput({ value, onChange, placeholder = 'Price (optional)', big }: { value: MoneyValue; onChange: (v: MoneyValue) => void; placeholder?: string; big?: boolean }) {
+export function MoneyInput({ value, onChange, placeholder, big }: { value: MoneyValue; onChange: (v: MoneyValue) => void; placeholder?: string; big?: boolean }) {
   return (
     <div className="flex items-stretch gap-2">
-      <input inputMode="decimal" placeholder={placeholder} value={value.text}
+      <input inputMode="decimal" placeholder={placeholder ?? T('តម្លៃ (បើមាន)', 'Price (optional)')} value={value.text}
         className={`w-full min-w-0 rounded-xl border bg-white px-3 ${big ? 'h-14 text-2xl font-bold' : 'h-12 text-base'}`}
         onChange={(e) => {
           const text = e.target.value;
@@ -218,10 +231,10 @@ export function PaidWith({ value, onChange, till }: { value: 'till' | 'other'; o
   return (
     <div className="space-y-1">
       <div className="grid grid-cols-2 gap-2">
-        <Btn tone={value === 'till' ? 'black' : 'white'} disabled={!till.allowed} onClick={() => onChange('till')}>Cash from till</Btn>
-        <Btn tone={value === 'other' ? 'black' : 'white'} onClick={() => onChange('other')} className="text-sm">Other (bank / owner card)</Btn>
+        <Btn tone={value === 'till' ? 'black' : 'white'} disabled={!till.allowed} onClick={() => onChange('till')}>{T('សាច់ប្រាក់ពីថត', 'Cash from till')}</Btn>
+        <Btn tone={value === 'other' ? 'black' : 'white'} onClick={() => onChange('other')} className="text-sm">{T('ផ្សេង (ធនាគារ / កាតម្ចាស់)', 'Other (bank / owner card)')}</Btn>
       </div>
-      {!till.allowed && <p className="px-1 text-xs text-neutral-500">Cash from till is off: {till.reason}</p>}
+      {!till.allowed && <p className="px-1 text-xs text-neutral-500">{T('មិនអាចយកពីថតបាន', 'Cash from till is off')}: {till.reason}</p>}
     </div>
   );
 }
@@ -247,7 +260,7 @@ function upload(photo: Photo): Promise<number> {
 let photoSeq = 0;
 const newPhotoKey = () => `photo-${(photoSeq += 1)}-${Date.now()}`;
 
-export const NO_INTERNET = 'No internet. Everything is kept here: tap Save again when you are back online.';
+export const NO_INTERNET = 'គ្មានអ៊ីនធឺណិត · No internet. Everything is kept here: tap Save again when you are back online.';
 
 /** Before saving: send any photo still waiting. Throws NO_INTERNET if one cannot go yet. */
 export async function photosForSave(photos: Photo[], setPhotos: SetPhotos): Promise<Array<{ media_id: number; kind: Photo['kind'] }>> {
@@ -296,7 +309,7 @@ export function PhotoBoxes({ photos, onChange, slots }: { photos: Photo[]; onCha
       onChange((all) => [...all, photo]);
       send(photo);
     } catch {
-      toast.error('The photo could not be read. Take it again.');
+      toast.error(T('មិនអាចអានរូបថតបាន ថតម្តងទៀត', 'The photo could not be read. Take it again.'));
     } finally {
       setBusy(false);
     }
@@ -327,14 +340,14 @@ export function PhotoBoxes({ photos, onChange, slots }: { photos: Photo[]; onCha
           ))}
         </div>
       )}
-      {waiting.length > 0 && <p className="px-1 text-xs text-amber-800">Photo kept on this phone. It sends by itself when there is internet.</p>}
+      {waiting.length > 0 && <p className="px-1 text-xs text-amber-800">{T('រូបថតរក្សាទុកលើទូរស័ព្ទ វានឹងផ្ញើពេលមានអ៊ីនធឺណិត', 'Photo kept on this phone. It sends by itself when there is internet.')}</p>}
     </div>
   );
 }
 
 /* ── item search (for fixing a line or adding by hand) ────────────────── */
 
-export function ItemSearch({ onPick, placeholder = 'Search ingredients…', autoFocus }: { onPick: (item: Item) => void; placeholder?: string; autoFocus?: boolean }) {
+export function ItemSearch({ onPick, placeholder, autoFocus }: { onPick: (item: Item) => void; placeholder?: string; autoFocus?: boolean }) {
   const [q, setQ] = useState('');
   const [results, setResults] = useState<Item[]>([]);
   useEffect(() => {
@@ -350,7 +363,7 @@ export function ItemSearch({ onPick, placeholder = 'Search ingredients…', auto
     <div className="space-y-1">
       <div className="flex items-center gap-2 rounded-xl border bg-white px-3">
         <Search className="size-4 text-neutral-400" />
-        <input autoFocus={autoFocus} value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder} className="h-12 w-full bg-transparent text-base outline-none" />
+        <input autoFocus={autoFocus} value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder ?? T('ស្វែងរកគ្រឿងផ្សំ', 'Search ingredients…')} className="h-12 w-full bg-transparent text-base outline-none" />
       </div>
       {shown.map((item) => (
         <button key={item.id} type="button" onClick={() => { if (shown.length > 1) void api.post('/purchasing/words', { word: q.trim(), supply_id: item.id }).catch(() => {}); onPick(item); setQ(''); }}
@@ -377,7 +390,7 @@ export function VendorPicker({ onPick, onNew, onCancel, canAdd }: { onPick: (v: 
   return (
     <Card className="space-y-2">
       <div className="flex gap-2">
-        <input autoFocus className={inputClass} placeholder="Search vendor" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input autoFocus className={inputClass} placeholder={T('ស្វែងរកអ្នកផ្គត់ផ្គង់', 'Search vendor')} value={q} onChange={(e) => setQ(e.target.value)} />
         <Btn onClick={onCancel}>Cancel</Btn>
       </div>
       <div className="max-h-72 space-y-1 overflow-y-auto">
@@ -387,7 +400,7 @@ export function VendorPicker({ onPick, onNew, onCancel, canAdd }: { onPick: (v: 
             <span className="block text-xs text-neutral-500">{[v.phone, v.contact_name].filter(Boolean).join(' · ')}</span>
           </button>
         ))}
-        {vendors.length === 0 && <p className="px-1 py-2 text-sm text-neutral-500">No vendor found.</p>}
+        {vendors.length === 0 && <p className="px-1 py-2 text-sm text-neutral-500">{T('រកមិនឃើញ', 'No vendor found.')}</p>}
       </div>
       {canAdd && <Btn tone="black" className="w-full" onClick={() => onNew(q.trim())}><Plus className="size-5" /> New vendor</Btn>}
     </Card>
@@ -475,21 +488,21 @@ export function NewVendorScreen({ initialName = '', fromDelivery = [], onSaved, 
 
 /* ── review ───────────────────────────────────────────────────────────── */
 
-export function ReviewScreen({ sub, from, fromSub, sectionTitle, rows, usd, khr, paid, photos, extraRows, onEdit, onConfirm, saving, confirmLabel = 'Confirm · save' }: {
+export function ReviewScreen({ sub, from, fromSub, sectionTitle, rows, usd, khr, paid, photos, extraRows, onEdit, onConfirm, saving, confirmLabel }: {
   sub: string; from: string; fromSub: string; sectionTitle: string; rows: Array<{ label: string; value: string; tone?: 'red' }>;
   usd: number; khr: number; paid: 'till' | 'other' | null; photos: Photo[]; extraRows?: Array<{ label: string; value: string }>;
   onEdit: () => void; onConfirm: () => void; saving: boolean; confirmLabel?: string;
 }) {
   return (
-    <Phone title="Review" sub={sub} onBack={onEdit}
+    <Phone title={T('ពិនិត្យ', 'Review')} sub={sub} onBack={onEdit}
       footer={(
         <div className="grid grid-cols-[1fr_2fr] gap-2">
-          <Btn onClick={onEdit}>Edit</Btn>
-          <Btn tone="green" disabled={saving} onClick={onConfirm}><Check className="size-5" /> {saving ? 'Saving…' : confirmLabel}</Btn>
+          <Btn onClick={onEdit}>{T('កែ', 'Edit')}</Btn>
+          <Btn tone="green" disabled={saving} onClick={onConfirm}><Check className="size-5" /> {saving ? '…' : (confirmLabel ?? T('បញ្ជាក់ · រក្សាទុក', 'Confirm · save'))}</Btn>
         </div>
       )}>
       <Card>
-        <p className="text-xs font-bold uppercase tracking-wide text-neutral-500">From</p>
+        <p className="text-xs font-bold uppercase tracking-wide text-neutral-500">{T('ពី', 'From')}</p>
         <p className="text-lg font-bold">{from}</p>
         <p className="text-xs text-neutral-500">{fromSub}</p>
       </Card>
@@ -506,13 +519,13 @@ export function ReviewScreen({ sub, from, fromSub, sectionTitle, rows, usd, khr,
       </Card>
       {(usd > 0 || khr > 0) && (
         <Card tone="orange">
-          <div className="flex items-baseline justify-between"><span className="font-semibold">Total paid</span><span className="text-2xl font-bold">{totalsText(usd, khr)}</span></div>
+          <div className="flex items-baseline justify-between"><span className="font-semibold">{T('សរុបបានបង់', 'Total paid')}</span><span className="text-2xl font-bold">{totalsText(usd, khr)}</span></div>
           {paid === 'till' ? (
             <>
-              <p className="mt-1 text-sm font-semibold text-orange-900">Cash from till: recorded as spent on today’s shift.</p>
+              <p className="mt-1 text-sm font-semibold text-orange-900">{T('សាច់ប្រាក់ពីថត៖ កត់ត្រាក្នុងវេនថ្ងៃនេះ', 'Cash from till: recorded as spent on today’s shift.')}</p>
               <p className="text-xs text-orange-900">The cashier’s closing count will expect {totalsText(usd, khr).replace(' + ', ' and ')} less.</p>
             </>
-          ) : paid === 'other' ? <p className="mt-1 text-sm text-orange-900">Paid another way (bank / owner card). The till is not changed.</p> : null}
+          ) : paid === 'other' ? <p className="mt-1 text-sm text-orange-900">{T('បង់តាមវិធីផ្សេង ថតប្រាក់មិនប្រែប្រួល', 'Paid another way (bank / owner card). The till is not changed.')}</p> : null}
         </Card>
       )}
       <Card className="flex items-center gap-3">

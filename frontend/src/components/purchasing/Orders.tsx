@@ -8,7 +8,7 @@ import {
   Btn, Card, ItemSearch, Label, MoneyInput, Pills, Segment, PaidWith, Phone, PhotoBoxes, ReviewScreen, Stepper, VendorPicker, NewVendorScreen,
   emptyMoney, errorText, inputClass, money, moneyMinor, nowText, timeText, totalsText, unitsFor, whoText,
   type Item, type Me, type MoneyValue, type Order, type Photo, type Vendor,
-  photosForSave, tr,
+  photosForSave, tr, T,
 } from './common';
 import { AskSheet, MicCard, heardName, nextQuestion, useHeard, type Heard } from './Voice';
 import { InvoiceList, type InvoiceRow } from './Door';
@@ -133,7 +133,7 @@ export function OrderForm({ me, initial, onSaved, onBack }: { me: Me; initial?: 
 
   const check = (): string | null => {
     if (waiting.some((h) => h.state === 'which')) return `Which ${waiting.find((h) => h.state === 'which')?.parsed.name}? Tap one`;
-    if (lines.length === 0) return 'Say or tap what we need';
+    if (lines.length === 0) return T('និយាយ ឬចុចអ្វីដែលត្រូវការ', 'Say or tap what we need');
     const missing = lines.find((h) => !(Number(h.quantity) > 0));
     return missing ? `How much ${heardName(missing)}?` : null;
   };
@@ -153,7 +153,7 @@ export function OrderForm({ me, initial, onSaved, onBack }: { me: Me; initial?: 
       };
       let res = initial ? await api.put(`/purchasing/orders/${initial.id}`, body) : await api.post('/purchasing/orders', body);
       if (andOrder) res = await api.post(`/purchasing/orders/${res.data.order.id}/ordered`, {});
-      toast.success(andOrder ? `Order ${res.data.order.number} saved` : 'Draft saved');
+      toast.success(T('បានរក្សាទុក', 'Saved'));
       onSaved(res.data.order);
     } catch (error) {
       toast.error(errorText(error, 'Could not save the order'));
@@ -165,29 +165,29 @@ export function OrderForm({ me, initial, onSaved, onBack }: { me: Me; initial?: 
 
   if (review) {
     return (
-      <ReviewScreen sub="Order · check before saving" from={whoText(me.name, me.role)} fromSub={nowText()} sectionTitle={`Order · ${lines.length} items`}
+      <ReviewScreen sub={T('ការបញ្ជាទិញ', 'Order')} from={whoText(me.name, me.role)} fromSub={nowText()} sectionTitle={`Order · ${lines.length} items`}
         rows={lines.map((h) => ({ label: `${h.state === 'new' ? 'New: ' : ''}${heardName(h)}`, value: qtyText(h.quantity, h.unit) }))}
         extraRows={note.trim() ? [{ label: 'Note', value: note.trim() }] : []}
-        usd={0} khr={0} paid={null} photos={[]} confirmLabel="Save order"
+        usd={0} khr={0} paid={null} photos={[]} confirmLabel={T('រក្សាទុក', 'Save order')}
         onEdit={() => setReview(false)} onConfirm={() => void save(true)} saving={saving} />
     );
   }
 
   return (
-    <Phone title={initial ? `Edit ${initial.number}` : 'New order'} sub={whoText(me.name, me.role)} onBack={onBack}
+    <Phone title={initial ? `${T('កែ', 'Edit')} ${initial.number}` : T('ការបញ្ជាទិញថ្មី', 'New order')} sub={whoText(me.name, me.role)} onBack={onBack}
       footer={(
         <div className="grid grid-cols-2 gap-2">
-          <Btn disabled={saving} onClick={() => void save(false)}>Save draft</Btn>
+          <Btn disabled={saving} onClick={() => void save(false)}>{T('រក្សាទុក', 'Save draft')}</Btn>
           <Btn tone="black" onClick={() => {
             if (nextQuestion(voice.heard, false)) { setAsking(true); return; }
             const p = check(); if (p) toast.error(p); else setReview(true);
-          }}>Review</Btn>
+          }}>{T('ពិនិត្យ', 'Review')}</Btn>
         </div>
       )}>
       {fromSales
         ? <SalesFill me={me} onClose={() => setFromSales(false)} onAdd={(rows) => { rows.forEach((r) => voice.addItem(r.item, r.quantity, r.unit)); setFromSales(false); toast.success(`Added ${rows.length} items. Check the amounts.`); }} />
         : <Btn className="w-full" onClick={() => setFromSales(true)}><span className="flex items-center justify-center gap-2"><TrendingUp size={18} /> Fill from sales</span></Btn>}
-      <MicCard prompt="Say item and amount" example="“chicken five kilo … fish three … lemongrass two kilo”" onText={voice.addText} onAdded={() => setAsking(true)} />
+      <MicCard prompt={T('និយាយមុខទំនិញ និងចំនួន', 'Say item and amount')} example="“chicken five kilo … fish three … lemongrass two kilo”" onText={voice.addText} onAdded={() => setAsking(true)} />
       {question && (
         <AskSheet key={`${question.h.key}-${question.ask}`} question={question}
           units={question.h.item ? unitsFor(question.h.item.base_unit, Boolean(question.h.item.pack_size)) : ['each', 'kg', 'g', 'l', 'ml']}
@@ -195,7 +195,7 @@ export function OrderForm({ me, initial, onSaved, onBack }: { me: Me; initial?: 
       )}
       {voice.heard.length > 0 && (
         <>
-          <Label>Heard</Label>
+          <Label>{T('បានឮ', 'Heard')}</Label>
           <div className="flex flex-wrap gap-2">
             {voice.heard.map((h) => {
               const cls = h.state === 'matched' ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
@@ -225,7 +225,7 @@ export function OrderForm({ me, initial, onSaved, onBack }: { me: Me; initial?: 
         {lines.length === 0 && <p className="p-3 text-sm text-neutral-500">Nothing yet. Say it, or add by name below.</p>}
         {lines.map((h) => <OrderLineRow key={h.key} h={h} onChange={(c) => voice.patch(h.key, c)} onRemove={() => voice.remove(h.key)} onOtherKinds={() => voice.patch(h.key, { state: 'which', choices: h.item ? [h.item, ...h.choices] : h.choices })} />)}
       </Card>
-      <ItemSearch placeholder="Or add an item by name…" onPick={(item) => { voice.addItem(item); setAsking(true); }} />
+      <ItemSearch placeholder={T('ឬបន្ថែមតាមឈ្មោះ', 'Or add an item by name…')} onPick={(item) => { voice.addItem(item); setAsking(true); }} />
       <p className="px-1 text-xs text-neutral-500">No vendor needed now. Buy the usual way; add the vendor when it arrives.</p>
       <label className="block space-y-1"><span className="text-sm font-semibold">Note</span><input className={inputClass} placeholder="Need before 10 am" value={note} onChange={(e) => setNote(e.target.value)} /></label>
     </Phone>
@@ -291,7 +291,7 @@ function supplierText(o: OrderSummary, link: string): string {
 
 type Tab = 'draft' | 'sent' | 'received' | 'history';
 const vendorTitle = (o: OrderSummary) =>
-  o.kind === 'market' ? 'Market' : o.kind === 'other' ? (o.items_summary ?? 'Other') : o.vendor_name ?? o.usual_vendor_name ?? 'No vendor yet';
+  o.kind === 'market' ? T('ផ្សារ', 'Market') : o.kind === 'other' ? (o.items_summary ?? T('ផ្សេង', 'Other')) : o.vendor_name ?? o.usual_vendor_name ?? T('មិនទាន់មានអ្នកផ្គត់ផ្គង់', 'No vendor yet');
 
 /** One order: the vendor big, then its items, then one or two buttons. */
 export function OrderCard({ o, me, onReceive, onEdit, onChanged, receiveOnly }: { o: OrderSummary; me: Me; onReceive: (id: number) => void; onEdit: (id: number) => void; onChanged: () => void; receiveOnly?: boolean }) {
@@ -489,12 +489,12 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
       setDoorPaid(data.door_payment ?? null);
       if (o.vendor_id) {
         setVendor({ id: o.vendor_id, name: o.vendor_name ?? '', phone: null, telegram: null, contact_name: null, address: null, send_via: null });
-        setHint(`Filled in from the order`);
+        setHint(T('ពីការបញ្ជាទិញ', 'Filled in from the order'));
       } else {
         const usual = o.lines.find((l) => l.usual_vendor_id);
         if (usual?.usual_vendor_id) {
           setVendor({ id: usual.usual_vendor_id, name: usual.usual_vendor_name ?? '', phone: null, telegram: null, contact_name: null, address: null, send_via: null });
-          setHint(`Filled in: ${usual.usual_vendor_name} sold you ${usual.description.toLowerCase()} last time`);
+          setHint(`${T('លើកមុន', 'Last time')}: ${usual.usual_vendor_name}`);
         }
       }
       // Starts from the kitchen's count at the door when there is one (else what was ordered).
@@ -518,12 +518,11 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
   const upd = (lineId: number, c: Partial<RLine>) => setLines(lines.map((l) => (l.lineId === lineId ? { ...l, ...c } : l)));
   const billMinor = moneyMinor(bill);
   const totals = billMinor === null ? { usd: 0, khr: 0 } : { usd: bill.currency === 'USD' ? billMinor : 0, khr: bill.currency === 'KHR' ? billMinor : 0 };
-  const itemNames = lines.filter((l) => l.delivered).map((l) => l.name.toLowerCase().split(' ')[0]);
 
   const check = (): string | null => {
-    if (!lines.some((l) => l.delivered && Number(l.got) > 0) && !extras.some((e) => Number(e.got) > 0)) return 'Tick at least one item that arrived';
-    if (bill.text.trim() && billMinor === null) return 'Check the bill total';
-    if (paid === 'till' && billMinor === null) return 'Cash from till needs the bill total';
+    if (!lines.some((l) => l.delivered && Number(l.got) > 0) && !extras.some((e) => Number(e.got) > 0)) return T('ធីកយ៉ាងហោចណាស់មួយ', 'Tick at least one item that arrived');
+    if (bill.text.trim() && billMinor === null) return T('ពិនិត្យសរុបវិក្កយបត្រ', 'Check the bill total');
+    if (paid === 'till' && billMinor === null) return T('ត្រូវការសរុបវិក្កយបត្រ', 'Cash from till needs the bill total');
     return null;
   };
 
@@ -540,7 +539,7 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
           ...extras.filter((e) => Number(e.got) > 0).map((e) => ({ supply_id: e.id, received_quantity: Number(e.got), unit: e.unit })),
         ],
       });
-      toast.success('Received. Stock updated.');
+      toast.success(T('បានទទួល ស្តុកបានធ្វើបច្ចុប្បន្នភាព', 'Received. Stock updated.'));
       onDone();
     } catch (error) {
       toast.error(errorText(error, 'Could not save. Try again.'));
@@ -552,50 +551,50 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
 
   if (review) {
     return (
-      <ReviewScreen sub={`Receive ${order.number} · check before saving`} from={vendor?.name ?? 'No vendor'} fromSub={`${me.name ?? ''} · ${nowText()}`} sectionTitle="Adds to stock"
+      <ReviewScreen sub={`${T('ទទួល', 'Receive')} ${order.number}`} from={vendor?.name ?? T('គ្មានអ្នកផ្គត់ផ្គង់', 'No vendor')} fromSub={`${me.name ?? ''} · ${nowText()}`} sectionTitle={T('បញ្ចូលស្តុក', 'Adds to stock')}
         rows={[
           ...lines.map((l) => {
             const got = Number(l.got) || 0;
-            if (!l.delivered || got === 0) return { label: l.name, value: 'Not delivered', tone: 'red' as const };
+            if (!l.delivered || got === 0) return { label: l.name, value: T('មិនបានមក', 'Not delivered'), tone: 'red' as const };
             return { label: l.name, value: `${qtyText(got, l.unit)}${got < l.ordered ? ` · short ${Math.round((l.ordered - got) * 1000) / 1000}` : ''}` };
           }),
           ...extras.filter((e) => Number(e.got) > 0).map((e) => ({ label: `${e.name} (extra)`, value: qtyText(e.got, e.unit) })),
         ]}
-        extraRows={vendor ? [{ label: `Remember ${vendor.name} for these items`, value: remember ? 'Yes' : 'No' }] : []}
+        extraRows={vendor ? [{ label: `${T('ចាំ', 'Remember')} ${vendor.name}`, value: remember ? T('បាទ/ចាស', 'Yes') : T('ទេ', 'No') }] : []}
         usd={totals.usd} khr={totals.khr} paid={paid} photos={photos}
         onEdit={() => setReview(false)} onConfirm={() => void save()} saving={saving} />
     );
   }
 
   return (
-    <Phone title={`Receive · #${order.number}`} sub={`Ordered by ${order.created_by_name ?? ''} · ${timeText(order.sent_at ?? order.created_at)}`} onBack={onBack}
-      footer={<Btn tone="black" className="w-full" onClick={() => { const p = check(); if (p) toast.error(p); else setReview(true); }}>Review</Btn>}>
-      <Label>Who delivered?</Label>
+    <Phone title={`${T('ទទួល', 'Receive')} · #${order.number}`} sub={`${order.created_by_name ?? ''} · ${timeText(order.sent_at ?? order.created_at)}`} onBack={onBack}
+      footer={<Btn tone="black" className="w-full" onClick={() => { const p = check(); if (p) toast.error(p); else setReview(true); }}>{T('ពិនិត្យ', 'Review')}</Btn>}>
+      <Label>{T('អ្នកណាដឹកមក?', 'Who delivered?')}</Label>
       {picking ? (
         <VendorPicker canAdd={me.can_manage_vendors} onPick={(v) => { setVendor(v); setHint(null); setPicking(false); }} onNew={(name) => setNewVendor(name)} onCancel={() => setPicking(false)} />
       ) : (
         <Card className="space-y-2">
-          <p className="text-sm font-semibold">Vendor</p>
-          <div className="flex h-12 items-center rounded-xl border bg-white px-3 text-base font-semibold">{vendor?.name ?? <span className="font-normal text-neutral-400">Not chosen</span>}</div>
+          <p className="text-sm font-semibold">{T('អ្នកផ្គត់ផ្គង់', 'Vendor')}</p>
+          <div className="flex h-12 items-center rounded-xl border bg-white px-3 text-base font-semibold">{vendor?.name ?? <span className="font-normal text-neutral-400">{T('មិនទាន់ជ្រើស', 'Not chosen')}</span>}</div>
           {hint && <p className="text-xs font-semibold text-emerald-700">{hint}</p>}
           <div className="flex gap-2">
-            <Btn className="min-h-10 rounded-full text-sm" onClick={() => setPicking(true)}>Change</Btn>
-            {me.can_manage_vendors && <Btn className="min-h-10 rounded-full text-sm text-blue-700" onClick={() => setNewVendor('')}>+ New vendor</Btn>}
+            <Btn className="min-h-10 rounded-full text-sm" onClick={() => setPicking(true)}>{T('ប្តូរ', 'Change')}</Btn>
+            {me.can_manage_vendors && <Btn className="min-h-10 rounded-full text-sm text-blue-700" onClick={() => setNewVendor('')}>+ {T('អ្នកផ្គត់ផ្គង់ថ្មី', 'New vendor')}</Btn>}
           </div>
           {vendor && (
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-0.5 size-5" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-              <span>Remember {vendor.name} for {itemNames.length > 2 ? 'these items' : itemNames.join(' and ')}</span>
+              <span>{T('ចាំ', 'Remember')} {vendor.name} {T('សម្រាប់មុខទំនិញទាំងនេះ', 'for these items')}</span>
             </label>
           )}
         </Card>
       )}
 
       <InvoiceList orderId={order.id} invoices={invoices} number={order.vendor_invoice_number} />
-      <Label>What arrived?</Label>
-      {door && <p className="px-1 text-sm font-semibold text-emerald-800">Counted at the door by {door.by_name ?? 'the kitchen'} at {timeText(door.checked_at)}. Check and change if needed.</p>}
+      <Label>{T('អ្វីបានមកដល់?', 'What arrived?')}</Label>
+      {door && <p className="px-1 text-sm font-semibold text-emerald-800">{T('រាប់នៅមាត់ទ្វារ', 'Counted at the door')}: {door.by_name ?? ''} {timeText(door.checked_at)}</p>}
       {lines.length > 1 && lines.some((l) => !l.delivered) && (
-        <button type="button" className="px-1 text-left text-sm font-semibold text-emerald-800 underline" onClick={() => setLines(lines.map((l) => (l.delivered ? l : { ...l, delivered: true, got: String(l.ordered) })))}>Tick all</button>
+        <button type="button" className="px-1 text-left text-sm font-semibold text-emerald-800 underline" onClick={() => setLines(lines.map((l) => (l.delivered ? l : { ...l, delivered: true, got: String(l.ordered) })))}>{T('ធីកទាំងអស់', 'Tick all')}</button>
       )}
       {lines.map((l) => {
         const got = Number(l.got) || 0;
@@ -606,7 +605,7 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
             <Card className={`flex items-center gap-2 ${l.delivered ? '' : 'bg-neutral-50'}`}>
               <button type="button" onClick={tick} className="min-w-0 flex-1 text-left">
                 <p className={`text-lg font-semibold ${l.delivered ? '' : 'text-neutral-500'}`}>{l.name}</p>
-                <p className="text-xs text-neutral-500">Ordered {qtyText(l.ordered, l.unit)}</p>
+                <p className="text-xs text-neutral-500">{T('បានបញ្ជា', 'Ordered')} {qtyText(l.ordered, l.unit)}</p>
               </button>
               {l.delivered && (l.changed
                 ? <Stepper value={l.got} unit={l.unit} onChange={(v) => upd(l.lineId, { got: v })} />
@@ -616,27 +615,26 @@ export function ReceiveForm({ id, me, onDone, onBack }: { id: number; me: Me; on
                 {l.delivered && <Check className="size-6" />}
               </button>
             </Card>
-            {short > 0 && <p className="px-1 text-xs font-semibold text-orange-700">Short {short}{l.unit === 'each' ? '' : ` ${l.unit}`}</p>}
+            {short > 0 && <p className="px-1 text-xs font-semibold text-orange-700">{T('ខ្វះ', 'Short')} {short}{l.unit === 'each' ? '' : ` ${l.unit}`}</p>}
           </div>
         );
       })}
       {extras.map((e) => (
         <Card key={e.key} className="flex items-center gap-2">
-          <div className="min-w-0 flex-1"><p className="font-semibold">{e.name}</p><p className="text-xs text-neutral-500">Extra, not on the order</p></div>
+          <div className="min-w-0 flex-1"><p className="font-semibold">{e.name}</p><p className="text-xs text-neutral-500">{T('បន្ថែម មិនមានក្នុងការបញ្ជា', 'Extra, not on the order')}</p></div>
           <Stepper value={e.got} unit={e.unit} onChange={(v) => setExtras(extras.map((x) => (x.key === e.key ? { ...x, got: v } : x)))} />
         </Card>
       ))}
-      <ItemSearch placeholder="Something else arrived? Add it…" onPick={(item) => setExtras([...extras, { key: Date.now(), id: item.id, name: item.name, unit: unitsFor(item.base_unit, false)[0], got: '1' }])} />
+      <ItemSearch placeholder={T('មានអ្វីផ្សេងទៀត? បន្ថែម', 'Something else arrived? Add it…')} onPick={(item) => setExtras([...extras, { key: Date.now(), id: item.id, name: item.name, unit: unitsFor(item.base_unit, false)[0], got: '1' }])} />
 
-      <Label>The bill</Label>
-      <PhotoBoxes photos={photos} onChange={setPhotos} slots={[{ kind: 'receipt', label: 'Take photo' }, { kind: 'receipt', label: 'From Telegram group', icon: 'telegram', camera: false }]} />
-      <p className="px-1 text-sm font-semibold">Bill total (from the paper)</p>
-      <MoneyInput big value={bill} onChange={setBill} placeholder="Total on the paper" />
-      <p className="px-1 text-xs text-neutral-500">Prices per item are optional. The total is split over the items by today’s cost, and the photo stays with the order.</p>
-      {doorPaid
-        ? <Card tone="green"><p className="font-semibold">Paid at the door from the till: {totalsText(doorPaid.usd_cents, doorPaid.khr_riel)}</p><p className="text-sm">{doorPaid.by_name ? `Cashier ${doorPaid.by_name}` : ''} · {timeText(doorPaid.paid_at)}. Saving will not take cash again.</p></Card>
+      <Label>{T('វិក្កយបត្រ', 'The bill')}</Label>
+      <PhotoBoxes photos={photos} onChange={setPhotos} slots={[{ kind: 'receipt', label: T('ថតរូប', 'Take photo') }, { kind: 'receipt', label: T('ពីក្រុម Telegram', 'From Telegram group'), icon: 'telegram', camera: false }]} />
+      <p className="px-1 text-sm font-semibold">{T('សរុបវិក្កយបត្រ', 'Bill total (from the paper)')}</p>
+      <MoneyInput big value={bill} onChange={setBill} placeholder={T('សរុបលើក្រដាស', 'Total on the paper')} />
+            {doorPaid
+        ? <Card tone="green"><p className="font-semibold">{T('បានបង់នៅមាត់ទ្វារ', 'Paid at the door from the till')}: {totalsText(doorPaid.usd_cents, doorPaid.khr_riel)}</p><p className="text-sm">{doorPaid.by_name ? `Cashier ${doorPaid.by_name}` : ''} · {timeText(doorPaid.paid_at)}</p></Card>
         : <PaidWith value={paid} onChange={setPaid} till={me.till} />}
-      {billMinor !== null && <p className="px-1 text-right text-sm text-neutral-600">Bill {money(billMinor, bill.currency)}</p>}
+      {billMinor !== null && <p className="px-1 text-right text-sm text-neutral-600">{T('វិក្កយបត្រ', 'Bill')} {money(billMinor, bill.currency)}</p>}
     </Phone>
   );
 }

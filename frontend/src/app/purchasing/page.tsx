@@ -5,7 +5,7 @@ import Link from 'next/link';
 import toast from 'react-hot-toast';
 import { ClipboardList, History, Lock, Send, ShoppingBag, Smartphone, Truck, Wine } from 'lucide-react';
 import api from '@/lib/api';
-import { Card, LangButton, Phone, errorText, whoText, type Lang, type Me, type Order } from '@/components/purchasing/common';
+import { Card, LangButton, Phone, errorText, setUiLang, tr, whoText, type Lang, type Me, type Order } from '@/components/purchasing/common';
 import { MarketOther } from '@/components/purchasing/MarketOther';
 import { KitchenList, ManagerList } from '@/components/purchasing/DayList';
 import { PhoneGate, type PhoneMode } from '@/components/purchasing/PhoneGate';
@@ -71,14 +71,15 @@ function PurchasingApp({ phone }: { phone: PhoneMode | null }) {
   if (denied) {
     return (
       <Phone title="Purchasing">
-        <Card><p>You don’t have access to Purchasing. Ask a manager to turn it on for you.</p></Card>
+        <Card><p>មិនមានសិទ្ធិ · You don’t have access to Purchasing. Ask a manager to turn it on for you.</p></Card>
         {phone
-          ? <button type="button" onClick={phone.onLock} className="block w-full text-center text-sm underline">Lock</button>
-          : <Link href="/dashboard" className="block text-center text-sm underline">Back to the POS</Link>}
+          ? <button type="button" onClick={phone.onLock} className="block w-full text-center text-sm underline">ចាក់សោ · Lock</button>
+          : <Link href="/dashboard" className="block text-center text-sm underline">ត្រឡប់ទៅ POS · Back to the POS</Link>}
       </Phone>
     );
   }
-  if (!me) return <Phone title="Purchasing"><p className="text-neutral-500">Loading…</p></Phone>;
+  setUiLang(me?.lang);
+  if (!me) return <Phone title="ទិញ · Purchasing"><p className="text-neutral-500">…</p></Phone>;
 
   // Kitchen and bar staff: only their list. Nothing else to learn.
   const changeLang = (lang: Lang) => {
@@ -86,13 +87,16 @@ function PurchasingApp({ phone }: { phone: PhoneMode | null }) {
     api.post('/purchasing/lang', { lang }).catch(() => undefined);
   };
   const langButton = <LangButton lang={me.lang} onChange={changeLang} />;
+  // Squares: Khmer title with the English name under it (English only after EN).
+  const L = (km: string, en: string) => (me.lang === 'en' ? en : km);
+  const S = (enTitle: string, enSub: string) => (me.lang === 'en' ? enSub : enTitle);
   const lockButton = phone
-    ? <button type="button" onClick={phone.onLock} className="flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold"><Lock className="size-3.5" /> Lock</button>
+    ? <button type="button" onClick={phone.onLock} className="flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold"><Lock className="size-3.5" /> {tr(me.lang, 'ចាក់សោ', 'Lock')}</button>
     : null;
   if (me.can_order && !me.can_receive && !me.can_manage_vendors) {
     return <KitchenList me={me} right={<div className="flex gap-1">{langButton}{lockButton}</div>} afterDone={phone?.shared ? phone.onLock : undefined} />;
   }
-  if (view.name === 'phones') return <PhonesScreen onBack={home} />;
+  if (view.name === 'phones') return <PhonesScreen onBack={home} lang={me.lang} />;
   if (view.name === 'list') return <ManagerList me={me} onBack={home} onEdit={edit} onArea={(area) => setView({ name: 'area', area })} />;
   if (view.name === 'area') return <KitchenList me={me} area={view.area} right={langButton} onBack={home} />;
   if (view.name === 'market') return <MarketOther me={me} onDone={home} onBack={home} />;
@@ -102,33 +106,33 @@ function PurchasingApp({ phone }: { phone: PhoneMode | null }) {
   if (view.name === 'receive') return <ReceiveForm id={view.id} me={me} onDone={() => setView({ name: 'waiting' })} onBack={() => setView({ name: 'waiting' })} />;
 
   return (
-    <Phone title="Purchasing" sub={whoText(me.name, me.role)}
+    <Phone title={tr(me.lang, 'ទិញ', 'Purchasing')} sub={whoText(me.name, me.role)}
       right={<div className="flex gap-1">{langButton}{lockButton ?? <Link href="/dashboard" className="rounded-full border px-3 py-1.5 text-xs font-semibold">POS</Link>}</div>}>
       {me.can_manage_phones && (
         <button type="button" onClick={() => setView({ name: 'phones' })} className="flex w-full items-center gap-3 rounded-2xl bg-white px-4 py-3 text-left">
-          <Smartphone className="size-6" /><span><span className="block font-bold">Phones</span><span className="block text-xs text-neutral-500">Approve a phone once; then just a PIN</span></span>
+          <Smartphone className="size-6" /><span><span className="block font-bold">{tr(me.lang, 'ទូរស័ព្ទ', 'Phones')}</span><span className="block text-xs text-neutral-500">{tr(me.lang, 'អនុញ្ញាតម្តង បន្ទាប់មកតែលេខសម្ងាត់', 'Approve a phone once; then just a PIN')}</span></span>
         </button>
       )}
       <div className="grid grid-cols-2 gap-3">
         {me.can_manage_vendors && (
-          <Tile tone="bg-[#0362A0]" icon={<ClipboardList className="size-9" />} title="Kitchen" sub="AI list from sales" onClick={() => setView({ name: 'area', area: 'kitchen' })} />
+          <Tile tone="bg-[#0362A0]" icon={<ClipboardList className="size-9" />} title={L('ផ្ទះបាយ', 'Kitchen')} sub={S('Kitchen', 'AI list from sales')} onClick={() => setView({ name: 'area', area: 'kitchen' })} />
         )}
         {me.can_manage_vendors && (
-          <Tile tone="bg-[#6d28d9]" icon={<Wine className="size-9" />} title="Bar" sub="To order · on hand · count" onClick={() => setView({ name: 'area', area: 'bar' })} />
+          <Tile tone="bg-[#6d28d9]" icon={<Wine className="size-9" />} title={L('បារ', 'Bar')} sub={S('Bar', 'To order · on hand · count')} onClick={() => setView({ name: 'area', area: 'bar' })} />
         )}
         {me.can_receive && (
-          <Tile tone="bg-[#c2410c]" icon={<ShoppingBag className="size-9" />} title="Market" sub="Bought with cash" onClick={() => setView({ name: 'market' })} />
+          <Tile tone="bg-[#c2410c]" icon={<ShoppingBag className="size-9" />} title={L('ផ្សារ', 'Market')} sub={S('Market', 'Bought with cash')} onClick={() => setView({ name: 'market' })} />
         )}
         {me.can_manage_vendors && (
-          <Tile tone="bg-neutral-900" icon={<Send className="size-9" />} title="Ordering" sub="Check · send · copy"
+          <Tile tone="bg-neutral-900" icon={<Send className="size-9" />} title={L('បញ្ជាទិញ', 'Ordering')} sub={S('Ordering', 'Check · send · copy')}
             badge={toCheck > 0 ? `${toCheck}` : null} onClick={() => setView({ name: 'list' })} />
         )}
         {me.can_receive && (
-          <Tile tone="bg-[#166534]" icon={<Truck className="size-9" />} title="Receive"
-            sub={waiting.length === 0 ? 'Nothing waiting' : `${waiting.length} on the way`}
+          <Tile tone="bg-[#166534]" icon={<Truck className="size-9" />} title={L('ទទួល', 'Receive')}
+            sub={me.lang === 'en' ? (waiting.length === 0 ? 'Nothing waiting' : `${waiting.length} on the way`) : 'Receive'}
             badge={waiting.length > 0 ? `${waiting.length}` : null} onClick={() => setView({ name: 'waiting' })} />
         )}
-        <Tile tone="bg-neutral-500" icon={<History className="size-9" />} title="History" sub="Done and paid" onClick={() => setView({ name: 'history' })} />
+        <Tile tone="bg-neutral-500" icon={<History className="size-9" />} title={L('ប្រវត្តិ', 'History')} sub={S('History', 'Done and paid')} onClick={() => setView({ name: 'history' })} />
       </div>
     </Phone>
   );

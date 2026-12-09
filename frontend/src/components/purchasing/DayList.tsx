@@ -85,12 +85,12 @@ function LineRow({ line, onChange, showArea, onOpen, lang }: { line: ListLine; o
     <div className="min-w-0 flex-1">
       <p className="line-clamp-2 break-words text-lg font-semibold leading-snug">{big}</p>
       <p className="line-clamp-2 text-xs text-neutral-500">
-        {[small, showArea ? AREA[line.area].en : null, showArea && line.added_by_name ? line.added_by_name : null].filter(Boolean).join(' · ')}
+        {[small, showArea ? (lang === 'en' ? AREA[line.area].en : AREA[line.area].km) : null, showArea && line.added_by_name ? line.added_by_name : null].filter(Boolean).join(' · ')}
       </p>
       {line.used_by.length > 0 && (
         <p className="text-xs text-sky-800">{tr(lang, 'បានប្រើ', 'Used')} {amountText(line.used ?? 0, line.unit)}: {dishesText(lang, line.used_by)}</p>
       )}
-      {line.is_new && <p className="text-xs font-semibold text-violet-700">{tr(lang, 'ថ្មី', 'new')}{onOpen ? ' · tap to tidy' : ''}</p>}
+      {line.is_new && <p className="text-xs font-semibold text-violet-700">{tr(lang, 'ថ្មី', 'new')}{onOpen ? ` · ${tr(lang, 'ចុចដើម្បីរៀបចំ', 'tap to tidy')}` : ''}</p>}
       {line.sent && <p className="text-xs font-semibold text-emerald-700">{tr(lang, 'បានផ្ញើ', 'sent')}</p>}
     </div>
   );
@@ -284,7 +284,7 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
 
 type Sheet = { kind: 'tidy' | 'move'; line: ListLine } | null;
 
-function TidySheet({ line, onDone, onCancel }: { line: ListLine; onDone: () => void; onCancel: () => void }) {
+function TidySheet({ line, onDone, onCancel, lang }: { line: ListLine; onDone: () => void; onCancel: () => void; lang?: Lang }) {
   const khmer = /[ក-៿]/.test(line.said ?? '');
   const [name, setName] = useState(khmer ? '' : (line.said ?? ''));
   const [nameKm, setNameKm] = useState(khmer ? (line.said ?? '') : '');
@@ -295,7 +295,7 @@ function TidySheet({ line, onDone, onCancel }: { line: ListLine; onDone: () => v
   const resolve = (body: Record<string, unknown>) => {
     setBusy(true);
     api.post(`/purchasing/list/lines/${line.id}/resolve`, body)
-      .then(({ data }) => { toast.success(`Now “${data.name}”. The word is remembered.`); onDone(); })
+      .then(({ data }) => { toast.success(`${tr(lang, 'ឥឡូវ', 'Now')} “${data.name}”`); onDone(); })
       .catch((error) => {
         const d = (error as { response?: { data?: { code?: string; matches?: typeof matches } } }).response?.data;
         if (d?.matches?.length) setMatches(d.matches);
@@ -309,22 +309,22 @@ function TidySheet({ line, onDone, onCancel }: { line: ListLine; onDone: () => v
     <Card tone="purple" className="space-y-3">
       <div>
         <p className="text-lg font-bold">“{line.said}” · {amountText(line.quantity, line.unit)}</p>
-        <p className="text-xs text-neutral-600">{AREA[line.area].en}{line.added_by_name ? ` · said by ${line.added_by_name}` : ''}</p>
+        <p className="text-xs text-neutral-600">{tr(lang, AREA[line.area].km, AREA[line.area].en)}{line.added_by_name ? ` · ${line.added_by_name}` : ''}</p>
       </div>
       <div className="space-y-1">
-        <p className="text-sm font-semibold">This is…</p>
-        <ItemSearch placeholder="Find the ingredient we already have" onPick={(item) => resolve({ supply_id: item.id })} />
+        <p className="text-sm font-semibold">{tr(lang, 'នេះគឺ…', 'This is…')}</p>
+        <ItemSearch placeholder={tr(lang, 'ស្វែងរកគ្រឿងផ្សំដែលមាន', 'Find the ingredient we already have')} onPick={(item) => resolve({ supply_id: item.id })} />
       </div>
       {matches.length > 0 && (
         <div className="space-y-1 rounded-xl bg-white p-2">
-          <p className="text-sm font-semibold text-amber-800">These look the same. Is it one of them?</p>
-          {matches.map((m) => <Btn key={m.id} className="w-full" disabled={busy} onClick={() => resolve({ supply_id: m.id })}>This is {m.name}{m.name_km ? ` · ${m.name_km}` : ''}</Btn>)}
-          <Btn tone="ghost" className="w-full" disabled={busy} onClick={() => makeNew(true)}>No, “{name}” is new</Btn>
+          <p className="text-sm font-semibold text-amber-800">{tr(lang, 'ទាំងនេះដូចគ្នា។ ជាមួយក្នុងចំណោមនេះទេ?', 'These look the same. Is it one of them?')}</p>
+          {matches.map((m) => <Btn key={m.id} className="w-full" disabled={busy} onClick={() => resolve({ supply_id: m.id })}>{m.name_km || m.name}{m.name_km ? ` · ${m.name}` : ''}</Btn>)}
+          <Btn tone="ghost" className="w-full" disabled={busy} onClick={() => makeNew(true)}>{tr(lang, 'ទេ ថ្មី', 'No, it is new')}: “{name}”</Btn>
         </div>
       )}
       <div className="space-y-2 border-t border-violet-200 pt-3">
-        <p className="text-sm font-semibold">Or make it a new item</p>
-        <input className="h-12 w-full rounded-xl border bg-white px-3 text-base" placeholder="English name, e.g. Lemongrass" value={name} onChange={(e) => setName(e.target.value)} />
+        <p className="text-sm font-semibold">{tr(lang, 'ឬធ្វើជាមុខទំនិញថ្មី', 'Or make it a new item')}</p>
+        <input className="h-12 w-full rounded-xl border bg-white px-3 text-base" placeholder={tr(lang, 'ឈ្មោះអង់គ្លេស', 'English name, e.g. Lemongrass')} value={name} onChange={(e) => setName(e.target.value)} />
         <input className="h-12 w-full rounded-xl border bg-white px-3 text-base" placeholder="ឈ្មោះខ្មែរ · Khmer name" value={nameKm} onChange={(e) => setNameKm(e.target.value)} />
         <div className="flex flex-wrap gap-1">
           {['kg', 'g', 'l', 'ml', 'each'].map((u) => (
@@ -332,28 +332,28 @@ function TidySheet({ line, onDone, onCancel }: { line: ListLine; onDone: () => v
           ))}
         </div>
         <div className="grid grid-cols-2 gap-2">
-          <Btn onClick={onCancel}>Cancel</Btn>
-          <Btn tone="black" disabled={busy || !name.trim()} onClick={() => makeNew(false)}>Make new item</Btn>
+          <Btn onClick={onCancel}>{tr(lang, 'បោះបង់', 'Cancel')}</Btn>
+          <Btn tone="black" disabled={busy || !name.trim()} onClick={() => makeNew(false)}>{tr(lang, 'ធ្វើថ្មី', 'Make new item')}</Btn>
         </div>
       </div>
     </Card>
   );
 }
 
-function MoveSheet({ line, onDone, onCancel }: { line: ListLine; onDone: () => void; onCancel: () => void }) {
+function MoveSheet({ line, onDone, onCancel, lang }: { line: ListLine; onDone: () => void; onCancel: () => void; lang?: Lang }) {
   const [target, setTarget] = useState<{ id: string; name: string } | null>(null);
   const move = (always: boolean) => {
     if (!target) return;
     api.post(`/purchasing/list/lines/${line.id}/move`, { vendor: target.id, always })
-      .then(() => { toast.success(always ? `${line.name}: ${target.name} from now on` : `${line.name}: ${target.name} this time`); onDone(); })
+      .then(() => { toast.success(`${line.name} → ${target.name}`); onDone(); })
       .catch((error) => toast.error(errorText(error, 'Could not move it')));
   };
   if (!target) {
     return (
       <div className="space-y-2">
         <Card className="flex items-center justify-between">
-          <span><span className="block font-bold">{line.name} · {amountText(line.quantity, line.unit)}</span><span className="block text-xs text-neutral-500">Now: {line.vendor_name}</span></span>
-          <Btn onClick={() => setTarget({ id: 'market', name: 'Market' })}><Store className="size-4" /> Market</Btn>
+          <span><span className="block font-bold">{line.name} · {amountText(line.quantity, line.unit)}</span><span className="block text-xs text-neutral-500">{tr(lang, 'ឥឡូវ', 'Now')}: {line.vendor_name}</span></span>
+          <Btn onClick={() => setTarget({ id: 'market', name: 'Market' })}><Store className="size-4" /> {tr(lang, 'ផ្សារ', 'Market')}</Btn>
         </Card>
         <VendorPicker canAdd={false} onNew={() => {}} onCancel={onCancel} onPick={(v: Vendor) => setTarget({ id: v.id, name: v.name })} />
       </div>
@@ -362,9 +362,9 @@ function MoveSheet({ line, onDone, onCancel }: { line: ListLine; onDone: () => v
   return (
     <Card className="space-y-2">
       <p className="font-bold">{line.name} → {target.name}</p>
-      <Btn className="w-full" onClick={() => move(false)}>Only this list</Btn>
-      {line.supply_id && <Btn tone="black" className="w-full" onClick={() => move(true)}>From now on</Btn>}
-      <Btn tone="ghost" className="w-full" onClick={onCancel}>Cancel</Btn>
+      <Btn className="w-full" onClick={() => move(false)}>{tr(lang, 'តែបញ្ជីនេះ', 'Only this list')}</Btn>
+      {line.supply_id && <Btn tone="black" className="w-full" onClick={() => move(true)}>{tr(lang, 'ចាប់ពីពេលនេះតទៅ', 'From now on')}</Btn>}
+      <Btn tone="ghost" className="w-full" onClick={onCancel}>{tr(lang, 'បោះបង់', 'Cancel')}</Btn>
     </Card>
   );
 }
@@ -381,46 +381,47 @@ export function ManagerList({ me, onBack, onEdit, onArea }: { me: Me; onBack: ()
     api.get('/purchasing/orders', { params: { status: 'draft', limit: 100 } }).then(({ data: d }) => setToCopy(d.orders || [])).catch(() => setToCopy([]));
   }, []);
   useEffect(() => { load(); }, [load]);
-  if (!data) return <Phone title="Ordering" onBack={onBack}><p className="text-neutral-500">Loading…</p></Phone>;
+  const lang = me.lang;
+  if (!data) return <Phone title={tr(lang, 'បញ្ជាទិញ', 'Ordering')} onBack={onBack}><p className="text-neutral-500">…</p></Phone>;
 
   const change = (line: ListLine, quantity: number) => {
     api.put(`/purchasing/list/lines/${line.id}`, { quantity }).then(load).catch((error) => toast.error(errorText(error, 'Could not change it')));
   };
   const send = () => {
-    if (data.new_count > 0) { toast.error('Tidy the new words first (tap each one)'); return; }
+    if (data.new_count > 0) { toast.error(tr(lang, 'រៀបចំពាក្យថ្មីជាមុន', 'Tidy the new words first (tap each one)')); return; }
     setSending(true);
     api.post('/purchasing/list/send', {})
-      .then(({ data: d }) => { toast.success(`Sent: ${d.orders.map((o: { vendor_name: string }) => o.vendor_name).join(', ')}`); load(); })
+      .then(({ data: d }) => { toast.success(`${tr(lang, 'បានផ្ញើ', 'Sent')}: ${d.orders.map((o: { vendor_name: string }) => o.vendor_name).join(', ')}`); load(); })
       .catch((error) => toast.error(errorText(error, 'Could not send')))
       .finally(() => setSending(false));
   };
   const closeSheet = () => { setSheet(null); load(); };
 
   return (
-    <Phone title="Ordering" sub={`Kitchen and bar by ${cutoffText(data.cutoff)}`} onBack={onBack}
+    <Phone title={tr(lang, 'បញ្ជាទិញ', 'Ordering')} sub={`${tr(lang, 'ផ្ទះបាយ និងបារ មុន', 'Kitchen and bar by')} ${cutoffText(data.cutoff)}`} onBack={onBack}
       footer={data.to_send > 0 && (
-        <Btn tone="black" className="w-full" disabled={sending} onClick={send}><Send className="size-5" /> Send {data.to_send} item{data.to_send === 1 ? '' : 's'}</Btn>
+        <Btn tone="black" className="w-full" disabled={sending} onClick={send}><Send className="size-5" /> {tr(lang, `ផ្ញើ ${data.to_send}`, `Send ${data.to_send} item${data.to_send === 1 ? '' : 's'}`)}</Btn>
       )}>
       <div className="grid grid-cols-2 gap-2">
         {data.areas.map((a) => (
           <button key={a.area} type="button" onClick={() => onArea(a.area)} className={`rounded-2xl p-3 text-left ${a.done_at ? 'bg-emerald-50' : 'bg-white'}`}>
-            <span className="block font-bold">{AREA[a.area].en} ›</span>
+            <span className="block font-bold">{lang === 'en' ? AREA[a.area].en : AREA[a.area].km} ›</span>
             <span className={`block text-xs ${a.done_at ? 'text-emerald-800' : 'text-neutral-500'}`}>
-              {a.done_at ? `Done ${timeText(a.done_at)}${a.done_by_name ? ` · ${a.done_by_name}` : ''}` : a.opened ? 'Still working on it' : 'Not opened yet'}
+              {a.done_at ? `${tr(lang, 'រួចរាល់', 'Done')} ${timeText(a.done_at)}${a.done_by_name ? ` · ${a.done_by_name}` : ''}` : a.opened ? tr(lang, 'កំពុងធ្វើ', 'Still working on it') : tr(lang, 'មិនទាន់បើក', 'Not opened yet')}
             </span>
-            <span className="block text-xs text-sky-800">Sales {sinceText('en', a.since)}</span>
+            <span className="block text-xs text-sky-800">{sinceText(lang, a.since)}</span>
           </button>
         ))}
       </div>
 
-      {sheet?.kind === 'tidy' && <TidySheet line={sheet.line} onDone={closeSheet} onCancel={() => setSheet(null)} />}
-      {sheet?.kind === 'move' && <MoveSheet line={sheet.line} onDone={closeSheet} onCancel={() => setSheet(null)} />}
+      {sheet?.kind === 'tidy' && <TidySheet line={sheet.line} lang={lang} onDone={closeSheet} onCancel={() => setSheet(null)} />}
+      {sheet?.kind === 'move' && <MoveSheet line={sheet.line} lang={lang} onDone={closeSheet} onCancel={() => setSheet(null)} />}
 
-      {data.groups.length > 0 && <Label>To check</Label>}
-      {data.groups.length === 0 && toCopy.length === 0 && <Card><p className="text-neutral-500">Nothing to check. Kitchen and bar lists show here when they tap Done.</p></Card>}
+      {data.groups.length > 0 && <Label>{tr(lang, 'ត្រូវពិនិត្យ', 'To check')}</Label>}
+      {data.groups.length === 0 && toCopy.length === 0 && <Card><p className="text-neutral-500">{tr(lang, 'គ្មានអ្វីត្រូវពិនិត្យ', 'Nothing to check. Kitchen and bar lists show here when they tap Done.')}</p></Card>}
       {data.groups.map((g) => (
         <div key={g.key} className="space-y-1">
-          <Label right={g.key === 'new' ? 'tap to tidy' : 'tap a line to move it'}>{g.name}</Label>
+          <Label right={g.key === 'new' ? tr(lang, 'ចុចដើម្បីរៀបចំ', 'tap to tidy') : tr(lang, 'ចុចដើម្បីប្តូរ', 'tap a line to move it')}>{g.key === 'new' ? tr(lang, 'ពាក្យថ្មី', 'New words to tidy') : g.name}</Label>
           <Card tone={g.key === 'new' ? 'purple' : 'plain'} className="divide-y p-0">
             {g.lines.map((line) => (
               <LineRow key={line.id} line={line} lang={me.lang} showArea onChange={(q) => change(line, q)}
@@ -432,7 +433,7 @@ export function ManagerList({ me, onBack, onEdit, onArea }: { me: Me; onBack: ()
 
       {toCopy.length > 0 && (
         <>
-          <Label right="Send · Copy, then paste in Telegram">To the suppliers</Label>
+          <Label right={tr(lang, 'ផ្ញើ · ចម្លង ទៅ Telegram', 'Send · Copy, then paste in Telegram')}>{tr(lang, 'ទៅអ្នកផ្គត់ផ្គង់', 'To the suppliers')}</Label>
           {toCopy.map((o) => <OrderCard key={o.id} o={o} me={me} onReceive={() => undefined} onEdit={onEdit} onChanged={load} />)}
         </>
       )}
