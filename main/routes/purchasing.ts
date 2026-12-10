@@ -5,6 +5,7 @@ import { hasPermission, requireAnyPermission, requirePermission } from '../servi
 import { storeCashPhoto } from './cash-handover';
 import { PurchasingAiError, purchasingAiReady, understandSpoken } from '../services/purchasing-ai';
 import { createVendorLink, messageLines, vendorLinkStatus } from '../services/vendor-order-link';
+import { garnishView, saveGarnish } from '../services/garnish';
 import { hasVendorQr, payBill, paymentPhoto, paymentsOf, saveVendorQr, vendorQr } from '../services/purchase-payments';
 import { PurchasingPhoneError, CODE_MINUTES as PHONE_CODE_MINUTES, allowedPeople as phoneAllowedPeople, createCode as createPhoneCode, listPhones, removePhone } from '../services/purchasing-phone';
 import { arrivingOrders, doorCheck, doorPaymentOf, invoicePhoto, invoicesOf, payAtDoor } from '../services/purchase-delivery';
@@ -277,6 +278,17 @@ function listArea(req: Request, asked: unknown): Area {
   if (!own) throw new PurchasingError(409, 'Choose kitchen or bar first', 'choose_area');
   return own;
 }
+
+/** Garnish: one item at an amount per plate on many dishes (the chef ticks the dishes). */
+router.get('/garnish', listStaff, handle((req, res) => {
+  const supply = typeof req.query.supply === 'string' && req.query.supply ? req.query.supply : null;
+  res.json(garnishView(getDatabase(), supply));
+}));
+router.post('/garnish', listStaff, handle((req, res) => {
+  const db = getDatabase();
+  const result = saveGarnish(db, req.body ?? {});
+  res.json({ ...result, ...garnishView(db, String(req.body?.supply_id ?? '')) });
+}));
 
 router.get('/list', listStaff, handle((req, res) => {
   const me = userId(req);
