@@ -19,6 +19,8 @@ interface CartState {
   externalOrderId: string;
   orderNotes: string;
   tabName: string;
+  /** BackStreet To Go: when the food should be ready ("12:45"), or empty. */
+  togoReady: string;
 
   addItem: (product: Product, quantity?: number, addons?: Addon[], specialInstructions?: string) => void;
   updateItemDetails: (cartItemId: string, quantity: number, addons: Addon[], specialInstructions: string) => void;
@@ -37,6 +39,7 @@ interface CartState {
   setExternalOrderId: (id: string) => void;
   setOrderNotes: (notes: string) => void;
   setTabName: (name: string) => void;
+  setTogoReady: (time: string) => void;
 
   subtotal: () => number;
   itemCount: () => number;
@@ -63,6 +66,7 @@ export const useCartStore = create<CartState>((set, get) => ({
   externalOrderId: '',
   orderNotes: '',
   tabName: '',
+  togoReady: '',
 
   addItem: (product, quantity = 1, addons = [], specialInstructions = '') => {
     const items = get().items;
@@ -131,7 +135,7 @@ export const useCartStore = create<CartState>((set, get) => ({
   },
 
   clearCart: () => {
-    set({ items: [], tableId: null, heldOrderId: null, customerId: null, customer: null, customerSource: null, guestCount: 1, orderType: 'dine_in', deliveryAddress: '', onlinePlatform: '', externalOrderId: '', orderNotes: '', tabName: '' });
+    set({ items: [], tableId: null, heldOrderId: null, customerId: null, customer: null, customerSource: null, guestCount: 1, orderType: 'dine_in', deliveryAddress: '', onlinePlatform: '', externalOrderId: '', orderNotes: '', tabName: '', togoReady: '' });
   },
 
   loadItems: (items, tableId, customerId, guestCount, orderNotes, heldOrderId) => {
@@ -154,6 +158,7 @@ export const useCartStore = create<CartState>((set, get) => ({
   setExternalOrderId: (id) => set({ externalOrderId: id }),
   setOrderNotes: (notes) => set({ orderNotes: notes }),
   setTabName: (name) => set({ tabName: name }),
+  setTogoReady: (time) => set({ togoReady: time }),
 
   subtotal: () => {
     return get().items.reduce((sum, item) => sum + cartLineTotal(item), 0);

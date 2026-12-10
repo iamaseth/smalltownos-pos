@@ -1281,6 +1281,25 @@ console.log('\n✅ Test 11: IR country thermal receipt financial-line preservati
   assert('frontend shaped KOT add-on stays within 42 columns', !!kotAddonText && Array.from(kotAddonText).length <= 42, `${kotAddonText?.length ?? 0} :: ${JSON.stringify(kotAddonText)}`);
   assert('frontend shaped KOT add-on emits no warning', kotWarnings.length === 0);
 
+  // BackStreet To Go: the kitchen ticket says who it is for and when it should be ready.
+  const togoText = Buffer.from(buildKotBytes({
+    order_number: 'ORD-TOGO-1',
+    created_at: new Date('2026-12-10T03:30:00Z').toISOString(),
+    type: 'takeaway',
+    tab_name: 'Sophea',
+    special_instructions: 'Ready 10:45 · no chili',
+    customer: { name: 'Sophea' },
+    items: [{ quantity: 1, product_name: 'Amok', status: 'pending' }],
+  } as any, { paperWidth: 80 }, [])).toString('utf8');
+  assert('To Go KOT prints the customer name', togoText.includes('TO GO: Sophea'));
+  assert('To Go KOT prints the ready time', togoText.includes('READY 10:45'));
+  assert('To Go KOT does not print the same name twice', !togoText.includes('Customer: Sophea'));
+  const dineText = Buffer.from(buildKotBytes({
+    order_number: 'ORD-DINE-1', created_at: new Date().toISOString(), type: 'dine_in', tab_name: 'Party',
+    special_instructions: 'Ready 10:45', items: [{ quantity: 1, product_name: 'Amok', status: 'pending' }],
+  } as any, { paperWidth: 80 }, [])).toString('utf8');
+  assert('Dine-in KOT has no To Go lines', !dineText.includes('TO GO') && !dineText.includes('READY'));
+
   // Greptile P2: ESC/POS control bytes hidden inside an Arabic-bearing label
   // must never reach the raw byte path. BEL (0x07) never occurs in legitimate
   // encoder output, unlike ESC/FS command bytes.

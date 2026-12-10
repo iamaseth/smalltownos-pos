@@ -1,5 +1,6 @@
 'use client';
 
+import { readyTimeOf, showPhone } from '@/lib/togo';
 import { useState, type ReactNode } from 'react';
 import { Plus, Minus, Trash2, Pause, X, StickyNote, Users, MoreHorizontal, Printer, GitMerge, ArrowLeftRight, BadgePercent, CreditCard, UtensilsCrossed, ReceiptText, ShoppingBag, Layers } from 'lucide-react';
 import { cartLineTotal, useCartStore } from '@/store/cart';
@@ -231,11 +232,18 @@ export default function CartPanel({ tables, submitting, onPlaceOrder, destinatio
             <button type="button" onClick={onSelectTab} className={destinationPrompt}>Tap to name or choose a tab</button>
           ))}
           {destination === 'togo' && (existingOrder ? (
-            <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2"><span className="min-w-0 break-words text-[20px] font-black leading-tight text-white">To Go{cart.tabName ? `: ${cart.tabName}` : ''}</span><span className="shrink-0 text-[14px] font-semibold text-[#8f9bb8]">#{existingOrder.order_number}</span></span>
+            <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2"><span className="min-w-0 break-words text-[20px] font-black leading-tight text-white">To Go{cart.tabName ? `: ${cart.tabName}` : ''}</span><span className="shrink-0 text-[14px] font-semibold text-[#8f9bb8]">#{existingOrder.order_number}</span>{readyTimeOf(existingOrder.special_instructions) && <span className="shrink-0 text-[14px] font-bold text-[#f5b942]">ready {readyTimeOf(existingOrder.special_instructions)}</span>}</span>
+          ) : cart.tabName ? (
+            <>
+              <button type="button" onClick={onSelectToGo} title="Change name, phone or time" className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 text-start">
+                <span className="min-w-0 break-words text-[20px] font-black leading-tight text-white">To Go: {cart.tabName}</span>
+                {cart.togoReady && <span className="shrink-0 text-[14px] font-bold text-[#f5b942]">ready {cart.togoReady}</span>}
+                {cart.customer?.phone && <span className="shrink-0 text-[13px] font-semibold text-[#8f9bb8]">{showPhone(cart.customer.phone)}</span>}
+              </button>
+              <button type="button" onClick={onSelectToGo} className="h-10 shrink-0 rounded-lg border-2 border-[#3d4f7c] bg-[#22325a] px-3 text-[14px] font-bold" title="Change name, phone or time">Change</button>
+            </>
           ) : (
-            <input type="text" maxLength={60} value={cart.tabName} onChange={(e) => cart.setTabName(e.target.value)}
-              placeholder="Customer name (optional)" aria-label="To Go customer name"
-              className="h-11 w-full rounded-lg border-2 border-[#3d4f7c] bg-[#0f1729] px-3 text-[16px] font-bold outline-none placeholder:font-semibold placeholder:text-[#7f8bab] focus:border-[#3b73f0]"/>
+            <button type="button" onClick={onSelectToGo} className={destinationPrompt}>Tap to add the customer name</button>
           ))}
           {!destination && <span className="text-[15px] font-semibold text-[#8f9bb8]">{showTableOption ? 'Choose Table, Tab or To Go' : 'Walk-in · or choose Tab / To Go'}</span>}
         </div>

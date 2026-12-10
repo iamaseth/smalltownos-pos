@@ -9,7 +9,7 @@ import { useCartStore } from '@/store/cart';
 import { useHeldOrdersStore } from '@/store/held-orders';
 import { usePosSettingsStore } from '@/store/pos-settings';
 import toast from 'react-hot-toast';
-import { ShoppingCart, X } from 'lucide-react';
+import { Send, ShoppingCart, X } from 'lucide-react';
 import type { Addon, Category, Product, Table, Bill, Order, CartItem } from '@/lib/types';
 import { useConfirm } from '@/hooks/use-confirm';
 import {
@@ -23,6 +23,8 @@ import { CartItemPanel, CartNoteDialog, ChangeItemDialog } from '@/components/po
 import CustomerSearch from '@/components/pos/CustomerSearch';
 import TablePickerModal from '@/components/pos/TablePickerModal';
 import TabChoiceModal from '@/components/pos/TabChoiceModal';
+import ToGoModal, { type ToGoChoice } from '@/components/pos/ToGoModal';
+import { receiptMessage, telegramChatLink, withReadyTime } from '@/lib/togo';
 import TableCheckoutModal from '@/components/pos/TableCheckoutModal';
 import PaymentModal from '@/components/pos/PaymentModal';
 import OpenTabsModal from '@/components/pos/OpenTabsModal';
@@ -149,6 +151,9 @@ export default function POSPage() {
   // Modal state
   const [showTablePicker, setShowTablePicker] = useState(false);
   const [showTabChoice, setShowTabChoice] = useState(false);
+  const [showToGo, setShowToGo] = useState(false);
+  const [payAfterToGo, setPayAfterToGo] = useState(false);
+  const [telegramReceipt, setTelegramReceipt] = useState<{ bill: Bill; phone: string; name: string } | null>(null);
   const [showDestinationChoice, setShowDestinationChoice] = useState(false);
   const [pendingDestination, setPendingDestination] = useState<Exclude<OrderDestination, 'togo'> | null>(null);
   const [addonProduct, setAddonProduct] = useState<Product | null>(null);
@@ -683,7 +688,7 @@ export default function POSPage() {
 
   // A modal already open means the scan (if one lands) isn't meant for the
   // product grid — e.g. it could be a barcode field inside that modal.
-  const anyModalOpen = showTablePicker || showTabChoice || showDestinationChoice || !!addonProduct || !!editingCartItem || !!checkoutTable
+  const anyModalOpen = showTablePicker || showTabChoice || showToGo || showDestinationChoice || !!addonProduct || !!editingCartItem || !!checkoutTable
     || !!paymentBill || showCustomerPrompt || showPrepaidCheckout || cashDrawer.open
     || shift.openModalOpen || shift.closeModalOpen;
 
@@ -729,6 +734,11 @@ export default function POSPage() {
     }
     if (customerMandatory && !cart.customerId) {
       setShowCustomerPrompt(true);
+      return;
+    }
+    if (!forceToGo && !pendingOrder && cart.orderType === 'takeaway' && !cart.tabName.trim()) {
+      setPayAfterToGo(thenPay);
+      setShowToGo(true);
       return;
     }
     if (!forceToGo && destinationMissing()) {
@@ -789,11 +799,13 @@ export default function POSPage() {
       } else {
         const orderPayload = {
           table_id: forceToGo ? null : cart.tableId,
-          tab_name: forceToGo ? undefined : cart.tabName || undefined,
-          customer_id: cart.customerId,
+          tab_name: (forceToGo ? useCartStore.getState().tabName : cart.tabName) || undefined,
+          customer_id: forceToGo ? useCartStore.getState().customerId : cart.customerId,
           type: forceToGo ? 'takeaway' : cart.orderType,
           guest_count: cart.guestCount,
-          special_instructions: cart.orderNotes || undefined,
+          special_instructions: (forceToGo || cart.orderType === 'takeaway'
+            ? withReadyTime(forceToGo ? useCartStore.getState().togoReady : cart.togoReady, cart.orderNotes)
+            : cart.orderNotes) || undefined,
           online_platform: cart.orderType === 'online' ? cart.onlinePlatform || undefined : undefined,
           external_order_id: cart.orderType === 'online' ? cart.externalOrderId || undefined : undefined,
           items: cart.items.map((item) => ({
@@ -1208,6 +1220,7 @@ export default function POSPage() {
       leaveExistingOrder();
       cart.setOrderType('dine_in');
       cart.setTabName('');
+      cart.setTogoReady('');
     }
     setPendingDestination('table');
     setShowTablePicker(true);
@@ -1219,18 +1232,33 @@ export default function POSPage() {
       cart.setTableId(null);
       cart.setOrderType('dine_in');
       cart.setTabName('');
+      cart.setTogoReady('');
     }
     setPendingDestination('tab');
     setShowTabChoice(true);
   };
 
+  // BackStreet: To Go asks for the name, phone and ready time first.
   const handleChooseToGo = () => {
-    if (destination === 'togo') return;
-    leaveExistingOrder();
+    if (destination === 'togo' && pendingOrder) return;
+    setShowToGo(true);
+  };
+
+  const handleStartToGo = ({ name, customer, ready }: ToGoChoice) => {
+    if (destination !== 'togo') leaveExistingOrder();
     cart.setTableId(null);
-    cart.setTabName('');
     cart.setOrderType('takeaway');
+    cart.setTabName(name);
+    cart.setTogoReady(ready);
+    cart.setCustomer(customer);
     setPendingDestination(null);
+    setShowToGo(false);
+    // "Pay" chose To Go: send the order now and open payment. The cart has not re-rendered
+    // yet, so placeOrder reads the To Go details straight from the store.
+    if (payAfterToGo) {
+      setPayAfterToGo(false);
+      void placeOrder(true, true);
+    }
   };
 
   const handleAddToTab = (order: Order) => {
@@ -1390,11 +1418,33 @@ export default function POSPage() {
     void refreshOpenTabs();
 
     if (bill) {
+      let latest: Bill | null = null;
       try {
-        await printBillForTenant(await fetchLatestBill(bill.id));
+        latest = await fetchLatestBill(bill.id);
+        await printBillForTenant(latest);
       } catch {
         toast.error(t('receiptPrintFailed'));
       }
+      // BackStreet To Go: offer the receipt on Telegram when the customer gave a phone.
+      const customer = (latest as (Bill & { customer?: { name?: string; phone?: string } | null }) | null)?.customer;
+      if (latest && latest.order?.type === 'takeaway' && customer?.phone) {
+        setTelegramReceipt({ bill: latest, phone: customer.phone, name: latest.order.tab_name || customer.name || 'the customer' });
+      }
+    }
+  };
+
+  const sendTelegramReceipt = async () => {
+    if (!telegramReceipt) return;
+    const text = receiptMessage(telegramReceipt.bill, currentTenant?.business_name || 'BackStreet');
+    // Copy and open on the same tap, so the browser allows both.
+    const copied = navigator.clipboard?.writeText(text) ?? Promise.reject(new Error('no clipboard'));
+    window.open(telegramChatLink(telegramReceipt.phone), '_blank', 'noopener');
+    setTelegramReceipt(null);
+    try {
+      await copied;
+      toast.success('Receipt copied. In Telegram, tap the message box, paste, send.');
+    } catch {
+      toast.error('Could not copy the receipt. Print it instead.');
     }
   };
 
@@ -1603,6 +1653,32 @@ export default function POSPage() {
         />
       )}
 
+      {showToGo && (
+        <ToGoModal
+          initialName={pendingOrder ? '' : cart.tabName}
+          initialCustomer={pendingOrder ? null : cart.customer}
+          initialReady={pendingOrder ? '' : cart.togoReady}
+          onStart={handleStartToGo}
+          onClose={() => setShowToGo(false)}
+        />
+      )}
+
+      {telegramReceipt && (
+        <div className="fixed inset-x-0 bottom-4 z-50 flex justify-center px-4" data-testid="telegram-receipt">
+          <div className="flex w-full max-w-md items-center gap-3 rounded-2xl border-2 border-[#3b73f0] bg-[#0f1729] p-3 text-[#e5e9f2] shadow-xl">
+            <Send size={22} className="shrink-0 text-[#60a5fa]" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[16px] font-black text-white">Receipt for {telegramReceipt.name}</p>
+              <p className="text-[13px] text-[#a9b9dd]">Opens their Telegram chat. Tap paste, then send.</p>
+            </div>
+            <button type="button" onClick={() => { void sendTelegramReceipt(); }}
+              className="h-12 shrink-0 rounded-xl bg-[#2563eb] px-4 text-[16px] font-black text-white">Telegram</button>
+            <button type="button" onClick={() => setTelegramReceipt(null)} aria-label="Skip the Telegram receipt"
+              className="flex h-12 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-[#3d4f7c] bg-[#22325a]"><X size={18} /></button>
+          </div>
+        </div>
+      )}
+
       {isRestaurant && showDestinationChoice && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => { setShowDestinationChoice(false); setPayAfterDestination(false); }}>
           <div role="dialog" aria-modal="true" aria-labelledby="destination-choice-title" data-testid="destination-choice"
@@ -1621,7 +1697,7 @@ export default function POSPage() {
                 <button key={label} type="button" onClick={() => {
                   setShowDestinationChoice(false);
                   choose();
-                  if (label === 'To Go' && payAfterDestination) void placeOrder(true, true);
+                  if (label === 'To Go' && payAfterDestination) setPayAfterToGo(true);
                   setPayAfterDestination(false);
                 }}
                   className="flex h-16 items-center justify-center rounded-xl border-2 border-[#4a5f92] bg-[#22325a] text-[18px] font-black uppercase text-white hover:bg-[#2b3d68] active:scale-95">
