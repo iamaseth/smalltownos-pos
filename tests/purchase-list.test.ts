@@ -308,6 +308,29 @@ async function main(): Promise<void> {
     const partialAfter = JSON.parse(db.prepare(`SELECT value FROM settings WHERE key = 'purchase_list_partial'`).get()?.value || '{}');
     assertOrThrow(!partialAfter.kitchen, 'all sent: the next list starts fresh');
 
+    console.log('\n─── garnish: one item on many dishes ───');
+    const parsley = createSupply(db, { name: 'Parsley', baseUnit: 'kg', stockQuantity: 0, actorUserId: ownerId });
+    db.prepare(`INSERT INTO products (id, category_id, name, price, is_active, sort_order) VALUES ('p-pie', 'c-burgers', 'Beef pie', 7, 1, 10)`).run();
+    const g0 = (await api(baseUrl, `/api/purchasing/garnish?supply=${parsley.id}`, { headers: K })).data;
+    assertOrThrow(g0.dishes.some((d: any) => d.id === 'p-pie' && !d.has_recipe && d.per_plate === null), 'the chef sees every dish, including ones with no recipe');
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing/garnish', { method: 'POST', headers: K, body: { supply_id: parsley.id, quantity: 0, unit: 'g', add: ['p-pie'] } })).status, 400, 'an amount is needed');
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing/garnish', { method: 'POST', headers: K, body: { supply_id: parsley.id, quantity: 5, unit: 'l', add: ['p-pie'] } })).status, 400, 'a unit that does not fit (litres of parsley) is refused');
+    const g1 = (await api(baseUrl, '/api/purchasing/garnish', { method: 'POST', headers: K, body: { supply_id: parsley.id, quantity: 5, unit: 'g', add: ['p-burger', 'p-pie'] } })).data;
+    assertOrThrow(g1.added === 2, '5 g of parsley added to the burger and the pie');
+    assertOrThrow(g1.dishes.find((d: any) => d.id === 'p-burger').per_plate === 0.005 && g1.dishes.find((d: any) => d.id === 'p-pie').per_plate === 0.005, 'both show 5 g per plate');
+    assertOrThrow(g1.garnishes.some((x: any) => x.id === parsley.id), 'parsley is remembered as a garnish');
+    const burgerLines = db.prepare("SELECT COUNT(*) AS n FROM recipe_items ri JOIN recipes r ON r.id = ri.recipe_id WHERE r.product_id = 'p-burger'").get().n;
+    assertOrThrow(burgerLines >= 3, 'the burger keeps its beef and eggs and gets parsley too');
+    const again = (await api(baseUrl, '/api/purchasing/garnish', { method: 'POST', headers: K, body: { supply_id: parsley.id, quantity: 3, unit: 'g', add: ['p-burger'] } })).data;
+    assertOrThrow(again.updated === 1 && again.dishes.find((d: any) => d.id === 'p-burger').per_plate === 0.003, 'ticking again changes the amount, never adds it twice');
+    const { importRecipes } = require('../main/services/recipes');
+    const up = importRecipes(db, { rows: [{ productName: 'Beef pie', ingredientName: 'Cambodian beef', quantity: 200, unit: 'g' }], dryRun: false });
+    assertOrThrow(up.to_create.length === 1 && up.already_have_recipe.length === 0, 'a recipe upload still fills the pie (it only had the garnish)');
+    const pieLines = db.prepare("SELECT s.name FROM recipe_items ri JOIN recipes r ON r.id = ri.recipe_id JOIN supplies s ON s.id = ri.supply_id WHERE r.product_id = 'p-pie' ORDER BY s.name").all().map((r: any) => r.name);
+    assertOrThrow(pieLines.includes('Parsley') && pieLines.includes('Cambodian beef'), 'the uploaded recipe keeps the parsley');
+    const off = (await api(baseUrl, '/api/purchasing/garnish', { method: 'POST', headers: K, body: { supply_id: parsley.id, quantity: 3, unit: 'g', remove: ['p-burger'] } })).data;
+    assertOrThrow(off.removed === 1 && off.dishes.find((d: any) => d.id === 'p-burger').per_plate === null, 'unticking takes the parsley off the burger');
+
     console.log('\n✅ Purchase list tests passed');
   } finally {
     server.close();
