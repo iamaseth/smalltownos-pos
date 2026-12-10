@@ -962,8 +962,94 @@ interface Amount { usdCents: number; khrRiel: number }
 interface SpendPeriod { from: string; to: string; rows: Array<Amount & { type: string; count: number }>; totalUsdCents: number; totalKhrRiel: number; totalAsUsdCents: number }
 interface MoneyPage {
   day: { date: string; lines: MoneyLine[]; totals: { till: Amount; owner: Amount; tips: Amount } };
-  owed: { bills: Array<Amount & { id: number; number: string; vendor: string | null; invoice: string | null; receivedAt: string | null; dueDate: string | null; overdue: boolean }>; total: Amount; overdue: number };
+  owed: {
+    bills: Array<Amount & { id: number; number: string; vendor: string | null; vendorId?: string | null; termsDays?: number | null; invoice: string | null; receivedAt: string | null; dueDate: string | null; overdue: boolean; dueSoon?: boolean;
+      lines?: Array<{ name: string; quantity: number | null; unit: string | null; price: number | null; currency: string | null }> }>;
+    total: Amount; overdue: number; overdueTotal?: Amount; dueWeek?: Amount;
+  };
   spending: { rate: number; week: SpendPeriod; month: SpendPeriod };
+}
+
+/**
+ * Bills still owed to suppliers, by supplier: overdue (red), due this week (amber), the items, and Pay.
+ * Office pays by QR in the bank app: the screenshot of the "paid" screen is the proof (a bank reference
+ * is optional). The payment is 'recorded' until a bank statement or a bank connection confirms it.
+ */
+function BillsOwed({ owed, busy, onPay }: { owed: MoneyPage['owed']; busy: boolean; onPay: (id: number, photo: string, reference: string) => Promise<boolean> }) {
+  const [open, setOpen] = useState<number | null>(null);
+  const [paying, setPaying] = useState<number | null>(null);
+  const [shot, setShot] = useState<string | null>(null);
+  const [ref, setRef] = useState('');
+  const amt = (a: Amount) => both(a.usdCents, a.khrRiel);
+  const groups: Array<{ key: string; name: string; terms: number | null; bills: MoneyPage['owed']['bills']; total: Amount }> = [];
+  for (const b of owed.bills) {
+    const key = b.vendorId || b.vendor || '—';
+    let g = groups.find((x) => x.key === key);
+    if (!g) { g = { key, name: b.vendor || '—', terms: b.termsDays ?? null, bills: [], total: { usdCents: 0, khrRiel: 0 } }; groups.push(g); }
+    g.bills.push(b); g.total.usdCents += b.usdCents; g.total.khrRiel += b.khrRiel;
+  }
+  const price = (minor: number, cur: string | null) => (cur === 'KHR' ? `${Math.round(minor).toLocaleString()}៛` : usd(minor / 100));
+  const startPay = (id: number) => { setPaying(id); setShot(null); setRef(''); };
+  return (
+    <section className="space-y-2">
+      <div className="grid grid-cols-3 gap-2">
+        <div className="rounded-xl border border-neutral-200 bg-white px-3 py-2"><p className="text-xs font-semibold text-neutral-600">{COPY.mo.owed}</p><p className="text-lg font-bold tabular-nums">{amt(owed.total)}</p></div>
+        <div className={`rounded-xl border px-3 py-2 ${owed.overdue ? 'border-red-200 bg-red-50 text-red-800' : 'border-neutral-200 bg-white'}`}><p className="text-xs font-semibold opacity-80">Overdue</p><p className="text-lg font-bold tabular-nums">{owed.overdue} · {amt(owed.overdueTotal ?? { usdCents: 0, khrRiel: 0 })}</p></div>
+        <div className="rounded-xl border border-amber-200 bg-amber-50/50 px-3 py-2"><p className="text-xs font-semibold text-neutral-600">Due this week</p><p className="text-lg font-bold tabular-nums text-amber-800">{amt(owed.dueWeek ?? { usdCents: 0, khrRiel: 0 })}</p></div>
+      </div>
+      {groups.length === 0 && <p className="rounded-2xl border border-neutral-200 bg-white px-3 py-4 text-neutral-600">{COPY.mo.noOwed}</p>}
+      {groups.map((g) => (
+        <div key={g.key} className="overflow-hidden rounded-2xl border border-[#C1C8C2] bg-white">
+          <div className="flex items-center justify-between gap-3 bg-[#E8F1EA] px-3 py-2">
+            <span><b>{g.name}</b> <span className="rounded-full bg-[#D5E7DB] px-2 py-0.5 text-xs font-semibold text-[#1B4332]">{g.bills.length} {g.bills.length === 1 ? 'bill' : 'bills'}</span>
+              {g.terms !== null && <span className="ms-2 text-xs text-neutral-600">{g.terms === 0 ? 'Cash' : `Credit ${g.terms} days`}</span>}</span>
+            <b className="tabular-nums">{amt(g.total)}</b>
+          </div>
+          <ul className="divide-y divide-neutral-100 text-sm">
+            {g.bills.map((b) => (
+              <li key={b.id}>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2">
+                  <button type="button" onClick={() => setOpen(open === b.id ? null : b.id)} className="min-w-40 flex-1 text-left">
+                    <span className="font-semibold">{b.number}</span>{b.invoice ? <span className="text-neutral-500"> · inv {b.invoice}</span> : null}
+                    <span className="ms-2 text-xs text-neutral-500 underline">{open === b.id ? 'hide items' : 'items'}</span>
+                  </button>
+                  <span className={b.overdue ? 'font-bold text-red-700' : b.dueSoon ? 'font-semibold text-amber-700' : 'text-neutral-700'}>{b.dueDate ? COPY.mo.due(dayLabel(b.dueDate)) : COPY.mo.noDue}</span>
+                  <span className="w-32 text-right font-bold tabular-nums">{amt(b)}</span>
+                  <button type="button" disabled={busy} onClick={() => startPay(b.id)} className="rounded-full bg-[#1B4332] px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-40">Pay</button>
+                </div>
+                {open === b.id && (
+                  <ul className="mx-3 mb-2 rounded-lg bg-neutral-50 px-3 py-1 text-sm">
+                    {(b.lines ?? []).map((l, i) => (
+                      <li key={i} className="flex justify-between gap-3 py-0.5"><span>{l.name} <span className="text-neutral-500">{l.quantity ?? ''} {l.unit && l.unit !== 'each' ? l.unit : ''}</span></span><span className="tabular-nums">{l.price !== null ? price(l.price, l.currency) : '—'}</span></li>
+                    ))}
+                    {b.receivedAt && <li className="py-0.5 text-xs text-neutral-500">{COPY.mo.received(dayLabel(b.receivedAt.slice(0, 10)))}</li>}
+                  </ul>
+                )}
+                {paying === b.id && (
+                  <div className="mx-3 mb-3 space-y-2 rounded-xl border border-[#C1C8C2] bg-[#F9FAF6] p-3">
+                    <p className="font-semibold">Pay {amt(b)} to {g.name} by QR in the bank app, then add the screenshot.</p>
+                    <label className="block text-sm">Screenshot of the “paid” screen
+                      <input type="file" accept="image/*" className="mt-1 block w-full text-sm"
+                        onChange={(e) => { const f = e.target.files?.[0]; if (f) shrinkPhoto(f).then(setShot).catch(() => setShot(null)); }} />
+                    </label>
+                    <label className="block text-sm">Bank reference (if you have it)
+                      <input value={ref} onChange={(e) => setRef(e.target.value)} maxLength={60} className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2" />
+                    </label>
+                    <div className="flex gap-2">
+                      <button type="button" disabled={busy || !shot} onClick={() => { if (shot) void onPay(b.id, shot, ref).then((ok) => { if (ok) setPaying(null); }); }}
+                        className="rounded-full bg-[#1B4332] px-5 py-2 text-sm font-semibold text-white disabled:opacity-40">Save payment</button>
+                      <button type="button" onClick={() => setPaying(null)} className="rounded-full border border-neutral-300 px-4 py-2 text-sm">Cancel</button>
+                    </div>
+                    <p className="text-xs text-neutral-500">Cash from the till is paid on the phone (Purchasing → History), where the cashier types their PIN.</p>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </section>
+  );
 }
 
 function MoneyView({ page, date, onPage }: { page: MoneyPage; date: string; onPage: (p: MoneyPage) => void }) {
@@ -971,12 +1057,11 @@ function MoneyView({ page, date, onPage }: { page: MoneyPage; date: string; onPa
   const [err, setErr] = useState<string | null>(null);
   const t = page.day.totals;
   const amt = (a: Amount) => both(a.usdCents, a.khrRiel);
-  const pay = (id: number, what: string) => {
-    if (!window.confirm(COPY.mo.confirmPaid(what))) return;
+  const pay = (id: number, photo: string, reference: string) => {
     setBusy(true); setErr(null);
-    api.post(`/office/owed/${id}/paid`, {}, { params: { date } })
-      .then(({ data }) => onPage(data))
-      .catch((x) => setErr(errorText(x)))
+    return api.post(`/office/owed/${id}/paid`, { photo, reference }, { params: { date } })
+      .then(({ data }) => { onPage(data); return true; })
+      .catch((x) => { setErr(errorText(x)); return false; })
       .finally(() => setBusy(false));
   };
   const box = 'rounded-xl border px-3 py-2';
@@ -1027,22 +1112,7 @@ function MoneyView({ page, date, onPage }: { page: MoneyPage; date: string; onPa
         </ol>
       </section>
 
-      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
-        <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.mo.owedTitle}</h2>
-        {page.owed.bills.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.mo.noOwed}</p>}
-        <ul className="divide-y divide-neutral-100 text-sm">
-          {page.owed.bills.map((b) => (
-            <li key={b.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2">
-              <span className="min-w-40 flex-1"><b>{b.vendor || '—'}</b> <span className="text-neutral-500">{b.number}{b.invoice ? ` · ${b.invoice}` : ''}</span></span>
-              <span className="text-neutral-600">{b.receivedAt ? COPY.mo.received(dayLabel(b.receivedAt.slice(0, 10))) : ''}</span>
-              <span className={b.overdue ? 'font-bold text-red-700' : 'text-neutral-700'}>{b.dueDate ? COPY.mo.due(dayLabel(b.dueDate)) : COPY.mo.noDue}</span>
-              <span className="w-32 text-right font-bold tabular-nums">{amt(b)}</span>
-              <button type="button" disabled={busy} onClick={() => pay(b.id, `${b.vendor || b.number} ${amt(b)}`)}
-                className="rounded-md border border-neutral-300 px-3 py-1 text-sm font-semibold disabled:opacity-40">{COPY.mo.markPaid}</button>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <BillsOwed owed={page.owed} busy={busy} onPay={pay} />
 
       <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
         <h2 className="flex flex-wrap items-baseline gap-x-3 border-b border-neutral-100 px-3 py-2 font-bold">{COPY.mo.spendTitle}<span className="text-xs font-normal text-neutral-600">{COPY.mo.tipsNote}</span></h2>

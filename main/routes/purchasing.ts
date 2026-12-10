@@ -5,6 +5,7 @@ import { hasPermission, requireAnyPermission, requirePermission } from '../servi
 import { storeCashPhoto } from './cash-handover';
 import { PurchasingAiError, purchasingAiReady, understandSpoken } from '../services/purchasing-ai';
 import { createVendorLink, messageLines, vendorLinkStatus } from '../services/vendor-order-link';
+import { hasVendorQr, payBill, paymentPhoto, paymentsOf, saveVendorQr, vendorQr } from '../services/purchase-payments';
 import { PurchasingPhoneError, CODE_MINUTES as PHONE_CODE_MINUTES, allowedPeople as phoneAllowedPeople, createCode as createPhoneCode, listPhones, removePhone } from '../services/purchasing-phone';
 import { arrivingOrders, doorCheck, doorPaymentOf, invoicePhoto, invoicesOf, payAtDoor } from '../services/purchase-delivery';
 import { langOf, setLangOf } from '../services/purchase-list';
@@ -122,7 +123,7 @@ router.get('/orders/:id', anyPurchasing, handle((req, res) => {
   const db = getDatabase();
   const order = getPurchaseOrder(db, id) as ReturnType<typeof getPurchaseOrder> & { door_checked_at?: string | null; door_checked_by?: string | null };
   const doorBy = order.door_checked_by ? (db.prepare('SELECT name FROM users WHERE id = ?').get(order.door_checked_by) as { name?: string } | undefined)?.name ?? null : null;
-  res.json({ order, vendor_link: vendorLinkStatus(db, id), invoices: invoicesOf(db, id), door: order.door_checked_at ? { checked_at: order.door_checked_at, by_name: doorBy } : null, door_payment: doorPaymentOf(db, id) });
+  res.json({ order, vendor_link: vendorLinkStatus(db, id), invoices: invoicesOf(db, id), door: order.door_checked_at ? { checked_at: order.door_checked_at, by_name: doorBy } : null, door_payment: doorPaymentOf(db, id), payments: paymentsOf(db, id), vendor_qr: hasVendorQr(db, (order as { vendor_id?: string | null }).vendor_id ?? null) });
 }));
 
 /** A new 7-day link the vendor opens without a login (older links for this order stop working). */
@@ -164,6 +165,31 @@ router.post('/orders/:id/receive', requirePermission('purchasing.receive'), hand
 
 router.post('/orders/:id/pay', requirePermission('purchasing.receive'), handle((req, res) => {
   res.json({ order: markPurchasePaid(getDatabase(), orderId(req.params.id), req.body || {}, till(req), userId(req)) });
+}));
+
+/** Pay a bill still owed: QR (screenshot) or cash from the till (cashier PIN, bill photo). */
+router.post('/orders/:id/pay-bill', requirePermission('purchasing.receive'), (req: Request, res: Response) => {
+  let id: number;
+  try { id = orderId(req.params.id); } catch (error) { send(res, error); return; }
+  const body = req.body ?? {};
+  payBill(getDatabase(), id, { method: body.method, reference: body.reference, photo: body.photo, pin: body.pin }, userId(req))
+    .then((payment) => res.json({ payment, order: getPurchaseOrder(getDatabase(), id) }))
+    .catch((error) => send(res, error));
+});
+
+router.get('/orders/:id/payments/:payment/photo', anyPurchasing, handle((req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.json({ photo: paymentPhoto(getDatabase(), orderId(req.params.id), req.params.payment) });
+}));
+
+/** Each supplier's QR code to pay them (a photo of their QR sign), saved once. */
+router.get('/vendors/:id/pay-qr', anyPurchasing, handle((req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.json({ qr: vendorQr(getDatabase(), String(req.params.id)) });
+}));
+router.put('/vendors/:id/pay-qr', requirePermission('purchasing.receive'), handle((req, res) => {
+  saveVendorQr(getDatabase(), String(req.params.id), req.body?.photo, userId(req));
+  res.json({ ok: true });
 }));
 
 router.get('/bills/unpaid', anyPurchasing, handle((req, res) => {

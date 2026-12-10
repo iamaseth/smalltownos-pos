@@ -6528,6 +6528,41 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       if (!cols.includes('kind')) db.exec("ALTER TABLE purchase_order_invoices ADD COLUMN kind TEXT NOT NULL DEFAULT 'invoice'");
     },
   },
+  {
+    // Supplier bill payments: one record per payment (QR from the bank app, or cash from the till), with its
+    // proof, kept 'recorded' until a bank statement or a bank connection confirms it. Each supplier's QR
+    // code to pay them. Added only: two new tables; nothing existing changes.
+    version: 126,
+    name: 'add_purchase_payments',
+    up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS purchase_payments (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
+          method TEXT NOT NULL CHECK (method IN ('qr', 'till', 'other')),
+          usd_cents INTEGER NOT NULL DEFAULT 0,
+          khr_riel INTEGER NOT NULL DEFAULT 0,
+          reference TEXT,
+          photo TEXT,
+          cash_movement_id INTEGER,
+          status TEXT NOT NULL DEFAULT 'recorded' CHECK (status IN ('recorded', 'confirmed')),
+          source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'bank')),
+          bank_reference TEXT,
+          confirmed_at TEXT,
+          paid_by TEXT,
+          paid_at TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_purchase_payments_order ON purchase_payments(order_id);
+        CREATE TABLE IF NOT EXISTS vendor_pay_qr (
+          vendor_id TEXT PRIMARY KEY REFERENCES vendors(id),
+          photo TEXT NOT NULL,
+          updated_by TEXT,
+          updated_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {
