@@ -7,14 +7,13 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Check, ChevronDown, Leaf, Minus, Plus, Send, Store } from 'lucide-react';
+import { Check, ChevronDown, Minus, Plus, Send, Store } from 'lucide-react';
 import api from '@/lib/api';
 import { Btn, Card, ItemSearch, Label, Phone, VendorPicker, bigName, errorText, smallName, timeText, tr, type Item, type Lang, type Me, type Vendor } from './common';
 import { MicCard, heardName, useHeard } from './Voice';
 import { PhotoThumb } from './ItemPhoto';
 import { BarToOrder, Count, OnHand } from './Count';
 import { OrderCard, openTelegram, type OrderSummary } from './Orders';
-import { GarnishScreen } from './Garnish';
 
 type Area = 'kitchen' | 'bar';
 
@@ -202,7 +201,6 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   const [barTab, setBarTab] = useState<'list' | 'onhand' | 'count'>('list');
   /** Groups the kitchen folded away (tap the heading). */
   const [closed, setClosed] = useState<Set<string>>(() => new Set());
-  const [garnish, setGarnish] = useState(false);
   const voice = useHeard(true, [], { ai: Boolean(me.ai) });
 
   const load = useCallback(() => {
@@ -213,7 +211,6 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   useEffect(() => { load(); }, [load]);
 
   const lang = me.lang;
-  if (garnish) return <GarnishScreen lang={lang} onBack={() => { setGarnish(false); load(); }} />;
   if (needsArea) return <AreaPick onPicked={load} right={right} lang={lang} />;
   if (!data) return <Phone title={lang === 'en' ? 'AI list' : 'ត្រូវទិញ'} onBack={onBack}><p className="text-neutral-500">…</p></Phone>;
 
@@ -288,13 +285,6 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
       {barTabs}
       {data.area === 'bar' && <BarToOrder lang={lang} onCount={() => setBarTab('count')} />}
       {data.area === 'bar' && <p className="px-1 pt-2 text-sm font-semibold text-neutral-600">{one(lang, 'អ្វីផ្សេងទៀត (ក្រូចឆ្មា ទឹកកក…)', 'Anything else (lemons, ice…)')}</p>}
-      {data.area === 'kitchen' && (
-        <div className="flex justify-end">
-          <button type="button" onClick={() => setGarnish(true)} className="flex min-h-10 items-center gap-1.5 rounded-full border border-[#C1C8C2] bg-white px-4 text-sm font-semibold text-[#1B4332]">
-            <Leaf className="size-4" /> {one(lang, 'គ្រឿងលម្អ', 'Garnish')}
-          </button>
-        </div>
-      )}
       {data.lines.length === 0 && <Card><p className="text-[#414844]">{one(lang, 'មិនទាន់មានអ្វីទេ', 'Nothing yet.')}</p></Card>}
       {groups.map((g) => {
         const shut = closed.has(g.key);
