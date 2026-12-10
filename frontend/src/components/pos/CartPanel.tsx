@@ -2,7 +2,7 @@
 
 import { readyTimeOf, showPhone } from '@/lib/togo';
 import { useState, type ReactNode } from 'react';
-import { Plus, Minus, Trash2, Pause, X, StickyNote, Users, MoreHorizontal, Printer, GitMerge, ArrowLeftRight, BadgePercent, CreditCard, UtensilsCrossed, ReceiptText, ShoppingBag, Layers } from 'lucide-react';
+import { Plus, Minus, Trash2, Pause, X, StickyNote, Users, MoreHorizontal, Printer, GitMerge, ArrowLeftRight, BadgePercent, CreditCard, UtensilsCrossed, ReceiptText, ShoppingBag, Layers, Send } from 'lucide-react';
 import { cartLineTotal, useCartStore } from '@/store/cart';
 import { useHeldOrdersStore } from '@/store/held-orders';
 import { useAuthStore } from '@/store/auth';
@@ -37,6 +37,8 @@ interface Props {
   onEditItem?: (item: CartItem) => void;
   variant?: 'sidebar' | 'drawer';
   existingOrder?: Order | null;
+  /** BackStreet To Go: after payment, send the receipt on Telegram. */
+  telegramReceipt?: { name: string; onSend: () => void; onSkip: () => void } | null;
 }
 
 function ItemQuantityControl({
@@ -133,7 +135,7 @@ function ItemQuantityControl({
   );
 }
 
-export default function CartPanel({ tables, submitting, onPlaceOrder, destination, showTableOption = true, onSelectTable, onSelectTab, onSelectToGo, onClearCart, onPayExisting, onShowTabs, openTabCount = 0, onPayNow, onEditItem, variant = 'sidebar', existingOrder, onPrintBill, onSendAndPrintBill }: Props) {
+export default function CartPanel({ tables, submitting, onPlaceOrder, destination, showTableOption = true, onSelectTable, onSelectTab, onSelectToGo, onClearCart, onPayExisting, onShowTabs, openTabCount = 0, onPayNow, onEditItem, variant = 'sidebar', existingOrder, onPrintBill, onSendAndPrintBill, telegramReceipt }: Props) {
   const cart = useCartStore();
   const heldOrders = useHeldOrdersStore();
   const { currentTenant } = useAuthStore();
@@ -247,6 +249,20 @@ export default function CartPanel({ tables, submitting, onPlaceOrder, destinatio
           ))}
           {!destination && <span className="text-[15px] font-semibold text-[#8f9bb8]">{showTableOption ? 'Choose Table, Tab or To Go' : 'Walk-in · or choose Tab / To Go'}</span>}
         </div>
+        {telegramReceipt && cart.items.length === 0 && !existingOrder && (
+          <div className="absolute inset-x-2 top-full z-20 mt-2" data-testid="telegram-receipt">
+            <div className="absolute start-[42%] -top-[7px] h-3.5 w-3.5 rotate-45 border-s-2 border-t-2 border-[#3b73f0] bg-[#16213d]" aria-hidden="true" />
+            <div className="rounded-xl border-2 border-[#3b73f0] bg-[#16213d] p-2.5 shadow-2xl shadow-black/50">
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex min-w-0 items-center gap-2 text-[15px] font-black text-white"><Send size={18} className="shrink-0 text-[#60a5fa]" aria-hidden="true" /><span className="min-w-0 break-words" style={{ color: '#ffffff' }}>Receipt for {telegramReceipt.name}</span></p>
+                <button type="button" onClick={telegramReceipt.onSkip} aria-label="Close without sending"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#a9b9dd] active:bg-[#22325a]"><X size={18} /></button>
+              </div>
+              <button type="button" onClick={telegramReceipt.onSend}
+                className="mt-2 h-11 w-full rounded-lg bg-[#2563eb] text-[15px] font-black text-white">Send on Telegram</button>
+            </div>
+          </div>
+        )}
       </div>
       <div className={isDrawer ? 'max-h-[40vh] overflow-y-auto px-[10px] py-[6px]' : 'min-h-0 flex-1 overflow-y-auto px-[10px] py-[6px]'}>
         {existingOrder && <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#a9b9dd]">Already on tab · {savedItems.length} line items</div>}

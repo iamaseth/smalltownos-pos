@@ -9,7 +9,7 @@ import { useCartStore } from '@/store/cart';
 import { useHeldOrdersStore } from '@/store/held-orders';
 import { usePosSettingsStore } from '@/store/pos-settings';
 import toast from 'react-hot-toast';
-import { Send, ShoppingCart, X } from 'lucide-react';
+import { ShoppingCart, X } from 'lucide-react';
 import type { Addon, Category, Product, Table, Bill, Order, CartItem } from '@/lib/types';
 import { useConfirm } from '@/hooks/use-confirm';
 import {
@@ -1472,6 +1472,7 @@ export default function POSPage() {
     existingOrder: pendingOrder,
     onPrintBill: pendingOrder ? () => { void printCustomerBill(pendingOrder.id); } : undefined,
     onSendAndPrintBill: () => { void placeOrder(false, false, true); },
+    telegramReceipt: telegramReceipt ? { name: telegramReceipt.name, onSend: () => { void sendTelegramReceipt(); }, onSkip: () => setTelegramReceipt(null) } : null,
   };
 
   const itemCount = cart.itemCount();
@@ -1661,22 +1662,6 @@ export default function POSPage() {
           onStart={handleStartToGo}
           onClose={() => setShowToGo(false)}
         />
-      )}
-
-      {telegramReceipt && (
-        <div className="fixed inset-x-0 bottom-4 z-50 flex justify-center px-4" data-testid="telegram-receipt">
-          <div className="flex w-full max-w-md items-center gap-3 rounded-2xl border-2 border-[#3b73f0] bg-[#0f1729] p-3 text-[#e5e9f2] shadow-xl">
-            <Send size={22} className="shrink-0 text-[#60a5fa]" aria-hidden="true" />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-[16px] font-black text-white">Receipt for {telegramReceipt.name}</p>
-              <p className="text-[13px] text-[#a9b9dd]">Opens their Telegram chat. Tap paste, then send.</p>
-            </div>
-            <button type="button" onClick={() => { void sendTelegramReceipt(); }}
-              className="h-12 shrink-0 rounded-xl bg-[#2563eb] px-4 text-[16px] font-black text-white">Telegram</button>
-            <button type="button" onClick={() => setTelegramReceipt(null)} aria-label="Skip the Telegram receipt"
-              className="flex h-12 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-[#3d4f7c] bg-[#22325a]"><X size={18} /></button>
-          </div>
-        </div>
       )}
 
       {isRestaurant && showDestinationChoice && (
