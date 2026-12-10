@@ -13,6 +13,7 @@ type Line = {
   id: number; name: string; name_km: string | null; quantity: number | null; unit: string | null;
   price_minor: number | null; currency: string | null; vendor_answer: string | null; vendor_quantity: number | null; vendor_price_minor: number | null;
   photo_url: string | null;
+  code?: string | null; packing?: string | null; our_number?: string | null; packs?: number | null;
 };
 type Order = {
   restaurant: string; vendor_name: string | null; number: string; date: string; language: 'km' | 'en'; terms_days: number | null;
@@ -190,6 +191,7 @@ export default function VendorOrderPage() {
                   className={`flex size-10 shrink-0 items-center justify-center rounded-lg border-2 text-xl font-bold ${d.ok ? 'border-[#1B4332] bg-[#1B4332] text-white' : 'border-[#C1C8C2] bg-white text-transparent'}`}>✓</button>
                 <button type="button" onClick={() => setDraft(l.id, { ok: !d.ok })} className="min-w-0 flex-1 text-left">
                   <span className={`block break-words text-xl font-semibold leading-snug ${d.ok ? '' : 'text-[#414844]'}`}>{name}</span>
+                  {(l.code || l.packing) && <span className="block text-sm text-[#414844]">{[name !== l.name ? l.name : null, l.code ? `#${l.code}` : null, l.packs ? `${l.packs} × ${l.packing || 'pack'}` : l.packing, l.our_number ? `BackStreet ${l.our_number}` : null].filter(Boolean).join(' · ')}</span>}
                   {!d.ok && <span className="block text-sm text-[#414844]">{qtyText(l.quantity ?? 0, l.unit)}</span>}
                 </button>
                 {d.ok && (

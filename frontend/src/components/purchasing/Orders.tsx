@@ -282,8 +282,28 @@ async function copyWhenReady(text: Promise<string>): Promise<boolean> {
 
 /** What the supplier gets in their Telegram group: the items, then their link (tick, change, add invoice). */
 
-type MsgLine = { name: string; name_km?: string | null; quantity: number | null; unit: string | null; total_minor: number | null; currency: string | null };
+type MsgLine = { name: string; name_km?: string | null; quantity: number | null; unit: string | null; total_minor: number | null; currency: string | null; code?: string | null; packing?: string | null; our_number?: string | null; our_name?: string | null; packs?: number | null };
 const msgMoney = (minor: number, currency: string | null) => (currency === 'KHR' ? `${Math.round(minor).toLocaleString()}៛` : `$${(minor / 100).toFixed(2)}`);
+
+/**
+ * One item for the supplier. With their product (catalogue code, their name, their pack) it reads like their
+ * own invoice, with our number and Khmer name below so both sides can check it:
+ *   1. NGP SMOKED BACON, 500G [8936045451076] 1x500G
+ *      10 pack · $64.50 · S0031 បេកុន
+ * Without it, as before: our Khmer (or English) name, amount and price.
+ */
+function messageLine(n: number, l: MsgLine): string[] {
+  const ourAmount = qtyText(l.quantity, l.unit);
+  // In their packs when we know them: "10 × 1x500G (5 kg)".
+  const amount = l.code && l.packs ? `${l.packs} × ${l.packing || 'pack'} (${ourAmount})` : ourAmount;
+  const price = l.total_minor !== null ? msgMoney(l.total_minor, l.currency) : '';
+  if (!l.code) return [`${l.name_km || l.name} ${ourAmount}`.trimEnd() + (price ? ` · ${price}` : '')];
+  const ours = [l.our_number, l.name_km || (l.our_name !== l.name ? l.our_name : null)].filter(Boolean).join(' ');
+  return [
+    `${n}. ${l.name} [${l.code}]${l.packing && !l.packs ? ` ${l.packing}` : ''}`,
+    `   ${[amount, price, ours].filter(Boolean).join(' · ')}`,
+  ];
+}
 
 /**
  * The Telegram message, kept to what the supplier needs: each item with amount and price, the total,
@@ -296,7 +316,7 @@ function supplierMessage(number: string, lines: MsgLine[], link: string): string
   // In Khmer for the supplier: Khmer item names where we have them.
   return [
     `BackStreet · ការបញ្ជាទិញ ${number}`,
-    ...lines.map((l) => `${l.name_km || l.name} ${qtyText(l.quantity, l.unit)}`.trimEnd() + (l.total_minor !== null ? ` · ${msgMoney(l.total_minor, l.currency)}` : '')),
+    ...lines.flatMap((l, i) => messageLine(i + 1, l)),
     ...(total ? [`សរុប ${total}`] : []),
     '',
     `សូមធីក ហើយផ្ញើមកវិញ: ${link.replace(/^https?:\/\//, '')}`,

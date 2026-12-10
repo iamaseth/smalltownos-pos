@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'crypto';
 import { now, withTxn, type getDatabase } from '../db';
 import { PurchasingError } from './purchasing';
 import { photoUrl, photoVersions } from './item-photos';
+import { convertQuantity } from './units';
 import { addInvoice, invoicesOf } from './purchase-delivery';
 
 /**
@@ -124,6 +125,14 @@ export interface VendorOrderLine {
   vendor_quantity: number | null;
   vendor_price_minor: number | null;
   photo_url: string | null;
+  /** The supplier's own product code or barcode, and their pack ("1x500G"), when we have them. */
+  code: string | null;
+  packing: string | null;
+  /** Our own product number and name, so both sides can check the line. */
+  our_number: string | null;
+  our_name: string | null;
+  /** How many of their packs the amount is (5 kg of bacon = 10 packs of 500 g), when we know their pack. */
+  packs: number | null;
 }
 
 export interface VendorOrderView {
@@ -149,21 +158,42 @@ function lastPrice(unitCost: number | null, baseUnit: string | null, packSize: n
   return per === null ? { price_minor: null, currency: null } : { price_minor: Math.round(per * 100), currency: 'USD' };
 }
 
+/** The amount in the supplier's packs: whole or half packs only, else null (then only our amount is shown). */
+function packsOf(quantity: number | null, unit: string | null, baseUnit: string | null, holds: number | null): number | null {
+  if (quantity === null || !holds || holds <= 0 || !baseUnit) return null;
+  let base: number;
+  try { base = unit && unit !== baseUnit ? convertQuantity(Number(quantity), unit, baseUnit) : Number(quantity); } catch { return null; }
+  const packs = Math.round((base / holds) * 1000) / 1000;
+  return packs > 0 && Number.isInteger(packs * 2) ? packs : null;
+}
+
 function readLines(db: Db, orderId: number): VendorOrderLine[] {
   const rows = db.prepare(`
-    SELECT l.id, l.supply_id AS _supply_id, l.catalog_item_id AS _catalog_id, COALESCE(c.name, l.description) AS name, COALESCE(c.name_km, s.name_km) AS name_km,
+    SELECT l.id, l.supply_id AS _supply_id, COALESCE(c.id, mc.id) AS _catalog_id,
+      COALESCE(c.name, mc.name, sv.vendor_item_name, l.description) AS name, COALESCE(c.name_km, mc.name_km, s.name_km) AS name_km,
       l.quantity, l.unit, l.price_minor, l.price_currency AS currency,
       l.vendor_answer, l.vendor_quantity, l.vendor_price_minor,
+      NULLIF(COALESCE(NULLIF(c.code, ''), NULLIF(c.barcode, ''), NULLIF(mc.code, ''), NULLIF(mc.barcode, ''), NULLIF(l.vendor_code, ''), NULLIF(sv.vendor_sku, '')), '') AS code,
+      COALESCE(c.packing, mc.packing, sv.pack_label) AS packing,
+      s.product_number AS our_number, COALESCE(s.name, l.description) AS our_name,
+      COALESCE(c.holds_quantity, mc.holds_quantity) AS _holds,
       s.unit_cost AS _unit_cost, s.base_unit AS _base_unit, s.pack_size AS _pack_size
     FROM purchase_order_lines l
+    JOIN purchase_orders o ON o.id = l.order_id
     LEFT JOIN supplies s ON s.id = l.supply_id
     LEFT JOIN vendor_catalog_items c ON c.id = l.catalog_item_id
+    -- No catalogue item on the line: this supplier's listing for the ingredient (their main one first).
+    LEFT JOIN vendor_catalog_items mc ON l.catalog_item_id IS NULL AND mc.id = (
+      SELECT x.id FROM vendor_catalog_items x WHERE x.vendor_id = o.vendor_id AND x.supply_id = l.supply_id AND COALESCE(x.is_active, 1) = 1
+      ORDER BY COALESCE(x.is_main, 0) DESC, x.updated_at DESC LIMIT 1)
+    LEFT JOIN supply_vendors sv ON sv.supply_id = l.supply_id AND sv.vendor_id = o.vendor_id
     WHERE l.order_id = ? ORDER BY l.sort_order, l.id
-  `).all(orderId) as Array<Omit<VendorOrderLine, 'photo_url'> & { _supply_id: string | null; _catalog_id: string | null; _unit_cost: number | null; _base_unit: string | null; _pack_size: number | null }>;
+  `).all(orderId) as Array<Omit<VendorOrderLine, 'photo_url' | 'packs'> & { _supply_id: string | null; _catalog_id: string | null; _unit_cost: number | null; _base_unit: string | null; _pack_size: number | null; _holds: number | null }>;
   const catalogPhotos = photoVersions(db, 'catalog');
   const supplyPhotos = photoVersions(db, 'supply');
-  return rows.map(({ _supply_id: supplyId, _catalog_id: catalogId, _unit_cost: unitCost, _base_unit: baseUnit, _pack_size: packSize, ...line }) => ({
+  return rows.map(({ _supply_id: supplyId, _catalog_id: catalogId, _unit_cost: unitCost, _base_unit: baseUnit, _pack_size: packSize, _holds: holds, ...line }) => ({
     ...line,
+    packs: packsOf(line.quantity, line.unit, baseUnit, holds),
     // No price on the order: what we last paid for one unit (the supplier confirms it or types theirs).
     ...(line.price_minor === null ? lastPrice(unitCost, baseUnit, packSize, line.unit) : {}),
     photo_url: (catalogId ? photoUrl('catalog', catalogId, catalogPhotos.get(catalogId)) : null)
@@ -172,9 +202,10 @@ function readLines(db: Db, orderId: number): VendorOrderLine[] {
 }
 
 /** For the Telegram message: each item with its amount and price for that amount (ours, or what we last paid). */
-export function messageLines(db: Db, orderId: number): Array<{ name: string; name_km: string | null; quantity: number | null; unit: string | null; total_minor: number | null; currency: string | null }> {
+export function messageLines(db: Db, orderId: number): Array<{ name: string; name_km: string | null; quantity: number | null; unit: string | null; total_minor: number | null; currency: string | null; code: string | null; packing: string | null; our_number: string | null; our_name: string | null; packs: number | null }> {
   return readLines(db, orderId).map((l) => ({
     name: l.name, name_km: l.name_km, quantity: l.quantity, unit: l.unit, currency: l.currency,
+    code: l.code, packing: l.packing, our_number: l.our_number, our_name: l.our_name, packs: l.packs,
     total_minor: l.price_minor === null || l.quantity === null ? null : Math.round(l.price_minor * l.quantity),
   }));
 }

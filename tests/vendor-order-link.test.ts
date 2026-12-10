@@ -137,6 +137,41 @@ async function main(): Promise<void> {
     const keep = await api(baseUrl, `/api/vendors/${kb.id}`, { method: 'PUT', headers: O, body: { notes: 'x' } });
     assertEqualOrThrow(keep.data.vendor.language, 'en', 'other edits keep the language');
 
+    console.log('\n─── supplier catalogue: their code, name and pack on the order; our cost only moves on Receive ───');
+    const veng = (await api(baseUrl, '/api/vendors', { method: 'POST', headers: O, body: { name: 'Veng food supplier' } })).data.vendor;
+    const bacon = createSupply(db, { name: 'Bacon', nameKm: 'បេកុន', baseUnit: 'kg', stockQuantity: 1, unitCost: 12, actorUserId: ownerId });
+    db.prepare("UPDATE supplies SET product_number = 'S0031' WHERE id = ?").run(bacon.id);
+    const fries = createSupply(db, { name: 'French Fries', baseUnit: 'kg', stockQuantity: 0, actorUserId: ownerId });
+    const imported = await api(baseUrl, '/api/vendors/catalog/import', { method: 'POST', headers: O, body: { vendor_id: veng.id, dry_run: false, rows: [
+      { code: '', barcode: '8936045451076', name: 'NGP SMOKED BACON, 500G', packing: '1x500G', pack_size: 1, box_price: 6.45 },
+      { code: '', barcode: '6959973700742', name: 'SNOWPEAK STRAIGHT CUT FRENCH FRIES, 2KG', packing: '6x2Kg', pack_size: 6, box_price: 30 },
+    ] } });
+    assertEqualOrThrow(imported.status, 200, 'the supplier catalogue uploads');
+    const items = (await api(baseUrl, `/api/vendors/${veng.id}/catalog`, { headers: O })).data.items;
+    const baconItem = items.find((x: any) => x.barcode === '8936045451076');
+    assertOrThrow(Boolean(baconItem) && baconItem.supply_id === null, 'uploading never links by itself');
+    const costBefore = (db.prepare('SELECT unit_cost FROM supplies WHERE id = ?').get(bacon.id) as any).unit_cost;
+    const linked = await api(baseUrl, `/api/vendors/${veng.id}/catalog/link-many`, { method: 'POST', headers: O, body: { links: [{ item_id: baconItem.id, supply_id: bacon.id }] } });
+    assertEqualOrThrow(linked.status, 200, 'linking the bacon (ticked by a person) works');
+    const after = db.prepare('SELECT name, name_km, unit_cost, product_number FROM supplies WHERE id = ?').get(bacon.id) as any;
+    assertOrThrow(after.name === 'Bacon' && after.name_km === 'បេកុន' && after.product_number === 'S0031', 'our name, Khmer and number are kept');
+    assertEqualOrThrow(after.unit_cost, costBefore, 'linking a supplier does not change what bacon costs');
+    const holds = (db.prepare('SELECT holds_quantity FROM vendor_catalog_items WHERE id = ?').get(baconItem.id) as any).holds_quantity;
+    assertEqualOrThrow(holds, 0.5, "their 500 g pack is 0.5 kg of our bacon");
+    const po = (await api(baseUrl, '/api/purchasing/orders', { method: 'POST', headers: O, body: { vendor_id: veng.id, lines: [
+      { supply_id: bacon.id, quantity: 2, unit: 'kg' }, { supply_id: fries.id, quantity: 12, unit: 'kg' },
+    ] } })).data.order;
+    const sent = await api(baseUrl, `/api/purchasing/orders/${po.id}/vendor-link`, { method: 'POST', headers: O });
+    const baconLine = sent.data.message_lines.find((l: any) => l.our_name === 'Bacon');
+    assertOrThrow(baconLine.packs === 4 && baconLine.code === '8936045451076' && baconLine.name === 'NGP SMOKED BACON, 500G' && baconLine.packing === '1x500G' && baconLine.our_number === 'S0031',
+      'the message line has their code, name and pack (2 kg = 4 packs of 500 g), and our number');
+    const friesLine = sent.data.message_lines.find((l: any) => l.our_name === 'French Fries');
+    assertOrThrow(friesLine.code === null && friesLine.name === 'French Fries', 'an item not linked to their catalogue stays as before');
+    const vtoken = new URLSearchParams(sent.data.path.split('?')[1]).get('t') as string;
+    const vview = (await request(publicApp).get('/api/vendor-order').query({ t: vtoken })).body.order;
+    assertOrThrow(vview.lines.some((l: any) => l.code === '8936045451076' && l.packing === '1x500G'), "the supplier's page shows their code and pack");
+    assertEqualOrThrow((db.prepare('SELECT unit_cost FROM supplies WHERE id = ?').get(bacon.id) as any).unit_cost, costBefore, 'sending an order does not change the cost either');
+
     console.log('\nvendor-order-link: all checks passed');
   } finally {
     server.close();
