@@ -67,6 +67,12 @@ async function main(): Promise<void> {
     let blocked = false;
     requireAuth({ path: '/api/minimum', headers: {} } as any, { status: () => ({ json: () => { blocked = true; } }) } as any, () => undefined);
     assert(blocked, 'a lookalike path is not let through');
+    let depositApp = false;
+    requireAuth({ path: '/api/deposit-app/deposits', method: 'POST', headers: {} } as any, {} as any, () => { depositApp = true; });
+    assert(depositApp, 'the deposit app paths are left to their own phone and PIN check');
+    let depositLookalike = false;
+    requireAuth({ path: '/api/deposit-app/deposits/1/undo', method: 'POST', headers: {} } as any, { status: () => ({ json: () => { depositLookalike = true; } }) } as any, () => undefined);
+    assert(depositLookalike, 'any other deposit-app path still needs the staff login');
 
     console.log('\n─── connecting ───');
     const noToken = await api(baseUrl, '/api/mini/floor');
