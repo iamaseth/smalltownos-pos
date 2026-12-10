@@ -5,7 +5,7 @@ import { hasPermission, requireAnyPermission, requirePermission } from '../servi
 import { storeCashPhoto } from './cash-handover';
 import { PurchasingAiError, purchasingAiReady, understandSpoken } from '../services/purchasing-ai';
 import { createVendorLink, messageLines, vendorLinkStatus } from '../services/vendor-order-link';
-import { garnishView, saveGarnish } from '../services/garnish';
+import { garnishGrid, garnishView, saveGarnish, saveGarnishGrid, setDishKhmerNames } from '../services/garnish';
 import { hasVendorQr, payBill, paymentPhoto, paymentsOf, saveVendorQr, vendorQr } from '../services/purchase-payments';
 import { PurchasingPhoneError, CODE_MINUTES as PHONE_CODE_MINUTES, allowedPeople as phoneAllowedPeople, createCode as createPhoneCode, listPhones, removePhone } from '../services/purchasing-phone';
 import { arrivingOrders, doorCheck, doorPaymentOf, invoicePhoto, invoicesOf, payAtDoor } from '../services/purchase-delivery';
@@ -288,6 +288,21 @@ router.post('/garnish', listStaff, handle((req, res) => {
   const db = getDatabase();
   const result = saveGarnish(db, req.body ?? {});
   res.json({ ...result, ...garnishView(db, String(req.body?.supply_id ?? '')) });
+}));
+
+/** The garnish grid (Products → Recipes): every dish against every garnish, for the owner or a manager. */
+router.get('/garnish-grid', requirePermission('catalog.manage'), handle((req, res) => {
+  const extra = typeof req.query.add === 'string' && req.query.add ? [req.query.add] : [];
+  res.json(garnishGrid(getDatabase(), extra));
+}));
+router.post('/garnish-grid', requirePermission('catalog.manage'), handle((req, res) => {
+  const db = getDatabase();
+  const result = saveGarnishGrid(db, req.body ?? {});
+  res.json({ ...result, ...garnishGrid(db) });
+}));
+/** Khmer names for dishes. */
+router.put('/dish-khmer', requirePermission('catalog.manage'), handle((req, res) => {
+  res.json(setDishKhmerNames(getDatabase(), req.body?.items));
 }));
 
 router.get('/list', listStaff, handle((req, res) => {

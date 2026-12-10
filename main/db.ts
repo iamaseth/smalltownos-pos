@@ -6563,6 +6563,16 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    // BackStreet: a Khmer name for each dish, so kitchen screens (garnish grid, printouts) can show
+    // Khmer and English. Added only: one new column, empty until filled in.
+    version: 127,
+    name: 'add_product_khmer_names',
+    up: () => {
+      const cols = (db.prepare('PRAGMA table_info(products)').all() as Array<{ name: string }>).map((c) => c.name);
+      if (!cols.includes('name_km')) db.exec('ALTER TABLE products ADD COLUMN name_km TEXT');
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {

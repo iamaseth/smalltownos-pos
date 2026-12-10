@@ -331,6 +331,44 @@ async function main(): Promise<void> {
     const off = (await api(baseUrl, '/api/purchasing/garnish', { method: 'POST', headers: K, body: { supply_id: parsley.id, quantity: 3, unit: 'g', remove: ['p-burger'] } })).data;
     assertOrThrow(off.removed === 1 && off.dishes.find((d: any) => d.id === 'p-burger').per_plate === null, 'unticking takes the parsley off the burger');
 
+    console.log('\n─── garnish grid: every dish against every garnish ───');
+    const lime = createSupply(db, { name: 'Lime', baseUnit: 'each', stockQuantity: 0, actorUserId: ownerId });
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing/garnish-grid', { headers: K })).status, 403, 'kitchen staff cannot open the garnish grid');
+    const grid0 = (await api(baseUrl, `/api/purchasing/garnish-grid?add=${lime.id}`, { headers: M })).data;
+    assertOrThrow(grid0.columns.some((c: any) => c.id === parsley.id) && grid0.columns.some((c: any) => c.id === lime.id), 'the grid shows parsley and the added lime');
+    assertOrThrow(grid0.columns.find((c: any) => c.id === lime.id).unit === 'each' && grid0.columns.find((c: any) => c.id === parsley.id).unit === 'g', 'parsley in grams, lime by the piece');
+    assertOrThrow(grid0.dishes.find((d: any) => d.id === 'p-pie').ticks[parsley.id] === 5 && grid0.columns.find((c: any) => c.id === parsley.id).quantity === 5, 'the pie shows its 5 g of parsley, the usual amount');
+    // Tick parsley on the burger, lime on the pie and burger; parsley moves from 5 g to 4 g.
+    const saved = (await api(baseUrl, '/api/purchasing/garnish-grid', { method: 'POST', headers: M, body: {
+      columns: [{ id: parsley.id, quantity: 4, unit: 'g' }, { id: lime.id, quantity: 1, unit: 'each' }],
+      ticks: { [parsley.id]: ['p-pie', 'p-burger'], [lime.id]: ['p-pie', 'p-burger'] },
+      before: { [parsley.id]: 5, [lime.id]: 1 },
+    } })).data;
+    const pie = saved.dishes.find((d: any) => d.id === 'p-pie');
+    const burger = saved.dishes.find((d: any) => d.id === 'p-burger');
+    assertOrThrow(pie.ticks[parsley.id] === 4 && burger.ticks[parsley.id] === 4, 'parsley is now 4 g on both');
+    assertOrThrow(pie.ticks[lime.id] === 1 && burger.ticks[lime.id] === 1, 'a dish can have two garnishes');
+    // Untick lime on the burger only.
+    const fewer = (await api(baseUrl, '/api/purchasing/garnish-grid', { method: 'POST', headers: M, body: {
+      columns: [{ id: parsley.id, quantity: 4, unit: 'g' }, { id: lime.id, quantity: 1, unit: 'each' }],
+      ticks: { [parsley.id]: ['p-pie', 'p-burger'], [lime.id]: ['p-pie'] },
+      before: { [parsley.id]: 4, [lime.id]: 1 },
+    } })).data;
+    assertOrThrow(fewer.removed === 1 && fewer.dishes.find((d: any) => d.id === 'p-burger').ticks[lime.id] === undefined, 'unticking takes the lime off the burger only');
+    assertOrThrow(db.prepare("SELECT COUNT(*) AS n FROM recipe_items ri JOIN recipes r ON r.id = ri.recipe_id WHERE r.product_id = 'p-burger' AND ri.supply_id = ?").get(beef.id).n === 1, 'the burger keeps its beef');
+    // A recipe with its own amount keeps it when the column amount changes.
+    db.prepare("UPDATE recipe_items SET quantity = 10, unit = 'g' WHERE supply_id = ? AND recipe_id = (SELECT id FROM recipes WHERE product_id = 'p-pie')").run(parsley.id);
+    const keep = (await api(baseUrl, '/api/purchasing/garnish-grid', { method: 'POST', headers: M, body: {
+      columns: [{ id: parsley.id, quantity: 2, unit: 'g' }], ticks: { [parsley.id]: ['p-pie', 'p-burger'] }, before: { [parsley.id]: 4 },
+    } })).data;
+    assertOrThrow(keep.dishes.find((d: any) => d.id === 'p-pie').ticks[parsley.id] === 10 && keep.dishes.find((d: any) => d.id === 'p-burger').ticks[parsley.id] === 2, 'the pie keeps its own 10 g; the burger follows the new 2 g');
+    // Khmer dish names.
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing/dish-khmer', { method: 'PUT', headers: K, body: { items: [{ id: 'p-pie', name_km: 'x' }] } })).status, 403, 'kitchen staff cannot rename dishes');
+    const km = (await api(baseUrl, '/api/purchasing/dish-khmer', { method: 'PUT', headers: M, body: { items: [{ id: 'p-pie', name_km: ' នំប៉ាយសាច់គោ ' }] } })).data;
+    assertOrThrow(km.saved === 1, 'the Khmer name is saved');
+    const grid2 = (await api(baseUrl, '/api/purchasing/garnish-grid', { headers: M })).data;
+    assertEqualOrThrow(grid2.dishes.find((d: any) => d.id === 'p-pie').name_km, 'នំប៉ាយសាច់គោ', 'the grid shows the Khmer name');
+
     console.log('\n✅ Purchase list tests passed');
   } finally {
     server.close();
