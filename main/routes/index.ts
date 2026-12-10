@@ -36,6 +36,7 @@ import { phoneAccessRoutes } from './phone-access';
 import { bankCheckRoutes } from './bank-check';
 import { officeRoutes } from './office';
 import { depositRoutes } from './deposits';
+import { depositAppRoutes } from './deposit-app';
 import { settingsRoutes } from './settings';
 import { paymentMethodRoutes } from './payment-methods';
 import { reportRoutes } from './reports';
@@ -116,6 +117,7 @@ export function registerRoutes(app: Express): void {
   app.use('/api/bank-check', bankCheckRoutes);
   app.use('/api/office', officeRoutes);
   app.use('/api/deposits', depositRoutes);
+  app.use('/api/deposit-app', depositAppRoutes);
   app.use('/api/staff', staffRoutes);   // users with POS roles
   app.use('/api/users', staffRoutes);   // same router, dual-mounted
   app.use('/api/schedule', scheduleRoutes);

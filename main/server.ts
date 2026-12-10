@@ -1,4 +1,5 @@
 import express, { Express, Request, Response, NextFunction } from 'express';
+import { isDepositAppPath } from './routes/deposit-app';
 import cors from 'cors';
 import { WebSocketServer } from 'ws';
 import * as http from 'http';
@@ -74,6 +75,8 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
   if (req.method === 'POST' && (req.path === '/api/receipt-upload' || req.path === '/api/receipt-upload/')) { next(); return; }
   // Vendor order link: the 7-day token in the query/body is the credential (see vendor-order.ts).
   if ((req.method === 'GET' || req.method === 'POST') && (req.path === '/api/vendor-order' || req.path === '/api/vendor-order/')) { next(); return; }
+  // BackStreet deposit app: a phone token plus the person's own PIN, checked on every request (see deposit-app.ts).
+  if (isDepositAppPath(req.method, req.path)) { next(); return; }
   // BackStreet Register iPad: a device token, not a staff login. routes/mini.ts checks it on every request.
   if (req.path === '/api/mini' || req.path.startsWith('/api/mini/')) { next(); return; }
   // BackStreet: the laptop's daily backup fetch carries its own key (see backup-pull.ts).
@@ -192,6 +195,12 @@ function rewriteNextExportPath(reqPath: string): string {
 }
 
 /** Resolve a clean application route to its own Next.js static-export page. */
+/** BackStreet: /apps/<app>-<size>.png → /apps/demo/<app>-<size>.png (the yellow demo icon); anything else → null. */
+export function demoAppIconPath(reqPath: string): string | null {
+  const m = /^\/apps\/([a-z]+-\d+\.png)$/.exec(reqPath);
+  return m ? `/apps/demo/${m[1]}` : null;
+}
+
 export function resolveStaticPage(frontendDir: string, reqPath: string): string {
   const route = reqPath.replace(/^\/+|\/+$/g, '');
   if (!route) return path.join(frontendDir, 'index.html');
@@ -299,6 +308,16 @@ export function startServer(): Promise<void> {
               }
             }
           }
+          next();
+        });
+      }
+
+      // BackStreet: the demo always hands out the yellow app icons, so an app installed from the
+      // demo can never be mistaken for the till on a phone or iPad home screen.
+      if (process.env.FLO_DEMO_MODE === '1') {
+        app.use((req: Request, _res: Response, next: NextFunction) => {
+          const demoPath = demoAppIconPath(req.path);
+          if (demoPath) req.url = demoPath;
           next();
         });
       }

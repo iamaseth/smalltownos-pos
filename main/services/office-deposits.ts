@@ -116,6 +116,8 @@ export interface DepositSummary {
   usdCents: number; khrRiel: number; expectedUsdCents: number; expectedKhrRiel: number;
   note: string | null; by: string; at: string;
   shifts: { sessionId: number; cashier: string; date: string; usdCents: number; khrRiel: number }[];
+  /** The receipts it was made with (one, or several when the machine took it in parts). */
+  receipts: { index: number; usdCents: number; khrRiel: number }[];
 }
 
 const START_KEY = 'office_deposits_start';
@@ -147,6 +149,8 @@ export interface DepositsPage {
   /** Latest deposits, newest first. */
   deposits: DepositSummary[];
   today: string;
+  /** Riel per dollar (the POS rate), to add dollars and riel together. */
+  rate: number;
 }
 
 export function depositsPage(db: Db = getDatabase()): DepositsPage {
@@ -157,6 +161,7 @@ export function depositsPage(db: Db = getDatabase()): DepositsPage {
     FROM office_deposits WHERE undone_at IS NULL ORDER BY deposited_on DESC, id DESC LIMIT 30
   `).all() as { id: number; bank: Bank; deposited_on: string; usd_cents: number; khr_riel: number; expected_usd_cents: number; expected_khr_riel: number; note: string | null; created_by_name: string | null; created_at: string }[];
   const shiftRows = db.prepare('SELECT session_id, usd_cents, khr_riel FROM office_deposit_shifts WHERE deposit_id = ? ORDER BY session_id');
+  const receiptRows = db.prepare('SELECT position, usd_cents, khr_riel FROM office_deposit_receipts WHERE deposit_id = ? ORDER BY position');
   const start = depositsStart(db);
   return {
     start,
@@ -170,13 +175,27 @@ export function depositsPage(db: Db = getDatabase()): DepositsPage {
         sessionId: Number(s.session_id), cashier: names.get(Number(s.session_id))?.cashier || `Shift #${s.session_id}`,
         date: names.get(Number(s.session_id))?.date || '', usdCents: Number(s.usd_cents), khrRiel: Number(s.khr_riel),
       })),
+      receipts: (() => {
+        const rows = receiptRows.all(d.id) as { position: number; usd_cents: number; khr_riel: number }[];
+        return rows.length ? rows.map((r) => ({ index: Number(r.position), usdCents: Number(r.usd_cents), khrRiel: Number(r.khr_riel) }))
+          : [{ index: 0, usdCents: Number(d.usd_cents), khrRiel: Number(d.khr_riel) }];
+      })(),
     })),
     today: localDateInTimezone(new Date(), tenantTimezone(), tenantBusinessDayStartTime(db)),
+    rate: rateOf(db),
   };
 }
 
+function rateOf(db: Db): number {
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'usd_khr_exchange_rate'").get() as { value?: string } | undefined;
+  const n = Number(row?.value);
+  return Number.isFinite(n) && n > 100 ? n : 4000;
+}
+
+export const MAX_RECEIPTS = 6;
+
 export function saveDeposit(
-  input: { bank: unknown; on: unknown; usdCents: unknown; khrRiel: unknown; sessionIds: unknown; photo: unknown; note: unknown },
+  input: { bank: unknown; on: unknown; usdCents?: unknown; khrRiel?: unknown; sessionIds: unknown; photo?: unknown; note: unknown; receipts?: unknown },
   user: { id: string | null; name: string },
   db: Db = getDatabase(),
 ): number {
@@ -185,14 +204,23 @@ export function saveDeposit(
   if (!isIsoDate(input.on)) throw new DepositError(400, 'bad_date', 'Choose the date on the receipt.');
   const today = localDateInTimezone(new Date(), tenantTimezone(), tenantBusinessDayStartTime(db));
   if (input.on > today) throw new DepositError(400, 'future_date', 'The deposit date cannot be in the future.');
-  const usd = wholeNumber(input.usdCents, 100_000_000);
-  const khr = wholeNumber(input.khrRiel ?? 0, 100_000_000_000);
-  if (usd === null || khr === null || usd + khr === 0) throw new DepositError(400, 'bad_amount', 'Type the amount on the bank receipt.');
+  // One receipt, or several when the machine took the money in parts: each with its amount and photo.
+  const rawReceipts = Array.isArray(input.receipts) ? input.receipts as Record<string, unknown>[]
+    : [{ usdCents: input.usdCents, khrRiel: input.khrRiel, photo: input.photo }];
+  if (rawReceipts.length === 0 || rawReceipts.length > MAX_RECEIPTS) throw new DepositError(400, 'bad_receipts', `Add 1 to ${MAX_RECEIPTS} receipts.`);
+  const receipts = rawReceipts.map((r) => {
+    const rUsd = wholeNumber(r?.usdCents ?? 0, 100_000_000);
+    const rKhr = wholeNumber(r?.khrRiel ?? 0, 100_000_000_000);
+    if (rUsd === null || rKhr === null || rUsd + rKhr === 0) throw new DepositError(400, 'bad_amount', 'Type the amount on each bank receipt.');
+    return { usd: rUsd, khr: rKhr, photo: cleanReceipt(r?.photo) };
+  });
+  const usd = receipts.reduce((a, r) => a + r.usd, 0);
+  const khr = receipts.reduce((a, r) => a + r.khr, 0);
   const ids = Array.isArray(input.sessionIds) ? input.sessionIds.map((x) => Number(x)) : [];
   if (ids.length === 0 || ids.length > 60 || ids.some((x) => !Number.isInteger(x) || x <= 0) || new Set(ids).size !== ids.length) {
     throw new DepositError(400, 'no_shifts', 'Tick the envelopes that went to the bank.');
   }
-  const photo = cleanReceipt(input.photo);
+  const photo = receipts[0].photo;
   const note = typeof input.note === 'string' ? input.note.trim().slice(0, 500) || null : null;
 
   return db.transaction(() => {
@@ -209,6 +237,8 @@ export function saveDeposit(
     `).run(bank, input.on, usd, khr, expUsd, expKhr, photo, note, user.id, user.name).lastInsertRowid);
     const link = db.prepare('INSERT INTO office_deposit_shifts (deposit_id, session_id, usd_cents, khr_riel) VALUES (?, ?, ?, ?)');
     for (const e of envs) link.run(id, e.sessionId, e.usdCents, e.khrRiel);
+    const addReceipt = db.prepare('INSERT INTO office_deposit_receipts (deposit_id, position, usd_cents, khr_riel, photo) VALUES (?, ?, ?, ?, ?)');
+    receipts.forEach((r, i) => addReceipt.run(id, i, r.usd, r.khr, r.photo));
     return id;
   })();
 }
@@ -218,9 +248,11 @@ export function undoDeposit(id: number, user: { name: string }, note: string | n
   if (r.changes === 0) throw new DepositError(404, 'not_found', 'That deposit was already undone.');
 }
 
-export function receiptPhoto(id: number, db: Db = getDatabase()): { mime: string; bytes: Buffer } {
-  const row = db.prepare('SELECT receipt_photo FROM office_deposits WHERE id = ?').get(id) as { receipt_photo: string } | undefined;
-  if (!row) throw new DepositError(404, 'not_found', 'No such deposit.');
+export function receiptPhoto(id: number, index = 0, db: Db = getDatabase()): { mime: string; bytes: Buffer } {
+  const part = db.prepare('SELECT photo FROM office_deposit_receipts WHERE deposit_id = ? AND position = ?').get(id, index) as { photo: string } | undefined;
+  const row = part ? { receipt_photo: part.photo }
+    : index === 0 ? db.prepare('SELECT receipt_photo FROM office_deposits WHERE id = ?').get(id) as { receipt_photo: string } | undefined : undefined;
+  if (!row) throw new DepositError(404, 'not_found', 'No such receipt.');
   const comma = row.receipt_photo.indexOf(',');
   const mime = row.receipt_photo.slice(5, row.receipt_photo.indexOf(';'));
   return { mime, bytes: Buffer.from(row.receipt_photo.slice(comma + 1), 'base64') };

@@ -55,6 +55,7 @@ interface Envelope { sessionId: number; cashier: string; date: string; part?: 'm
 interface Deposit {
   id: number; bank: 'ABA' | 'ACLEDA'; on: string; usdCents: number; khrRiel: number; expectedUsdCents: number; expectedKhrRiel: number;
   note: string | null; by: string; at: string; shifts: { sessionId: number; cashier: string; date: string; usdCents: number; khrRiel: number }[];
+  receipts?: { index: number; usdCents: number; khrRiel: number }[];
 }
 interface Suggestion { from: string; to: string; salesCents: number; expectedCents: number; diffCents: number; matches: boolean }
 interface CardPayout {
@@ -63,7 +64,7 @@ interface CardPayout {
   suggestion?: Suggestion | null;
 }
 interface CardPage { feePercent: number; senders: string[]; payouts: CardPayout[]; waiting: { date: string; salesCents: number }[]; today: string }
-interface DepositsPage { inSafe: Envelope[]; deposits: Deposit[]; today: string; start: string | null }
+interface DepositsPage { inSafe: Envelope[]; deposits: Deposit[]; today: string; start: string | null; rate?: number }
 
 /* ── Words (kept together so they are easy to translate later) ─────────── */
 
@@ -113,7 +114,7 @@ const COPY = {
   viewBank: 'Bank',
   viewBooks: 'Books',
   pages: { bankrec: 'Bank reconciliation', sales: 'Sales check', payables: 'Payables', receivables: 'Receivables', reports: 'Reports', tax: 'Tax', accounting: 'Accounting' } as Record<string, string>,
-  subs: { bankrec: 'This month', bank: 'Add bank messages', deposits: 'Deposits', card: 'Card payouts', day: 'Day', week: 'Week', month: 'Month' } as Record<string, string>,
+  subs: { phones: 'Deposit app', bankrec: 'This month', bank: 'Add bank messages', deposits: 'Deposits', card: 'Card payouts', day: 'Day', week: 'Week', month: 'Month' } as Record<string, string>,
   pl: {
     title: 'Profit and loss',
     sales: 'Sales', cost: 'Cost of food and drinks', expenses: 'Running costs', other: 'Other income and costs',
@@ -136,6 +137,17 @@ const COPY = {
     covers: (a: string, b: string) => `Bank messages cover ${a} to ${b}. Add new ones under "Add bank messages".`,
     noMessages: 'No bank messages for this month yet. Add them under "Add bank messages".',
     note: 'Note (optional)', save: 'Save', aba: (v: string, n: number) => `ABA: ${n} cash deposits recorded (${v}), checked by their receipt photos.`,
+  },
+  ph: {
+    title: 'Deposit app on phones',
+    intro: 'People you allow can record a bank deposit on their own phone, anywhere, with their own PIN. Add each phone once with a code that works for 10 minutes.',
+    people: 'Allowed people', noPeople: 'Nobody is allowed yet. In Staff, open a person, tick "cash · bank deposits" in their permissions, and make sure they have a PIN.',
+    add: 'Add a phone', phones: 'Phones', noPhones: 'No phones added yet.',
+    scan: (n: string) => `For ${n}: scan this with the phone camera, or send the link, or type the code in the app.`,
+    copy: 'Copy link', copied: 'Copied', left: (m: string) => `Works for ${m} more`, expired: 'This code has expired. Make a new one.',
+    steps: 'On the phone: open the link → save it to the home screen (iPhone: Share → Add to Home Screen) → open "Deposit" → type the code → enter their PIN.',
+    added: (d: string) => `added ${d}`, used: (d: string) => `last used ${d}`, never: 'not used yet',
+    remove: 'Remove', confirmRemove: (n: string) => `Remove this phone of ${n}? It stops working at once.`, close: 'Close',
   },
   tx: {
     title: 'Monthly tax return',
@@ -273,6 +285,7 @@ const COPY = {
     noneYet: 'No deposits yet.',
     shifts: (n: number) => `${n} envelope${n === 1 ? '' : 's'}`,
     receipt: 'Receipt',
+    receiptN: (n: number) => `Receipt ${n}`,
     undo: 'Undo',
     photoFailed: 'Could not read that photo. Try another.',
     envelopes: (list: string) => `Envelopes: ${list}`,
@@ -699,8 +712,8 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
       .catch((x) => setErr(errorText(x)))
       .finally(() => setBusy(false));
   };
-  const openReceipt = (id: number) => {
-    api.get(`/office/deposits/${id}/receipt`, { responseType: 'blob' })
+  const openReceipt = (id: number, index = 0) => {
+    api.get(`/office/deposits/${id}/receipt`, { params: { i: index }, responseType: 'blob' })
       .then(({ data }) => {
         const reader = new FileReader();
         reader.onload = () => setShown(String(reader.result));
@@ -810,19 +823,25 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
         {page.deposits.length === 0 && <p className="px-3 py-4 text-neutral-600">{COPY.dp.noneYet}</p>}
         <ul className="divide-y divide-neutral-100">
           {page.deposits.map((d) => {
-            const dd = d.usdCents - d.expectedUsdCents;
+            // Dollars and riel together (the receipt may split them differently from the envelopes).
+            const rate = page.rate || 4000;
+            const dd = Math.round((d.usdCents + (d.khrRiel / rate) * 100) - (d.expectedUsdCents + (d.expectedKhrRiel / rate) * 100));
             return (
               <li key={d.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2.5">
                 <span className="w-24 font-semibold">{dayLabel(d.on)}</span>
                 <span className="font-bold">{d.bank}</span>
                 <span className="text-lg font-black tabular-nums">{both(d.usdCents, d.khrRiel)}</span>
-                <span className={`text-sm font-semibold ${dd === 0 ? 'text-emerald-700' : 'text-red-700'}`}>
-                  {dd === 0 ? COPY.dp.matches : dd < 0 ? COPY.dp.less(usd(-dd / 100)) : COPY.dp.more(usd(dd / 100))}
+                <span className={`text-sm font-semibold ${Math.abs(dd) < 50 ? 'text-emerald-700' : 'text-red-700'}`}>
+                  {Math.abs(dd) < 50 ? COPY.dp.matches : dd < 0 ? COPY.dp.less(usd(-dd / 100)) : COPY.dp.more(usd(dd / 100))}
                 </span>
                 <span className="text-sm text-neutral-600">{COPY.dp.envelopes(d.shifts.map((x) => `${dayLabel(x.date)} ${x.cashier}`).join(', '))}</span>
                 {d.note && <span className="text-sm text-neutral-700">{COPY.quoted(d.note)}</span>}
                 <span className="ml-auto flex gap-2">
-                  <button type="button" onClick={() => openReceipt(d.id)} className="rounded-md border border-neutral-300 px-2 py-0.5 text-sm font-semibold">{COPY.dp.receipt}</button>
+                  {(d.receipts && d.receipts.length > 1 ? d.receipts : [{ index: 0 }]).map((r) => (
+                    <button key={r.index} type="button" onClick={() => openReceipt(d.id, r.index)} className="rounded-md border border-neutral-300 px-2 py-0.5 text-sm font-semibold">
+                      {d.receipts && d.receipts.length > 1 ? COPY.dp.receiptN(r.index + 1) : COPY.dp.receipt}
+                    </button>
+                  ))}
                   <button type="button" disabled={busy} onClick={() => undo(d.id)} className="rounded-md px-2 py-0.5 text-sm font-semibold text-neutral-600 underline disabled:opacity-40">{COPY.dp.undo}</button>
                 </span>
               </li>
@@ -1487,10 +1506,95 @@ function BankRecView({ data, onChanged }: { data: BankRecData; onChanged: () => 
   );
 }
 
+interface PhonesData { people: { id: string; name: string }[]; phones: { id: string; userId: string; userName: string; label: string; createdAt: string; createdBy: string; lastUsedAt: string | null }[]; minutes: number }
+interface PhoneCode { code: string; link: string; qr: string; expiresMs: number; name: string }
+
+function PhonesView() {
+  const [data, setData] = useState<PhonesData | null>(null);
+  const [made, setMade] = useState<PhoneCode | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [nowMs, setNowMs] = useState(0);
+  useEffect(() => {
+    let live = true;
+    api.get('/office/deposit-phones').then(({ data: d }) => { if (live) setData(d); }).catch((x) => { if (live) setErr(errorText(x)); });
+    return () => { live = false; };
+  }, [made]);
+  useEffect(() => {
+    if (!made) return;
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [made]);
+  const make = (userId: string) => {
+    setErr(null); setCopied(false);
+    api.post('/office/deposit-phones/code', { userId }).then(({ data: d }) => { setNowMs(Date.now()); setMade(d); }).catch((x) => setErr(errorText(x)));
+  };
+  const remove = (id: string, who: string) => {
+    if (!window.confirm(COPY.ph.confirmRemove(who))) return;
+    api.post(`/office/deposit-phones/${id}/remove`).then(({ data: d }) => setData(d)).catch((x) => setErr(errorText(x)));
+  };
+  const leftMs = made ? made.expiresMs - nowMs : 0;
+  const clockLeft = `${Math.floor(Math.max(0, leftMs) / 60000)}:${String(Math.floor((Math.max(0, leftMs) % 60000) / 1000)).padStart(2, '0')}`;
+  const when = (at: string) => dayLabel(at.slice(0, 10));
+  return (
+    <div className="space-y-3">
+      <p className="px-1 text-sm text-neutral-700">{COPY.ph.intro}</p>
+      {err && <p className="rounded-xl bg-red-100 p-3 font-semibold text-red-800">{err}</p>}
+      {made && (
+        <section className="rounded-2xl border-2 border-emerald-600 bg-white p-4">
+          <div className="flex flex-wrap items-start gap-5">
+            <img src={made.qr} alt={made.code} className="size-56 rounded-lg border" />
+            <div className="min-w-60 flex-1 space-y-2">
+              <p className="font-semibold">{COPY.ph.scan(made.name)}</p>
+              <p className="text-4xl font-black tracking-widest">{made.code}</p>
+              <p className={leftMs > 0 ? 'text-sm font-semibold text-emerald-800' : 'text-sm font-semibold text-red-700'}>{leftMs > 0 ? COPY.ph.left(clockLeft) : COPY.ph.expired}</p>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => { navigator.clipboard?.writeText(made.link).then(() => setCopied(true)).catch(() => undefined); }}
+                  className="h-9 rounded-md bg-neutral-900 px-4 text-sm font-semibold text-white">{copied ? COPY.ph.copied : COPY.ph.copy}</button>
+                <button type="button" onClick={() => setMade(null)} className="h-9 rounded-md border border-neutral-300 px-4 text-sm font-semibold">{COPY.ph.close}</button>
+              </div>
+              <p className="break-all text-xs text-neutral-500">{made.link}</p>
+              <p className="text-sm text-neutral-700">{COPY.ph.steps}</p>
+            </div>
+          </div>
+        </section>
+      )}
+      <div className="grid gap-3 md:grid-cols-2">
+        <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+          <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.ph.people}</h2>
+          {data && data.people.length === 0 && <p className="px-3 py-3 text-sm text-neutral-600">{COPY.ph.noPeople}</p>}
+          <ul className="divide-y divide-neutral-100">
+            {data?.people.map((p) => (
+              <li key={p.id} className="flex items-center justify-between px-3 py-2">
+                <span className="font-semibold capitalize">{p.name}</span>
+                <button type="button" onClick={() => make(p.id)} className="h-8 rounded-md bg-emerald-700 px-3 text-sm font-semibold text-white">{COPY.ph.add}</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+          <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.ph.phones}</h2>
+          {data && data.phones.length === 0 && <p className="px-3 py-3 text-sm text-neutral-600">{COPY.ph.noPhones}</p>}
+          <ul className="divide-y divide-neutral-100 text-sm">
+            {data?.phones.map((d) => (
+              <li key={d.id} className="flex flex-wrap items-center gap-x-3 px-3 py-2">
+                <span className="font-semibold capitalize">{d.userName}</span>
+                <span className="text-neutral-600">{d.label}</span>
+                <span className="text-xs text-neutral-500">{COPY.ph.added(when(d.createdAt))} · {d.lastUsedAt ? COPY.ph.used(when(d.lastUsedAt)) : COPY.ph.never}</span>
+                <button type="button" onClick={() => remove(d.id, d.userName)} className="ml-auto rounded-md border border-red-300 px-3 py-1 text-sm font-semibold text-red-700">{COPY.ph.remove}</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+    </div>
+  );
+}
+
 type OfficePageKey = 'bankrec' | 'sales' | 'payables' | 'receivables' | 'reports' | 'tax' | 'accounting';
-type View = 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec';
+type View = 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec' | 'phones';
 const PAGES: OfficePageKey[] = ['sales', 'bankrec', 'payables', 'receivables', 'reports', 'tax', 'accounting'];
-const PAGE_OF: Record<View, OfficePageKey> = { bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
+const PAGE_OF: Record<View, OfficePageKey> = { phones: 'bankrec', bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
 const FIRST_VIEW: Record<OfficePageKey, View> = { bankrec: 'bankrec', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'pl', tax: 'tax', accounting: 'books' };
 const monthLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
@@ -1508,7 +1612,7 @@ export default function OfficePage() {
   const [recv, setRecv] = useState<ReceivablesData | null>(null);
   const page = PAGE_OF[view];
   const subs: { id: string; active: boolean; go: () => void }[] =
-    page === 'bankrec' ? (['bankrec', 'bank', 'deposits', 'card'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
+    page === 'bankrec' ? (['bankrec', 'bank', 'deposits', 'card', 'phones'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
       : page === 'sales' ? (['day', 'week'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
         : page === 'accounting' ? (['day', 'month'] as const).map((v) => ({ id: v, active: booksPeriod === v, go: () => setBooksPeriod(v) }))
           : [];
@@ -1689,6 +1793,7 @@ export default function OfficePage() {
       {view === 'bank' && <BankCheck />}
       {view === 'pl' && (pl && pl.from.slice(0, 7) === date.slice(0, 7) ? <PlView data={pl} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'receivables' && recv && <ReceivablesView data={recv} />}
+      {view === 'phones' && <PhonesView />}
       {view === 'bankrec' && (brec && brec.from.slice(0, 7) === date.slice(0, 7) ? <BankRecView data={brec} onChanged={() => setTick((n) => n + 1)} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'tax' && (tax && tax.from.slice(0, 7) === date.slice(0, 7) ? <TaxView data={tax} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'books' && books && <BooksView page={books} date={date} period={booksPeriod} onPage={setBooks} />}

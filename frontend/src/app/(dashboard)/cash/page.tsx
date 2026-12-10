@@ -62,7 +62,7 @@ function TicketCard({ t, children, tone = 'default' }: {
   tone?: 'default' | 'warn' | 'muted';
 }) {
   return (
-    <div data-testid="ticket-card" className={'flex flex-col rounded-xl border-2 p-3 ' + (tone === 'warn' ? 'border-orange-400 bg-orange-50' : tone === 'muted' ? 'border-slate-300 bg-slate-50 opacity-80' : 'border-slate-300 bg-white')}>
+    <div data-testid="ticket-card" className={'flex flex-col rounded-xl border-2 p-3 ' + (tone === 'warn' ? 'border-orange-400 bg-orange-50 dark:bg-orange-950/50' : tone === 'muted' ? 'border-slate-300 bg-slate-50 dark:bg-slate-950/50 opacity-80' : 'border-slate-300 bg-white dark:bg-slate-900')}>
       <div className="flex flex-wrap items-start justify-between gap-x-3">
         <div className="min-w-0">
           <div className="text-xl font-black">{ticketLabel(t)}</div>
@@ -79,7 +79,7 @@ function TicketCard({ t, children, tone = 'default' }: {
         </ul>
       )}
       {t.duplicate_of && (
-        <p className="mt-2 rounded-lg bg-orange-100 px-3 py-2 text-sm font-bold text-orange-900">
+        <p className="mt-2 rounded-lg bg-orange-100 dark:bg-orange-900/50 px-3 py-2 text-sm font-bold text-orange-900 dark:text-orange-300">
           Looks like a duplicate of #{String(t.duplicate_of).split('-').pop()}: the same items were paid on that order.
         </p>
       )}
@@ -146,9 +146,9 @@ function BigButton({ children, onClick, tone = 'default', disabled }: {
 function Money({ usd, khr }: { usd: number; khr: number }) {
   return (
     <span className="tabular-nums">
-      <span className="text-emerald-700">{formatUsdCents(usd)}</span>
+      <span className="text-emerald-700 dark:text-emerald-300">{formatUsdCents(usd)}</span>
       {' · '}
-      <span className="text-orange-600">{formatKhr(khr)}</span>
+      <span className="text-orange-600 dark:text-orange-300">{formatKhr(khr)}</span>
     </span>
   );
 }
@@ -185,7 +185,7 @@ function PhotoCapture({ kind, sessionId, onUploaded, label }: {
         }} />
       <div className="text-sm">
         {state === 'uploading' && <span className="text-muted-foreground">Uploading…</span>}
-        {state === 'done' && <span className="text-emerald-700">Photo saved ✓</span>}
+        {state === 'done' && <span className="text-emerald-700 dark:text-emerald-300">Photo saved ✓</span>}
         {state === 'failed' && pending && (
           <button type="button" className="rounded-lg bg-orange-500 px-3 py-1 text-white" onClick={() => upload(pending)}>Retry upload</button>
         )}
@@ -313,11 +313,11 @@ export default function CashPage() {
           <BigButton onClick={() => go({ name: 'close', sessionId: s.id })}>Close shift</BigButton>
         )}
         {(status.owner_review?.length ?? 0) > 0 && (
-          <section data-testid="owner-review" className="space-y-2 rounded-xl border-2 border-red-300 bg-red-50 p-4">
-            <h2 className="text-lg font-black text-red-900">Owner to resolve · {status.owner_review!.length}</h2>
-            <p className="text-sm text-red-900">Open bills staff could not sort out. Pay or void them in Orders; they drop off this list by themselves.</p>
+          <section data-testid="owner-review" className="space-y-2 rounded-xl border-2 border-red-300 bg-red-50 dark:bg-red-950/50 p-4">
+            <h2 className="text-lg font-black text-red-900 dark:text-red-300">Owner to resolve · {status.owner_review!.length}</h2>
+            <p className="text-sm text-red-900 dark:text-red-300">Open bills staff could not sort out. Pay or void them in Orders; they drop off this list by themselves.</p>
             {status.owner_review!.map((e) => (
-              <div key={e.order_id} className="rounded-lg border bg-white p-3 text-sm">
+              <div key={e.order_id} className="rounded-lg border bg-white dark:bg-slate-900 p-3 text-sm">
                 <div className="flex justify-between gap-2 text-base font-bold">
                   <span>{ticketLabel(e)}</span><span className="tabular-nums">{formatUsdCents(Math.round(Number(e.balance || 0) * 100))}</span>
                 </div>
@@ -327,7 +327,7 @@ export default function CashPage() {
                   {e.sent_by_name ? ` by ${e.sent_by_name}` : ''}{e.approved_by_name ? ` · approved by ${e.approved_by_name}` : ''} · {localTime(e.sent_at)}
                 </p>
                 <button type="button" onClick={() => router.push('/orders?search=' + encodeURIComponent(String(e.order_number)))}
-                  className="mt-2 w-full rounded-lg border-2 border-red-700 px-3 py-2 text-sm font-bold text-red-800">Open in Orders</button>
+                  className="mt-2 w-full rounded-lg border-2 border-red-700 px-3 py-2 text-sm font-bold text-red-800 dark:text-red-300">Open in Orders</button>
               </div>
             ))}
           </section>
@@ -387,7 +387,7 @@ export default function CashPage() {
             <h2 className="text-2xl font-bold">Take these open bills?</h2>
             <p className="text-base text-muted-foreground">From {view.fromCashier} · {tickets.length} bill{tickets.length > 1 ? 's' : ''} · {formatUsdCents(Math.round(owed * 100))}</p>
             {passNote && (
-              <p data-testid="pass-note" className="rounded-xl border-2 border-sky-300 bg-sky-50 px-4 py-3 text-base"><b>{view.fromCashier}&apos;s note:</b> {passNote}</p>
+              <p data-testid="pass-note" className="rounded-xl border-2 border-sky-300 bg-sky-50 dark:bg-sky-950/50 px-4 py-3 text-base"><b>{view.fromCashier}&apos;s note:</b> {passNote}</p>
             )}
             <div data-testid="receive-ticket-grid" className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
               {tickets.map((ticket) => {
@@ -396,16 +396,16 @@ export default function CashPage() {
                   <TicketCard key={ticket.order_id} t={ticket} tone={disputed ? 'warn' : 'default'}>
                     {disputed ? (
                       <div className="mt-3 space-y-2">
-                        <p className="text-sm font-bold text-orange-900">Not taking this one: it goes to the owner to sort out.</p>
+                        <p className="text-sm font-bold text-orange-900 dark:text-orange-300">Not taking this one: it goes to the owner to sort out.</p>
                         <input value={disputes[ticket.order_id]} onChange={(e) => setDisputes((d) => ({ ...d, [ticket.order_id]: e.target.value }))}
                           aria-label="Why not" placeholder="Why? e.g. already paid, not my table"
-                          className="w-full rounded-lg border bg-white px-3 py-2 text-base" />
+                          className="w-full rounded-lg border bg-white dark:bg-slate-900 px-3 py-2 text-base" />
                         <button type="button" onClick={() => setDisputes((d) => { const n = { ...d }; delete n[ticket.order_id]; return n; })}
                           className="w-full rounded-lg border-2 px-3 py-2 text-sm font-bold">Take it after all</button>
                       </div>
                     ) : (
                       <button type="button" onClick={() => setDisputes((d) => ({ ...d, [ticket.order_id]: '' }))}
-                        className="mt-3 w-full rounded-lg border-2 border-orange-500 px-3 py-2 text-sm font-bold text-orange-800">Not right: don&apos;t take it</button>
+                        className="mt-3 w-full rounded-lg border-2 border-orange-500 px-3 py-2 text-sm font-bold text-orange-800 dark:text-orange-300">Not right: don&apos;t take it</button>
                     )}
                   </TicketCard>
                 );
@@ -415,14 +415,14 @@ export default function CashPage() {
               setOpenStep('float');
               if (disputedOrders.length) toast(`${disputedOrders.length} bill${disputedOrders.length > 1 ? 's' : ''} will go to the owner.`, { icon: '⚠️' });
             }}>{disputedOrders.length === 0 ? 'Yes, I take them all' : `Take ${tickets.length - disputedOrders.length}, send ${disputedOrders.length} to the owner`}</BigButton>
-            {Object.values(disputes).some((r) => !r.trim()) && <p className="text-center text-sm font-semibold text-orange-800">Write why for each bill you don&apos;t take.</p>}
+            {Object.values(disputes).some((r) => !r.trim()) && <p className="text-center text-sm font-semibold text-orange-800 dark:text-orange-300">Write why for each bill you don&apos;t take.</p>}
           </>
         )}
         {step === 'float' && (
           <>
             <h2 className="text-2xl font-bold">Count the float</h2>
             <p className="text-base text-muted-foreground">Count the money {view.fromCashier} left in the drawer.</p>
-            {disputedOrders.length > 0 && <p className="rounded-lg bg-orange-50 px-3 py-2 text-sm font-semibold text-orange-800">{disputedOrders.length} bill{disputedOrders.length > 1 ? 's' : ''} you didn&apos;t take will go to the owner.</p>}
+            {disputedOrders.length > 0 && <p className="rounded-lg bg-orange-50 dark:bg-orange-950/50 px-3 py-2 text-sm font-semibold text-orange-800 dark:text-orange-300">{disputedOrders.length} bill{disputedOrders.length > 1 ? 's' : ''} you didn&apos;t take will go to the owner.</p>}
             <div className="rounded-xl border border-emerald-300 bg-card p-3">
               <CashCounter value={count} onChange={setCount} rate={rate} title="Float" />
             </div>
@@ -452,7 +452,7 @@ export default function CashPage() {
     body = (
       <div className="mx-auto w-full max-w-xl space-y-4">
         {header('Hand over now')}
-        <div className="rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm text-orange-800">
+        <div className="rounded-xl border border-orange-200 bg-orange-50 dark:bg-orange-950/50 p-4 text-sm text-orange-800 dark:text-orange-300">
           1. Count out the float and leave it in the drawer: <b><Money usd={sf.usd_cents} khr={sf.khr_riel} /></b><br />
           2. Take all the rest in a bag — you will count it on your phone later.<br />
           3. Open tickets pass to the next cashier.
@@ -510,7 +510,7 @@ export default function CashPage() {
     body = (
       <div className="space-y-4">
         {header('Cash result')}
-        <div className={`rounded-xl border p-4 ${balanced ? 'border-emerald-300 bg-emerald-50' : 'border-red-300 bg-red-50'}`}>
+        <div className={`rounded-xl border p-4 ${balanced ? 'border-emerald-300 bg-emerald-50 dark:bg-emerald-950/50' : 'border-red-300 bg-red-50 dark:bg-red-950/50'}`}>
           <div className="text-lg font-bold">{balanced ? 'Balanced ✓' : 'Difference — manager review needed'}</div>
           {r.expected && <div className="mt-2 text-sm">Expected: <Money usd={r.expected.usd_cents} khr={r.expected.khr_riel} /></div>}
           {r.actual && <div className="text-sm">Counted: <Money usd={r.actual.usd_cents} khr={r.actual.khr_riel} /></div>}
@@ -579,7 +579,7 @@ function StepDots({ steps, current }: { steps: string[]; current: number }) {
       <p className="mb-1 text-sm font-semibold text-muted-foreground">Step {current + 1} of {steps.length}</p>
       <ol className="grid gap-1 text-center text-xs" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
         {steps.map((label, i) => (
-          <li key={label} className={`rounded-lg px-1 py-2 ${i === current ? 'bg-emerald-600 font-semibold text-white' : i < current ? 'bg-emerald-100 text-emerald-800' : 'bg-muted text-muted-foreground'}`}>
+          <li key={label} className={`rounded-lg px-1 py-2 ${i === current ? 'bg-emerald-600 font-semibold text-white' : i < current ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300' : 'bg-muted text-muted-foreground'}`}>
             {i + 1}. {label}
           </li>
         ))}
@@ -591,7 +591,7 @@ function StepDots({ steps, current }: { steps: string[]; current: number }) {
 function Row({ label, value, strong, tone }: { label: string; value: string; strong?: boolean; tone?: 'minus' }) {
   return (
     <div className={'flex justify-between gap-2 border-b py-1.5 text-sm last:border-0 ' + (strong ? 'font-bold' : '')}>
-      <span>{label}</span><span className={'tabular-nums ' + (tone === 'minus' ? 'text-red-600' : '')}>{value}</span>
+      <span>{label}</span><span className={'tabular-nums ' + (tone === 'minus' ? 'text-red-600 dark:text-red-300' : '')}>{value}</span>
     </div>
   );
 }
@@ -603,7 +603,7 @@ function signedUsd(cents: number): string {
 function CloseLine({ n, label, hint, value, tone, children }: {
   n: number; label: string; hint?: string; value: string; tone?: 'minus' | 'good' | 'bad'; children?: React.ReactNode;
 }) {
-  const color = tone === 'minus' || tone === 'bad' ? 'text-red-600' : tone === 'good' ? 'text-emerald-700' : '';
+  const color = tone === 'minus' || tone === 'bad' ? 'text-red-600 dark:text-red-300' : tone === 'good' ? 'text-emerald-700 dark:text-emerald-300' : '';
   return (
     <div className="flex items-center gap-3 border-b px-4 py-3 last:border-0">
       <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-slate-800 text-sm font-bold text-white">{n}</span>
@@ -730,8 +730,8 @@ function AddPayoutModal({ sessionId, phone, onSaved, onClose }: {
           {photo ? (
             <div className="flex items-center gap-3 rounded-xl border-2 border-emerald-300 p-2">
               {photo.src ? <img src={photo.src} alt="Receipt" className="size-16 rounded-lg object-cover" /> : <div className="size-16 rounded-lg bg-muted" />}
-              <span className="flex-1 font-semibold text-emerald-800">{photo.fromPhone ? 'Photo from phone' : 'Photo added'}</span>
-              <button type="button" onClick={removePhoto} aria-label="Remove photo" className="rounded-lg px-3 py-2 text-red-600 hover:bg-red-50">✕</button>
+              <span className="flex-1 font-semibold text-emerald-800 dark:text-emerald-300">{photo.fromPhone ? 'Photo from phone' : 'Photo added'}</span>
+              <button type="button" onClick={removePhoto} aria-label="Remove photo" className="rounded-lg px-3 py-2 text-red-600 dark:text-red-300 hover:bg-red-50 dark:bg-red-950/50">✕</button>
             </div>
           ) : showQr ? (
             <div className="flex items-center gap-3 rounded-xl bg-muted p-3">
@@ -809,7 +809,7 @@ function CountField({ n, label, hint, value, onChange, rate, active, onActivate,
   });
   return (
     <div data-testid={testId} onClick={onActivate} onFocus={onActivate}
-      className={'cursor-pointer border-b px-4 py-3 ' + (active ? 'bg-sky-50 outline outline-2 -outline-offset-2 outline-sky-600' : '')}>
+      className={'cursor-pointer border-b px-4 py-3 ' + (active ? 'bg-sky-50 dark:bg-sky-950/50 outline outline-2 -outline-offset-2 outline-sky-600' : '')}>
       <div className="flex items-start gap-3">
         <span className="mt-1 flex size-8 shrink-0 items-center justify-center rounded-full bg-slate-800 text-sm font-bold text-white">{n}</span>
         <div className="min-w-0 flex-1">
@@ -819,25 +819,25 @@ function CountField({ n, label, hint, value, onChange, rate, active, onActivate,
         <div className="text-end">
           <div className="text-3xl font-black tabular-nums" data-testid={testId + '-total'}>{formatUsdCents(t.combined)}</div>
           <div className="text-sm tabular-nums text-muted-foreground">
-            <span className="text-emerald-700">{formatUsdCents(t.usd)}</span> · <span className="text-orange-600">{formatKhr(t.khr)}</span>
+            <span className="text-emerald-700 dark:text-emerald-300">{formatUsdCents(t.usd)}</span> · <span className="text-orange-600 dark:text-orange-300">{formatKhr(t.khr)}</span>
           </div>
         </div>
       </div>
       <div className="mt-2 grid grid-cols-2 gap-2 ps-11">
         <label className="block">
-          <span className="mb-1 block text-xs font-semibold uppercase text-emerald-700">USD</span>
+          <span className="mb-1 block text-xs font-semibold uppercase text-emerald-700 dark:text-emerald-300">USD</span>
           <input inputMode="decimal" value={shownUsd} placeholder="0.00" aria-label={label + ' USD'}
             onChange={(e) => type({ manualUsd: e.target.value.replace(/[^\d.]/g, '') })}
-            className="w-full rounded-lg border-2 border-emerald-300 bg-white px-3 py-2 text-lg font-bold tabular-nums" />
+            className="w-full rounded-lg border-2 border-emerald-300 bg-white dark:bg-slate-900 px-3 py-2 text-lg font-bold tabular-nums" />
         </label>
         <label className="block">
-          <span className="mb-1 block text-xs font-semibold uppercase text-orange-600">KHR</span>
+          <span className="mb-1 block text-xs font-semibold uppercase text-orange-600 dark:text-orange-300">KHR</span>
           <input inputMode="numeric" value={shownKhr} placeholder="0" aria-label={label + ' KHR'}
             onChange={(e) => type({ manualKhr: e.target.value.replace(/\D/g, '') })}
-            className="w-full rounded-lg border-2 border-orange-300 bg-white px-3 py-2 text-lg font-bold tabular-nums" />
+            className="w-full rounded-lg border-2 border-orange-300 bg-white dark:bg-slate-900 px-3 py-2 text-lg font-bold tabular-nums" />
         </label>
       </div>
-      {typed && t.khr % 100 !== 0 && <p className="mt-1 ps-11 text-xs text-red-600">KHR must be a multiple of 100៛.</p>}
+      {typed && t.khr % 100 !== 0 && <p className="mt-1 ps-11 text-xs text-red-600 dark:text-red-300">KHR must be a multiple of 100៛.</p>}
     </div>
   );
 }
@@ -1047,7 +1047,7 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
                 <Row label="Discounts" value={'−' + formatUsdCents(sales.discountCents)} tone="minus" />
                 <Row label="Refunds" value={'−' + formatUsdCents(sales.refundCents)} tone="minus" />
                 <Row label="Voids" value={'−' + formatUsdCents(sales.voidCents)} tone="minus" />
-                <div className="mt-2 flex justify-between rounded-lg bg-emerald-50 px-3 py-2 text-lg font-extrabold">
+                <div className="mt-2 flex justify-between rounded-lg bg-emerald-50 dark:bg-emerald-950/50 px-3 py-2 text-lg font-extrabold">
                   <span>Net sales</span><span className="tabular-nums">{formatUsdCents(sales.netCents)}</span>
                 </div>
               </>
@@ -1071,21 +1071,21 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
             ) : <p className="text-sm text-muted-foreground">Loading…</p>}
           </section>
           {preview?.untracked_cash_lines ? (
-            <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800">
+            <p className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/50 p-3 text-xs text-amber-800 dark:text-amber-300">
               {preview.untracked_cash_lines} older cash payment(s) had no USD/KHR split and were counted as USD.
             </p>
           ) : null}
         </aside>
 
         <main className="space-y-3">
-          <section data-testid="close-open-tickets" className={'rounded-xl border p-4 ' + (ticketsBlock ? 'border-orange-300 bg-orange-50' : 'bg-card')}>
+          <section data-testid="close-open-tickets" className={'rounded-xl border p-4 ' + (ticketsBlock ? 'border-orange-300 bg-orange-50 dark:bg-orange-950/50' : 'bg-card')}>
             <h2 className="mb-2 text-lg font-bold">Step 1 · Open tickets</h2>
             {openTickets === null ? <p className="text-sm text-muted-foreground">Checking tickets…</p> : tickets.length === 0 ? (
-              <p className="text-base font-semibold text-emerald-700">✓ No open tickets</p>
+              <p className="text-base font-semibold text-emerald-700 dark:text-emerald-300">✓ No open tickets</p>
             ) : (
               <div className="space-y-2">
                 {freeTickets.map((t) => (
-                  <div key={t.order_id} className="rounded-lg border border-red-300 bg-red-50 p-3 text-red-900">
+                  <div key={t.order_id} className="rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/50 p-3 text-red-900 dark:text-red-300">
                     <div className="flex items-center justify-between gap-2 font-bold">
                       <span>{t.table_label || t.order_number} · everything free</span><span className="tabular-nums">$0.00</span>
                     </div>
@@ -1093,9 +1093,9 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
                     {freeId === t.order_id ? (
                       <form className="mt-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); void closeFree(t.order_id); }}>
                         <input autoFocus type="password" inputMode="numeric" value={freePin} onChange={(e) => setFreePin(e.target.value)} aria-label="Manager PIN"
-                          placeholder="Manager PIN" className="min-w-0 flex-1 rounded-lg border bg-white px-3 py-2 text-base text-foreground" />
+                          placeholder="Manager PIN" className="min-w-0 flex-1 rounded-lg border bg-white dark:bg-slate-900 px-3 py-2 text-base text-foreground" />
                         <button type="submit" disabled={busy || !freePin} className="rounded-lg bg-red-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Close bill</button>
-                        <button type="button" onClick={() => { setFreeId(null); setFreePin(''); }} className="rounded-lg border bg-white px-3 py-2 text-sm text-foreground">Cancel</button>
+                        <button type="button" onClick={() => { setFreeId(null); setFreePin(''); }} className="rounded-lg border bg-white dark:bg-slate-900 px-3 py-2 text-sm text-foreground">Cancel</button>
                       </form>
                     ) : (
                       <button type="button" onClick={() => { setFreeId(t.order_id); setFreePin(''); }} className="mt-2 w-full rounded-lg bg-red-700 px-3 py-2 text-sm font-bold text-white">Close with manager PIN</button>
@@ -1113,23 +1113,23 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
                       {owedTickets.map((t) => (
                         <TicketCard key={t.order_id} t={t} tone={t.duplicate_of ? 'warn' : 'default'}>
                           <button type="button" onClick={() => router.push('/orders?search=' + encodeURIComponent(String(t.order_number)))}
-                            className="mt-3 w-full rounded-lg border-2 border-emerald-700 px-2 py-2 text-sm font-bold text-emerald-800">
+                            className="mt-3 w-full rounded-lg border-2 border-emerald-700 px-2 py-2 text-sm font-bold text-emerald-800 dark:text-emerald-300">
                             {t.duplicate_of ? 'Void in Orders (manager PIN)' : 'Pay or void in Orders'}
                           </button>
                         </TicketCard>
                       ))}
                     </div>
-                    <div className="rounded-xl border-2 border-slate-300 bg-white p-3">
+                    <div className="rounded-xl border-2 border-slate-300 bg-white dark:bg-slate-900 p-3">
                       <p className="mb-2 text-base font-bold">Can&apos;t sort them out now?</p>
                       <div className={'grid gap-2 ' + (lateClose ? 'grid-cols-1' : 'grid-cols-2')}>
                         {!lateClose && (
                           <button type="button" data-testid="plan-pass" onClick={() => setTicketPlan('pass')}
-                            className={'rounded-xl border-2 px-3 py-3 text-base font-bold ' + (ticketPlan === 'pass' ? 'border-sky-700 bg-sky-700 text-white' : 'border-sky-700 text-sky-800')}>
+                            className={'rounded-xl border-2 px-3 py-3 text-base font-bold ' + (ticketPlan === 'pass' ? 'border-sky-700 bg-sky-700 text-white' : 'border-sky-700 text-sky-800 dark:text-sky-300')}>
                             ➡ Pass to next shift
                           </button>
                         )}
                         <button type="button" data-testid="plan-owner" onClick={() => setTicketPlan('owner')}
-                          className={'rounded-xl border-2 px-3 py-3 text-base font-bold ' + (ticketPlan === 'owner' ? 'border-red-700 bg-red-700 text-white' : 'border-red-700 text-red-800')}>
+                          className={'rounded-xl border-2 px-3 py-3 text-base font-bold ' + (ticketPlan === 'owner' ? 'border-red-700 bg-red-700 text-white' : 'border-red-700 text-red-800 dark:text-red-300')}>
                           👤 Send to owner (manager PIN)
                         </button>
                       </div>
@@ -1142,16 +1142,16 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
                       {ticketPlan === 'pass' && (
                         <div className="mt-3 space-y-2">
                           <select value={passTo} onChange={(e) => setPassTo(e.target.value)} aria-label="Pass tickets to"
-                            className="w-full rounded-lg border bg-white px-2 py-2 text-base">
+                            className="w-full rounded-lg border bg-white dark:bg-slate-900 px-2 py-2 text-base">
                             <option value="">Who takes them?</option>
                             {staff.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
                           </select>
                           <textarea value={passNote} onChange={(e) => setPassNote(e.target.value)} rows={2} aria-label="Note for the next cashier"
                             placeholder="Note for them (required), e.g. F3 still drinking, will pay later"
-                            className="w-full rounded-lg border bg-white px-3 py-2 text-base" />
+                            className="w-full rounded-lg border bg-white dark:bg-slate-900 px-3 py-2 text-base" />
                           {lateClose && (
                             <input type="password" inputMode="numeric" value={ownerPin} onChange={(e) => setOwnerPin(e.target.value)} aria-label="Owner PIN"
-                              placeholder="Owner PIN" className="w-full rounded-lg border bg-white px-3 py-2 text-base" />
+                              placeholder="Owner PIN" className="w-full rounded-lg border bg-white dark:bg-slate-900 px-3 py-2 text-base" />
                           )}
                           <p className="text-xs text-muted-foreground">They see every ticket and your note when they open their shift, and can refuse a ticket: then it goes to the owner.</p>
                         </div>
@@ -1160,14 +1160,14 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
                         <div className="mt-3 space-y-2">
                           <textarea value={ownerNote} onChange={(e) => setOwnerNote(e.target.value)} rows={2} aria-label="Note for the owner"
                             placeholder="What happened? (required), e.g. not sure if it's a duplicate"
-                            className="w-full rounded-lg border bg-white px-3 py-2 text-base" />
+                            className="w-full rounded-lg border bg-white dark:bg-slate-900 px-3 py-2 text-base" />
                           <input type="password" inputMode="numeric" value={managerPin} onChange={(e) => setManagerPin(e.target.value)} aria-label="Manager PIN"
-                            placeholder="Manager PIN" className="w-full rounded-lg border bg-white px-3 py-2 text-base" />
+                            placeholder="Manager PIN" className="w-full rounded-lg border bg-white dark:bg-slate-900 px-3 py-2 text-base" />
                           <p className="text-xs text-muted-foreground">The bills stay open in Orders for the owner, show on the Z report, and the owner gets a Telegram message. Your shift closes normally.</p>
                         </div>
                       )}
                     </div>
-                    {!ticketsBlock && <p className="text-base font-semibold text-emerald-700">✓ Step 1 done</p>}
+                    {!ticketsBlock && <p className="text-base font-semibold text-emerald-700 dark:text-emerald-300">✓ Step 1 done</p>}
                   </div>
                 )}
               </div>
@@ -1175,7 +1175,7 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
           </section>
 
           <section className={'overflow-hidden rounded-xl border bg-card ' + (ticketsBlock ? 'pointer-events-none opacity-50' : '')}>
-            <h2 className="bg-emerald-50 px-4 py-3 text-lg font-bold">Step 2 · Count the cash{ticketsBlock ? ' (finish Step 1 first)' : ''}</h2>
+            <h2 className="bg-emerald-50 dark:bg-emerald-950/50 px-4 py-3 text-lg font-bold">Step 2 · Count the cash{ticketsBlock ? ' (finish Step 1 first)' : ''}</h2>
             <CloseLine n={1} label="Cash sales" hint="(from POS)" value={formatUsdCents(cashSales)} />
             <CountField n={2} label="Float" hint={`(start ${formatUsdCents(openingCombined)})`} value={floatCount} onChange={setFloatCount}
               rate={rate} active={activeLine === 'float'} onActivate={() => setActiveLine('float')} testId="close-float" />
@@ -1193,7 +1193,7 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
                       <span className="w-5 shrink-0" title={item.media_id ? 'Receipt photo' : 'No photo'}>{item.media_id ? '🧾' : ''}</span>
                       <span className="min-w-0 flex-1 truncate">{item.reason}</span>
                       <span className="tabular-nums">{item.amount_khr_riel ? formatKhr(item.amount_khr_riel) : formatUsdCents(item.amount_cents)}</span>
-                      <button type="button" disabled={busy} aria-label="Remove payout" className="rounded px-2 text-muted-foreground hover:bg-red-50 hover:text-red-600" onClick={() => removeSpent(item.id)}>✕</button>
+                      <button type="button" disabled={busy} aria-label="Remove payout" className="rounded px-2 text-muted-foreground hover:bg-red-50 dark:bg-red-950/50 hover:text-red-600 dark:text-red-300" onClick={() => removeSpent(item.id)}>✕</button>
                     </li>
                   ))}
                 </ul>
@@ -1206,7 +1206,7 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
               Should be {formatUsdCents(expected - floatCountCombined)} · counted {formatUsdCents(countTotals.combined)}
             </p>
             {floatGap !== 0 && floatCountCombined > 0 && (
-              <p className="px-4 pb-3 text-xs text-amber-700">Float counted differs from the opening float by {signedUsd(floatGap)}. Add a note below.</p>
+              <p className="px-4 pb-3 text-xs text-amber-700 dark:text-amber-300">Float counted differs from the opening float by {signedUsd(floatGap)}. Add a note below.</p>
             )}
           </section>
 
@@ -1214,7 +1214,7 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
             <h2 className="mb-2 text-lg font-bold">Note</h2>
             <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={500} aria-label="Note"
               placeholder={needsExplanation ? 'Explain the difference (required)' : 'Note (optional)…'}
-              className={'w-full rounded-lg border px-3 py-2 text-sm ' + (needsExplanation && !reason.trim() ? 'border-amber-400 bg-amber-50' : '')} />
+              className={'w-full rounded-lg border px-3 py-2 text-sm ' + (needsExplanation && !reason.trim() ? 'border-amber-400 bg-amber-50 dark:bg-amber-950/50' : '')} />
           </section>
 
           <button type="button" disabled={busy || loading || !preview || phonePending > 0 || ticketsBlock || needsExplanation && !reason.trim() || (openingCombined > 0 && floatCountCombined === 0)}
@@ -1227,15 +1227,15 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
 
         <aside className={'rounded-xl border-2 bg-card p-3 ' + (activeLine === 'float' ? 'border-sky-600' : 'border-emerald-600') + (ticketsBlock ? ' pointer-events-none opacity-50' : '')}>
           <div className="mb-2 flex items-center justify-between gap-2">
-            <h3 className="text-lg font-bold">Notes in <span data-testid="counter-target" className={activeLine === 'float' ? 'text-sky-700' : 'text-emerald-700'}>{activeLine === 'float' ? 'Float' : 'Cash on hand'}</span></h3>
+            <h3 className="text-lg font-bold">Notes in <span data-testid="counter-target" className={activeLine === 'float' ? 'text-sky-700 dark:text-sky-300' : 'text-emerald-700 dark:text-emerald-300'}>{activeLine === 'float' ? 'Float' : 'Cash on hand'}</span></h3>
             <button type="button" onClick={() => (activeLine === 'float' ? setFloatCount : setCount)(emptyCashCount())}
               className="rounded-lg border px-3 py-1 text-sm">Clear</button>
           </div>
           <div className="mb-3 grid grid-cols-2 gap-2">
             <button type="button" onClick={() => setActiveLine('float')}
-              className={'rounded-lg border-2 px-2 py-2 text-sm font-bold ' + (activeLine === 'float' ? 'border-sky-600 bg-sky-600 text-white' : 'border-sky-600 text-sky-800')}>Float</button>
+              className={'rounded-lg border-2 px-2 py-2 text-sm font-bold ' + (activeLine === 'float' ? 'border-sky-600 bg-sky-600 text-white' : 'border-sky-600 text-sky-800 dark:text-sky-300')}>Float</button>
             <button type="button" onClick={() => setActiveLine('cash')}
-              className={'rounded-lg border-2 px-2 py-2 text-sm font-bold ' + (activeLine === 'cash' ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-emerald-600 text-emerald-800')}>Cash on hand</button>
+              className={'rounded-lg border-2 px-2 py-2 text-sm font-bold ' + (activeLine === 'cash' ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-emerald-600 text-emerald-800 dark:text-emerald-300')}>Cash on hand</button>
           </div>
           {(() => {
             const line = activeLine === 'float' ? floatCount : count;
@@ -1333,7 +1333,7 @@ function ReviewView({ header }: { header: (t: string) => React.ReactNode }) {
         <h2 className="font-semibold">Takings not yet counted</h2>
         {data.pending_counts.length === 0 && <p className="text-muted-foreground">None</p>}
         {data.pending_counts.map((p) => (
-          <div key={p.id} className={p.overdue ? 'text-red-600' : ''}>{p.opened_by_name} — handed over {p.cutoff_at}{p.overdue ? ' (overdue)' : ''}</div>
+          <div key={p.id} className={p.overdue ? 'text-red-600 dark:text-red-300' : ''}>{p.opened_by_name} — handed over {p.cutoff_at}{p.overdue ? ' (overdue)' : ''}</div>
         ))}
       </section>
       <section className="space-y-1 text-sm">
