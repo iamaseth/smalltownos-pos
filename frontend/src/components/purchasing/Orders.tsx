@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Check, ChevronDown, ShoppingBasket, TrendingUp } from 'lucide-react';
+import { Check, ChevronDown, ShoppingBasket, TrendingUp, Truck } from 'lucide-react';
 import api from '@/lib/api';
 import {
   Btn, Card, ItemSearch, Label, MoneyInput, Pills, Segment, Phone, PhotoBoxes, ReviewScreen, Stepper, VendorPicker, NewVendorScreen,
@@ -261,7 +261,7 @@ export interface OrderSummary {
   id: number; number: string; kind: Order['kind']; status: Order['status']; vendor_name: string | null; usual_vendor_name: string | null;
   created_at: string; sent_at: string | null; received_at: string | null; total_usd_cents: number; total_khr_riel: number;
   line_count: number; items_summary: string | null; created_by_name: string | null; created_by_role: string | null;
-  vendor_id?: string | null; payment_status?: string | null; paid_with?: string | null;
+  vendor_id?: string | null; payment_status?: string | null; paid_with?: string | null; vendor_invoice_number?: string | null;
   lines?: Array<{ name: string; quantity: number | null; unit: string | null; received?: number | null; price?: number | null; currency?: string | null }>;
 }
 
@@ -281,7 +281,7 @@ async function copyWhenReady(text: Promise<string>): Promise<boolean> {
 
 /** What the supplier gets in their Telegram group: the items, then their link (tick, change, add invoice). */
 
-type MsgLine = { name: string; quantity: number | null; unit: string | null; total_minor: number | null; currency: string | null };
+type MsgLine = { name: string; name_km?: string | null; quantity: number | null; unit: string | null; total_minor: number | null; currency: string | null };
 const msgMoney = (minor: number, currency: string | null) => (currency === 'KHR' ? `${Math.round(minor).toLocaleString()}៛` : `$${(minor / 100).toFixed(2)}`);
 
 /**
@@ -292,12 +292,13 @@ function supplierMessage(number: string, lines: MsgLine[], link: string): string
   const usd = lines.reduce((t, l) => t + (l.total_minor !== null && l.currency !== 'KHR' ? l.total_minor : 0), 0);
   const khr = lines.reduce((t, l) => t + (l.total_minor !== null && l.currency === 'KHR' ? l.total_minor : 0), 0);
   const total = [usd ? msgMoney(usd, 'USD') : null, khr ? msgMoney(khr, 'KHR') : null].filter(Boolean).join(' + ');
+  // In Khmer for the supplier: Khmer item names where we have them.
   return [
-    `BackStreet · ${number}`,
-    ...lines.map((l) => `${l.name} ${qtyText(l.quantity, l.unit)}`.trimEnd() + (l.total_minor !== null ? ` · ${msgMoney(l.total_minor, l.currency)}` : '')),
-    ...(total ? [`Total ${total}`] : []),
+    `BackStreet · ការបញ្ជាទិញ ${number}`,
+    ...lines.map((l) => `${l.name_km || l.name} ${qtyText(l.quantity, l.unit)}`.trimEnd() + (l.total_minor !== null ? ` · ${msgMoney(l.total_minor, l.currency)}` : '')),
+    ...(total ? [`សរុប ${total}`] : []),
     '',
-    `ធីក · Tick: ${link.replace(/^https?:\/\//, '')}`,
+    `សូមធីក ហើយផ្ញើមកវិញ: ${link.replace(/^https?:\/\//, '')}`,
   ].join('\n');
 }
 function telegramUrl(message: string): string {
@@ -539,21 +540,27 @@ export function WaitingScreen({ me, onReceive, onBack }: { me: Me; onReceive: (i
     <Phone title={tr(lang, 'ទទួល', 'Receive')} onBack={onBack}>
       {orders === null && <p className="text-neutral-500">…</p>}
       {orders !== null && orders.length === 0 && <p className="p-2 text-center text-[#414844]">{tr(lang, 'គ្មាន', 'Nothing on its way')}</p>}
+      {orders?.some((o) => o.status === 'confirmed') && (
+        <p className="flex items-center gap-1.5 px-1 text-xs text-sky-800"><Truck className="size-4" /> {tr(lang, 'ពណ៌ខៀវ = អ្នកផ្គត់ផ្គង់រួចរាល់ដឹក', 'Blue = the supplier ticked it and is ready to deliver')}</p>
+      )}
       {orders?.map((o) => {
         const shown = open.has(o.id);
         const lines = o.lines ?? [];
         const market = !o.vendor_id;
+        // The supplier opened their link, ticked what they will bring and sent it: ready to ship (blue).
+        const ready = o.status === 'confirmed';
         return (
-          <section key={o.id} className="overflow-hidden rounded-2xl border border-[#C1C8C2] bg-white">
-            <div className={`flex items-center gap-2 bg-[#E8F1EA] py-2.5 pe-3 ps-4 ${shown ? 'border-b border-[#C1C8C2]' : ''}`}>
+          <section key={o.id} className={`overflow-hidden rounded-2xl border bg-white ${ready ? 'border-sky-400' : 'border-[#C1C8C2]'}`}>
+            <div className={`flex items-center gap-2 py-2.5 pe-3 ps-4 ${ready ? 'bg-sky-100' : 'bg-[#E8F1EA]'} ${shown ? `border-b ${ready ? 'border-sky-300' : 'border-[#C1C8C2]'}` : ''}`}>
               <button type="button" onClick={() => toggle(o.id)} aria-expanded={shown} className="min-w-0 flex-1 text-left">
                 <span className="flex items-center gap-2 text-base font-bold text-[#1A1C1A]">
                   {market && <ShoppingBasket className="size-5 shrink-0" />}
+                  {ready && <Truck className="size-5 shrink-0 text-sky-700" />}
                   <span className="truncate">{vendorTitle(o)}</span>
-                  <span className="shrink-0 rounded-full bg-[#D5E7DB] px-2.5 py-0.5 text-sm font-semibold text-[#1B4332]">{o.line_count ?? lines.length}</span>
+                  <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-sm font-semibold ${ready ? 'bg-sky-200 text-sky-900' : 'bg-[#D5E7DB] text-[#1B4332]'}`}>{o.line_count ?? lines.length}</span>
                   <ChevronDown className={`size-5 shrink-0 text-[#1B4332] transition-transform ${shown ? 'rotate-180' : ''}`} />
                 </span>
-                <span className="block text-xs text-[#414844]">{tr(lang, 'ផ្ញើ', 'sent')} {timeText(o.sent_at ?? o.created_at)} · #{o.number}{o.status === 'confirmed' ? ` · ${tr(lang, 'អ្នកផ្គត់ផ្គង់បានធីក', 'supplier ticked it')}` : ''}</span>
+                <span className="block text-xs text-[#414844]">{tr(lang, 'ផ្ញើ', 'sent')} {timeText(o.sent_at ?? o.created_at)} · #{o.number}{o.vendor_invoice_number ? ` · inv ${o.vendor_invoice_number}` : ''}</span>
               </button>
               {me.can_receive && (
                 <button type="button" onClick={() => onReceive(o.id)}

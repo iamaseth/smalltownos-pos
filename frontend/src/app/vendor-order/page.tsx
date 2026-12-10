@@ -23,15 +23,15 @@ type Draft = { ok: boolean; qty: number; price: number | null };
 
 const WORDS = {
   km: {
-    order: 'ការបញ្ជាទិញ', tick: 'ធីកអ្វីដែលអ្នកនឹងដឹកមក', none: 'មិនធីក = អ្នកមិនមាន', price: 'តម្លៃ', per: '/', fix: 'កែ', needPrice: 'ដាក់តម្លៃ', poNumber: 'លេខវិក្កយបត្រ / PO របស់អ្នក', total: 'សរុបត្រូវបង់', confirmTotal: 'សរុបនេះត្រឹមត្រូវ', confirmFirst: 'ធីក «សរុបនេះត្រឹមត្រូវ» ជាមុន', priceFirst: 'ដាក់តម្លៃសម្រាប់មុខទំនិញដែលបានធីក', cash: 'បង់ប្រាក់សុទ្ធពេលដឹក', credit: (d: number, by: string) => `ឥណទាន ${d} ថ្ងៃ · បង់មុន ${by}`, terms: 'ការបង់ប្រាក់',
-    photo: 'រូបវិក្កយបត្ររបស់អ្នក (បើមាន)', photoReady: 'រូបថតរួចរាល់', remove: 'លុប', send: (n: number) => `ផ្ញើទៅ BackStreet · ${n} មុខ`,
+    order: 'ការបញ្ជាទិញ', price: 'តម្លៃ', per: '/', fix: 'កែ', needPrice: 'ដាក់តម្លៃ', poNumber: 'លេខវិក្កយបត្ររបស់អ្នក', total: 'សរុបត្រូវបង់', confirmTotal: 'សរុបនេះត្រឹមត្រូវ', confirmFirst: 'ធីក «សរុបនេះត្រឹមត្រូវ» ជាមុន', priceFirst: 'ដាក់តម្លៃសម្រាប់មុខទំនិញដែលបានធីក', cash: 'បង់ប្រាក់សុទ្ធពេលដឹក', credit: (d: number, by: string) => `ឥណទាន ${d} ថ្ងៃ · បង់មុន ${by}`, terms: 'ការបង់ប្រាក់',
+    photo: 'រូបវិក្កយបត្ររបស់អ្នក (បើមាន)', takePhoto: 'ថតរូប', upload: 'ផ្ទុកឡើង', photoReady: 'រូបថតរួចរាល់', remove: 'លុប', send: (n: number) => `ផ្ញើទៅ BackStreet · ${n} មុខ`,
     sent: 'បានផ្ញើ។ អ្នកនៅតែអាចកែបានរហូតដល់ពេលដឹក។', tickOne: 'ធីកយ៉ាងហោចណាស់មួយ', newPrice: 'តម្លៃថ្មី', ok: 'យល់ព្រម', cancel: 'បោះបង់',
     loading: 'កំពុងបើក…', noLink: 'តំណនេះមិនពេញលេញ។ សូមបើកតំណចុងក្រោយក្នុងក្រុម Telegram។', badPhoto: 'មិនអាចអានរូបថតបានទេ។ សូមថតម្តងទៀត។',
     sentPhoto: 'បានផ្ញើរូបវិក្កយបត្រ', other: 'English',
   },
   en: {
-    order: 'Order', tick: 'Tick what you will bring', none: 'not ticked = you don’t have it', price: 'Price', per: '/', fix: 'change', needPrice: 'add price', poNumber: 'Your invoice / PO number', total: 'Total to be paid', confirmTotal: 'This total is correct', confirmFirst: 'Tick “This total is correct” first', priceFirst: 'Add a price for each ticked item', cash: 'Cash on delivery', credit: (d: number, by: string) => `Credit ${d} days · pay by ${by}`, terms: 'Payment',
-    photo: 'Photo of your bill (if you have it)', photoReady: 'Photo ready', remove: 'Remove', send: (n: number) => `Send to BackStreet · ${n} item${n === 1 ? '' : 's'}`,
+    order: 'Order', price: 'Price', per: '/', fix: 'change', needPrice: 'add price', poNumber: 'Your invoice number', total: 'Total to be paid', confirmTotal: 'This total is correct', confirmFirst: 'Tick “This total is correct” first', priceFirst: 'Add a price for each ticked item', cash: 'Cash on delivery', credit: (d: number, by: string) => `Credit ${d} days · pay by ${by}`, terms: 'Payment',
+    photo: 'Photo of your bill (if you have it)', takePhoto: 'Take photo', upload: 'Upload', photoReady: 'Photo ready', remove: 'Remove', send: (n: number) => `Send to BackStreet · ${n} item${n === 1 ? '' : 's'}`,
     sent: 'Sent. You can still change it until you deliver.', tickOne: 'Tick at least one item', newPrice: 'New price', ok: 'OK', cancel: 'Cancel',
     loading: 'Opening…', noLink: 'This link is not complete. Open the latest link in the Telegram group.', badPhoto: 'The photo could not be read. Take it again.',
     sentPhoto: 'Bill photo sent', other: 'ខ្មែរ',
@@ -90,6 +90,7 @@ export default function VendorOrderPage() {
   const [invoice, setInvoice] = useState('');
   const [totalOk, setTotalOk] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const uploadRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const t = tokenFromPage();
@@ -174,10 +175,7 @@ export default function VendorOrderPage() {
         </div>
       </header>
 
-      <div className="px-4 pb-2 pt-4">
-        <p className="text-xl font-bold">{w.tick}</p>
-        <p className="text-sm text-[#414844]">{w.none}</p>
-      </div>
+      <div className="h-3" />
 
       <section className="mx-3 overflow-hidden rounded-2xl border border-[#C1C8C2] bg-white">
         {order.lines.map((l, i) => {
@@ -241,6 +239,8 @@ export default function VendorOrderPage() {
         {(order.invoices ?? []).filter((x) => x.kind === 'photo').length > 0 && <p className="mb-2 text-sm font-semibold text-[#1B4332]">✓ {w.sentPhoto}</p>}
         <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden"
           onChange={(e) => { const f = e.target.files?.[0]; if (f) shrinkPhoto(f).then(setInvoicePhoto).catch(() => setError(w.badPhoto)); e.target.value = ''; }} />
+        <input ref={uploadRef} type="file" accept="image/*" className="hidden"
+          onChange={(e) => { const f = e.target.files?.[0]; if (f) shrinkPhoto(f).then(setInvoicePhoto).catch(() => setError(w.badPhoto)); e.target.value = ''; }} />
         {invoicePhoto ? (
           <div className="flex items-center gap-3 rounded-2xl border border-[#C1C8C2] bg-white p-3">
             <img src={invoicePhoto} alt="" className="h-16 w-16 rounded-lg border object-cover" />
@@ -248,7 +248,13 @@ export default function VendorOrderPage() {
             <button type="button" onClick={() => setInvoicePhoto(null)} className="text-sm underline">{w.remove}</button>
           </div>
         ) : (
-          <button type="button" onClick={() => fileRef.current?.click()} className="h-14 w-full rounded-2xl border-2 border-dashed border-[#C1C8C2] bg-white text-base font-semibold text-[#414844]">📷 {w.photo}</button>
+          <div className="rounded-2xl border-2 border-dashed border-[#C1C8C2] bg-white p-3">
+            <p className="mb-2 text-center text-sm text-[#414844]">{w.photo}</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => fileRef.current?.click()} className="h-12 rounded-full border border-[#C1C8C2] bg-[#F3F4F1] text-base font-semibold">📷 {w.takePhoto}</button>
+              <button type="button" onClick={() => uploadRef.current?.click()} className="h-12 rounded-full border border-[#C1C8C2] bg-[#F3F4F1] text-base font-semibold">⬆ {w.upload}</button>
+            </div>
+          </div>
         )}
       </div>
 

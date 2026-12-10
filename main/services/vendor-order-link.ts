@@ -172,9 +172,9 @@ function readLines(db: Db, orderId: number): VendorOrderLine[] {
 }
 
 /** For the Telegram message: each item with its amount and price for that amount (ours, or what we last paid). */
-export function messageLines(db: Db, orderId: number): Array<{ name: string; quantity: number | null; unit: string | null; total_minor: number | null; currency: string | null }> {
+export function messageLines(db: Db, orderId: number): Array<{ name: string; name_km: string | null; quantity: number | null; unit: string | null; total_minor: number | null; currency: string | null }> {
   return readLines(db, orderId).map((l) => ({
-    name: l.name, quantity: l.quantity, unit: l.unit, currency: l.currency,
+    name: l.name, name_km: l.name_km, quantity: l.quantity, unit: l.unit, currency: l.currency,
     total_minor: l.price_minor === null || l.quantity === null ? null : Math.round(l.price_minor * l.quantity),
   }));
 }
