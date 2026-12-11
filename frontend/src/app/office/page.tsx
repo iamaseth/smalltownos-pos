@@ -694,7 +694,10 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
   const expKhr = picked.reduce((a, e) => a + e.khrRiel, 0);
   const amt = cents(amount);
   const rielAmt = khr.trim() ? Math.round(Number(khr.split(',').join(''))) : 0;
-  const diff = amt === null ? null : amt - expUsd;
+  // Dollars and riel together, like the saved list (a receipt may hold more riel than the envelopes).
+  const rate = page.rate || 4000;
+  const diff = amt === null ? null : Math.round((amt + (rielAmt / rate) * 100) - (expUsd + (expKhr / rate) * 100));
+  const close = diff !== null && Math.abs(diff) < 50;
   const ready = picked.length > 0 && amt !== null && amt + rielAmt > 0 && Number.isFinite(rielAmt) && rielAmt >= 0 && !!photo && !!on;
 
   const toggle = (id: number) => setTicked((t) => (t.includes(id) ? t.filter((x) => x !== id) : [...t, id]));
@@ -794,8 +797,8 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
           <input inputMode="numeric" value={khr} onChange={(x) => setKhr(x.target.value)} className={`${field} mt-1 tabular-nums`} />
         </label>
         {picked.length > 0 && amount.trim() && diff !== null && (
-          <p className={`text-sm font-bold ${diff === 0 ? 'text-emerald-700' : 'text-red-700'}`}>
-            {diff === 0 ? COPY.dp.matches : diff < 0 ? COPY.dp.less(usd(-diff / 100)) : COPY.dp.more(usd(diff / 100))}
+          <p className={`text-sm font-bold ${close ? 'text-emerald-700' : 'text-red-700'}`}>
+            {close ? COPY.dp.matches : diff < 0 ? COPY.dp.less(usd(-diff / 100)) : COPY.dp.more(usd(diff / 100))}
           </p>
         )}
         <div>

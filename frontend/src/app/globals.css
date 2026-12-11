@@ -2,7 +2,8 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-@custom-variant dark (&:is(.dark *));
+/* Office is always light: dark: styles do not apply inside .office-light. */
+@custom-variant dark (&:is(.dark *):not(.office-light, .office-light *));
 
 :root {
   --font-sans: "Geist", "Noto Sans Devanagari", "Nirmala UI", "Kohinoor Devanagari", "Devanagari Sangam MN", system-ui, sans-serif;
@@ -640,4 +641,42 @@ html:not(.dark) .pos-reference-font .text-\[\#f08a8a\] { color: #b91c1c; }
   .print-report, .print-report * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .print-report section, .print-report .rounded-2xl { break-inside: avoid; }
   .print-report { max-width: none !important; padding: 0 !important; }
+}
+
+/* Office pages stay light even when the POS theme is dark. */
+.office-light {
+  color-scheme: light;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --panel: var(--card);
+  --selected-row: #e8ebff;
+  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-2: oklch(0.6 0.118 184.704);
+  --chart-3: oklch(0.398 0.07 227.392);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
+  --sidebar: #ffffff;
+  --sidebar-foreground: #000000;
+  --sidebar-primary: #3248FF;
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: #e8ebff;
+  --sidebar-accent-foreground: #3248FF;
+  --sidebar-border: #52525b;
+  --sidebar-ring: #3248FF;
 }
