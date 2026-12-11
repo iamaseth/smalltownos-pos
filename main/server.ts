@@ -27,6 +27,7 @@ import { resolveContainedPath } from './lib/path-containment';
 import { setServerPort } from './server-state';
 import { consumeExpiredRegisterSession, touchRegisterSession } from './services/register-session';
 import { noteTillAddress, phoneLinkProblem, phoneRequestProblem } from './services/phone-access';
+import { ownerDeviceProblem } from './services/owner-devices';
 export { getServerPort, getLocalIP, getAllLocalIPs } from './server-state';
 
 let server: http.Server | null = null;
@@ -155,6 +156,14 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     // Reject tokens issued before user password/PIN was last changed.
     if (isTokenStale(decoded.iat, status.tokensValidAfter)) {
       res.status(401).json({ error: 'Invalid or expired token' });
+      return;
+    }
+
+    // BackStreet: an owner signed in with email and password must be on an approved computer
+    // (when the owner has turned computer approval on).
+    const deviceProblem = ownerDeviceProblem({ ...decoded, role: status.role }, req.get('x-owner-device'), req.path);
+    if (deviceProblem) {
+      res.status(deviceProblem.statusCode).json({ error: deviceProblem.message, code: deviceProblem.code });
       return;
     }
 
