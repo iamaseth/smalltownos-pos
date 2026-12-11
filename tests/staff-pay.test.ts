@@ -44,6 +44,7 @@ async function main() {
   initDatabase();
   const db = getDatabase();
   const add = (id: string, name: string, role: string) => db.prepare(`INSERT OR IGNORE INTO users (id, name, email, password, role, is_active, created_at, updated_at) VALUES (?, ?, ?, 'x', ?, 1, datetime('now'), datetime('now'))`).run(id, name, `${id}@pay.test`, role);
+  db.prepare(`INSERT OR IGNORE INTO users (id, name, email, password, role, is_active, schedule_only, created_at, updated_at) VALUES ('u-cook', 'neang', 'neang@pay.test', 'x', 'server', 1, 1, datetime('now'), datetime('now'))`).run();
   add('u-owner', 'thida/main', 'owner'); add('u-ly', 'ly', 'manager'); add('u-bobo', 'bobo', 'manager'); add('u-alex', 'alex', 'cashier'); add('u-mose', 'mose', 'server');
   upsertSettings({ country: 'KH', currency: 'USD', timezone: 'Asia/Phnom_Penh', business_day_start_time: '08:00' });
   db.prepare(`INSERT INTO user_permission_overrides (user_id, permission_id, effect, updated_by) VALUES ('u-ly', 'staff.pay', 'allow', 'u-owner')`).run();
@@ -57,6 +58,7 @@ async function main() {
   assert((await request(app).post('/api/staff-pay/advances').set('Authorization', alex).send({ userId: 'u-mose', amount: 10, source: 'aba' })).status === 403, 'and cannot give an advance');
   const people = (await request(app).get('/api/staff-pay/people').set('Authorization', owner)).body;
   assert(!people.some((p: any) => p.userId === 'u-owner'), 'the owner login is not on the salary list');
+  assert(people.some((p: any) => p.userId === 'u-cook'), 'staff who are only on the schedule are on it');
 
   console.log('\nPay details');
   const save = await request(app).put('/api/staff-pay/people/u-ly').set('Authorization', owner).send({ salary: 350, payDay: 1, phone: '012 345 678', telegram: '@ly_bs', qrLabel: 'ABA · LY S.', papers: { contract: true, id: true }, idNumber: 'N123', address: 'Street 1' });

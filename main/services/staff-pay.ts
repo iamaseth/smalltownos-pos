@@ -172,12 +172,12 @@ function toPay(db: Db, user: { id: string; name: string; role: string }, row: Pa
   };
 }
 
-/** Everyone active on the staff list (not device logins), with their pay details. */
+/** Everyone active on the staff list, schedule-only staff included (not the owner or device logins), with their pay details. */
 export function listPay(db: Db = getDatabase()): StaffPay[] {
   ensureTables(db);
   const users = db.prepare(`
     SELECT id, name, role FROM users
-    WHERE is_active = 1 AND COALESCE(schedule_only, 0) = 0 AND role != 'owner'
+    WHERE is_active = 1 AND role != 'owner'
       AND name NOT LIKE 'Register %' AND name NOT LIKE '%approval code%'
     ORDER BY LOWER(name)
   `).all() as { id: string; name: string; role: string }[];
