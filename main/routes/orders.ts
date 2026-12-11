@@ -34,6 +34,9 @@ import expressRateLimit from 'express-rate-limit';
 import { randomUUID } from 'crypto';
 
 const router = Router();
+
+/** Reasons offered by the Void ticket button on the ticket screen. */
+export const VOID_TICKET_REASONS = ['Rung in twice', 'Customer left', 'Wrong table', 'Other'];
 const orderReadRateLimit = expressRateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: true, legacyHeaders: false });
 const orderWriteRateLimit = expressRateLimit({ windowMs: 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false });
 // Kept as its own bucket rather than folded into orderWriteRateLimit: this limit
@@ -1220,13 +1223,30 @@ router.patch('/:id/status', orderWriteRateLimit, requirePermission('orders.statu
       const cancelInProgress = (currentStatusIndex > 0 || hasItemsInProgress) && status === 'cancelled';
       const cancelWithFunds = status === 'cancelled' && hasCollectedFunds;
       const completeUnsettled = status === 'completed' && hasUnsettledBalance;
-      const requiresOverride = cancelInProgress || cancelWithFunds || completeUnsettled;
+      // BackStreet: "Void ticket" on the ticket screen takes a whole unpaid ticket off with a
+      // set reason and always a manager PIN. Anything already paid needs a refund instead.
+      const voidTicket = req.body?.void_ticket === true;
+      if (voidTicket) {
+        if (status !== 'cancelled') {
+          throw Object.assign(new Error('Void ticket can only cancel the order'), { statusCode: 400 });
+        }
+        if (!VOID_TICKET_REASONS.includes(String(reason))) {
+          throw Object.assign(new Error('Choose a reason for voiding the ticket'), { statusCode: 400 });
+        }
+        const anyPaid = hasCollectedFunds || billRows.some((bill) => ['paid', 'partially_refunded', 'refunded'].includes(bill.payment_status));
+        if (anyPaid) {
+          throw Object.assign(new Error('Part of this bill is already paid. Use a refund instead.'), { statusCode: 409 });
+        }
+      }
+      const requiresOverride = voidTicket || cancelInProgress || cancelWithFunds || completeUnsettled;
 
       let approvedByUserId: string | undefined;
       if (requiresOverride) {
         if (!override_pin) {
           const message = completeUnsettled
             ? 'Manager PIN required to complete an unpaid order'
+            : voidTicket
+            ? 'Manager PIN required to void a ticket'
             : cancelWithFunds && !cancelInProgress
               ? 'Manager PIN required to cancel an order with collected payment'
               : 'Manager PIN required to cancel order in progress';
@@ -1329,7 +1349,7 @@ router.patch('/:id/status', orderWriteRateLimit, requirePermission('orders.statu
         orderId: req.params.id as string,
         actorUserId: authUser.userId,
         action: 'status_changed',
-        details: { from: currentOrder.status, to: status, ...(approvedByUserId && { approved_by: approvedByUserId }), ...(cancelWithFunds && { collected_funds: true }), ...(completeUnsettled && { unsettled_payment: true }) },
+        details: { from: currentOrder.status, to: status, ...(approvedByUserId && { approved_by: approvedByUserId }), ...(cancelWithFunds && { collected_funds: true }), ...(completeUnsettled && { unsettled_payment: true }), ...(voidTicket && { void_ticket: true, reason }) },
       });
 
       const updatedOrder = parseRowJson(db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id)) as any;
