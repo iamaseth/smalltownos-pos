@@ -416,7 +416,8 @@ export function buildOrderDetail(orderId: number): OrderDetail {
       const what = h.product_name ? ` ${h.product_name}` : '';
       const why = d.reason ? ` (${REASON_LABELS[d.reason] ?? d.reason})` : '';
       const ok = h.approver && d.approval_channel !== 'allowance' ? ` · ok ${h.approver}${d.approval_channel ? ` by ${viaLabel[d.approval_channel] ?? d.approval_channel}` : ''}` : d.approval_channel === 'allowance' ? ' · nightly allowance' : '';
-      return { at: h.created_at, text: `${h.action.replace(/[_.]/g, ' ')}${what}${why}${h.name ? ` · ${h.name}` : ''}${ok}` };
+      const action = h.action === 'status_changed' && (d as Record<string, unknown>).void_ticket === true ? 'whole ticket voided' : h.action.replace(/[_.]/g, ' ');
+      return { at: h.created_at, text: `${action}${what}${why}${h.name ? ` · ${h.name}` : ''}${ok}` };
     })];
   if (isPaid(o) && o.paid_at && !history.some((h) => /paid|payment/i.test(h.text))) history.push({ at: o.paid_at, text: 'paid' });
   return {

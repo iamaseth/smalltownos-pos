@@ -1774,6 +1774,13 @@ export default function POSPage() {
           onPrintBill={(order, bill) => (bill ? printSplitBill(bill.id) : printCustomerBill(order.id))}
           tables={tables}
           onTablesChanged={() => { void refreshTables(); }}
+          onOrderVoided={(voided) => {
+            // The ticket is gone: stop adding to it, and empty the cart if nothing new was rung up.
+            if (pendingOrder && String(pendingOrder.id) === String(voided.id)) {
+              setPendingOrder(null);
+              if (cart.items.length === 0) cart.clearCart();
+            }
+          }}
         />
       )}
 
