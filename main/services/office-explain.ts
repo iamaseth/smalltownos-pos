@@ -34,6 +34,7 @@ export const REASONS: Record<ProblemKind, { code: string; label: string }[]> = {
   bank: [
     { code: 'tip', label: 'Tip' },
     { code: 'owner_money', label: 'Owner or partner money' },
+    { code: 'own_transfer', label: 'Moved from our other account' },
     { code: 'envelope_cash', label: 'Envelope cash sent by phone' },
     { code: 'card_payout', label: 'Card payout' },
     { code: 'other_day', label: 'Payment for another day' },
