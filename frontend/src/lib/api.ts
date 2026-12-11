@@ -110,7 +110,8 @@ api.interceptors.response.use(
       if (!window.location.pathname.includes('/auth/login') && !authRedirectInProgress) {
         authRedirectInProgress = true;
         localStorage.removeItem('tenant');
-        window.location.href = isPhoneLinked() ? '/phone/' : '/auth/login';
+        // Office comes back to Office after the login, not to the POS.
+        window.location.href = isPhoneLinked() ? '/phone/' : window.location.pathname.startsWith('/office') ? '/auth/login?next=/office' : '/auth/login';
       }
     }
     // BackStreet: server failures (5xx) are reported to Sentry when it is on; the page still shows its own message.
