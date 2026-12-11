@@ -149,7 +149,8 @@ const movementTypeIcons: Record<string, typeof ArrowUpCircle> = {
 };
 
 interface ImportPreview {
-  to_create: { row: number; name: string; name_km: string | null; base_unit: SupplyUnit; pack_size: number | null; pack_label: string | null; pack_price: number | null; unit_cost: number | null }[];
+  to_update?: { row: number; supply_id: string; name: string; name_km: string | null; category: string | null; old_name: string; old_name_km: string | null; old_category: string | null }[];
+  to_create: { row: number; name: string; name_km: string | null; category?: string | null; base_unit: SupplyUnit; pack_size: number | null; pack_label: string | null; pack_price: number | null; unit_cost: number | null }[];
   already_exist: string[];
   existing?: { row: number; name: string; supply_name: string; matched_by: 'id' | 'name' | 'name_km' | 'file' }[];
   possible_duplicates?: { row: number; name: string; name_km: string | null; matches: { supply_id: string | null; name: string; reason: 'same_khmer_name' | 'similar_name' }[] }[];
@@ -642,7 +643,7 @@ export default function InventoryPage() {
     dry_run: dryRun,
     approved_rows: approvedRows,
   });
-  const importCount = (importPreview?.to_create.length ?? 0) + approvedRows.length;
+  const importCount = (importPreview?.to_create.length ?? 0) + (importPreview?.to_update?.length ?? 0) + approvedRows.length;
 
   const handleImportFile = async (file: File | undefined) => {
     if (!file) return;
@@ -669,7 +670,7 @@ export default function InventoryPage() {
     setImporting(true);
     try {
       const { data } = await api.post('/supplies/import', importPayload(importRows, false));
-      toast.success(t('importDone', { count: data.to_create.length }));
+      toast.success(t('importDone', { count: data.to_create.length + (data.to_update?.length ?? 0) }));
       setApprovedRows([]);
       setShowImport(false);
       refresh();
@@ -1128,6 +1129,26 @@ export default function InventoryPage() {
               {importPreview && (
                 <div className="space-y-3 text-sm">
                   <p className="font-medium">{t('importNew', { count: importPreview.to_create.length })}</p>
+                  {(importPreview.to_update?.length ?? 0) > 0 && (
+                    <div className="space-y-1">
+                      <p className="font-medium text-blue-600">{t('importUpdate', { count: importPreview.to_update?.length ?? 0 })}</p>
+                      <ul className="max-h-56 overflow-y-auto border rounded-lg divide-y">
+                        {importPreview.to_update?.map((item) => (
+                          <li key={`u-${item.row}`} className="px-3 py-1.5">
+                            {item.old_name !== item.name
+                              ? <span><span className="text-muted-foreground line-through">{item.old_name}</span> → <span className="font-medium">{item.name}</span></span>
+                              : <span className="font-medium">{item.name}</span>}
+                            {item.old_name_km !== item.name_km && (
+                              <span className="block" lang="km">
+                                {item.old_name_km && <span className="text-muted-foreground line-through">{item.old_name_km}</span>}{item.old_name_km ? ' → ' : ''}{item.name_km}
+                              </span>
+                            )}
+                            {item.old_category !== item.category && item.category && <span className="block text-muted-foreground">{item.category}</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   {importPreview.errors.length > 0 && (
                     <div className="text-red-600 space-y-0.5">
                       <p className="font-medium">{t('importErrors', { count: importPreview.errors.length })}</p>
@@ -1177,6 +1198,7 @@ export default function InventoryPage() {
                         <span className="truncate">
                           {item.name}
                           {item.name_km && <span lang="km" className="text-muted-foreground"> · {item.name_km}</span>}
+                          {item.category && <span className="text-muted-foreground"> · {item.category}</span>}
                         </span>
                         <span className="text-muted-foreground whitespace-nowrap">
                           {item.pack_size ? `${fmtNum(item.pack_size)} ${item.base_unit}` : item.base_unit}

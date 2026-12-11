@@ -551,6 +551,7 @@
     "importHelp": "Elige un archivo CSV con las columnas: name, name_km, base_unit, pack_size, pack_label, pack_price. name_km (nombre en jemer) es opcional, así que los archivos antiguos de cinco columnas siguen funcionando. pack_price es el precio del paquete completo; el costo por unidad se calcula a partir de él. El stock no se importa y los ingredientes que ya están en tu lista nunca se cambian.",
     "importVendor": "Proveedor para todos los artículos (opcional)",
     "importNew": "{count} ingredientes nuevos",
+    "importUpdate": "{count} ingredients will be updated (name, Khmer or category)",
     "importSkipped": "{count} ya están en tu lista (omitidos)",
     "importErrors": "{count} filas tienen problemas",
     "importConfirm": "Importar {count} ingredientes",

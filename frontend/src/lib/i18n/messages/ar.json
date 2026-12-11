@@ -551,6 +551,7 @@
     "importHelp": "اختر ملف CSV يحتوي على الأعمدة: name, name_km, base_unit, pack_size, pack_label, pack_price. العمود name_km (الاسم بالخميرية) اختياري، لذا تظل الملفات القديمة ذات الأعمدة الخمسة صالحة. pack_price هو سعر العبوة كاملة، وتُحسب منه تكلفة الوحدة. لا يتم استيراد المخزون، ولا تُغيَّر المكونات الموجودة في قائمتك أبدًا.",
     "importVendor": "المورد لجميع العناصر (اختياري)",
     "importNew": "{count} مكونات جديدة",
+    "importUpdate": "{count} ingredients will be updated (name, Khmer or category)",
     "importSkipped": "{count} موجودة بالفعل في قائمتك (تم تخطيها)",
     "importErrors": "{count} صفوف بها مشاكل",
     "importConfirm": "استيراد {count} مكونات",

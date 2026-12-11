@@ -551,6 +551,7 @@
     "importHelp": "Pilih file CSV dengan kolom: name, name_km, base_unit, pack_size, pack_label, pack_price. name_km (nama Khmer) opsional, jadi file lama dengan lima kolom tetap berfungsi. pack_price adalah harga satu kemasan penuh; biaya per unit dihitung darinya. Stok tidak diimpor dan bahan yang sudah ada di daftar tidak pernah diubah.",
     "importVendor": "Pemasok untuk semua item (opsional)",
     "importNew": "{count} bahan baru",
+    "importUpdate": "{count} ingredients will be updated (name, Khmer or category)",
     "importSkipped": "{count} sudah ada di daftar Anda (dilewati)",
     "importErrors": "{count} baris bermasalah",
     "importConfirm": "Impor {count} bahan",

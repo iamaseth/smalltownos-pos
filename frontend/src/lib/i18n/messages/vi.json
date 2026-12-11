@@ -551,6 +551,7 @@
     "importHelp": "Chọn tệp CSV có các cột: name, name_km, base_unit, pack_size, pack_label, pack_price. name_km (tên tiếng Khmer) là tùy chọn, nên tệp cũ năm cột vẫn dùng được. pack_price là giá của cả gói; chi phí mỗi đơn vị được tính từ đó. Tồn kho không được nhập và nguyên liệu đã có trong danh sách sẽ không bao giờ bị thay đổi.",
     "importVendor": "Nhà cung cấp cho mọi mặt hàng (không bắt buộc)",
     "importNew": "{count} nguyên liệu mới",
+    "importUpdate": "{count} ingredients will be updated (name, Khmer or category)",
     "importSkipped": "{count} đã có trong danh sách (bỏ qua)",
     "importErrors": "{count} dòng có vấn đề",
     "importConfirm": "Nhập {count} nguyên liệu",

@@ -551,6 +551,7 @@
     "importHelp": "Выберите CSV-файл со столбцами: name, name_km, base_unit, pack_size, pack_label, pack_price. name_km (название на кхмерском) необязательно, поэтому старые файлы из пяти столбцов тоже работают. pack_price — цена всей упаковки; стоимость единицы рассчитывается из неё. Остатки не импортируются, а уже существующие ингредиенты никогда не изменяются.",
     "importVendor": "Поставщик для всех позиций (необязательно)",
     "importNew": "Новых ингредиентов: {count}",
+    "importUpdate": "{count} ingredients will be updated (name, Khmer or category)",
     "importSkipped": "Уже в списке: {count} (пропущено)",
     "importErrors": "Строк с ошибками: {count}",
     "importConfirm": "Импортировать ингредиенты: {count}",

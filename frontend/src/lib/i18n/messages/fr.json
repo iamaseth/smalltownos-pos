@@ -551,6 +551,7 @@
     "importHelp": "Choisissez un fichier CSV avec les colonnes : name, name_km, base_unit, pack_size, pack_label, pack_price. name_km (nom khmer) est facultatif, les anciens fichiers à cinq colonnes fonctionnent donc toujours. pack_price est le prix du paquet entier ; le coût unitaire en est déduit. Le stock n’est pas importé et les ingrédients déjà présents ne sont jamais modifiés.",
     "importVendor": "Fournisseur pour tous les articles (facultatif)",
     "importNew": "{count} nouveaux ingrédients",
+    "importUpdate": "{count} ingredients will be updated (name, Khmer or category)",
     "importSkipped": "{count} déjà dans votre liste (ignorés)",
     "importErrors": "{count} lignes posent problème",
     "importConfirm": "Importer {count} ingrédients",

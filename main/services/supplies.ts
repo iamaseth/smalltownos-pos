@@ -823,13 +823,19 @@ export interface ImportSupplyRow {
   vendorSku?: unknown;
   vendorItemName?: unknown;
   vendorNotes?: unknown;
+  /** Ingredient category, for example Vegetables or Herbs. */
+  category?: unknown;
+  /** Current name of an ingredient to rename to `name`. */
+  oldName?: unknown;
 }
 
 export interface ImportSuppliesResult {
   dry_run: boolean;
   vendor_id: string | null;
   vendor_created: boolean;
-  to_create: Array<{ row: number; name: string; name_km: string | null; base_unit: SupplyUnit; pack_size: number | null; pack_label: string | null; pack_price: number | null; unit_cost: number | null; pour_size: number | null; par_level: number | null; order_up_to: number | null; group_name: string | null; vendor_sku: string | null; vendor_item_name: string | null; vendor_notes: string | null }>;
+  /** Ingredients already in the list whose name, Khmer name or category the file changes. */
+  to_update: Array<{ row: number; supply_id: string; name: string; name_km: string | null; category: string | null; old_name: string; old_name_km: string | null; old_category: string | null }>;
+  to_create: Array<{ row: number; name: string; name_km: string | null; category: string | null; base_unit: SupplyUnit; pack_size: number | null; pack_label: string | null; pack_price: number | null; unit_cost: number | null; pour_size: number | null; par_level: number | null; order_up_to: number | null; group_name: string | null; vendor_sku: string | null; vendor_item_name: string | null; vendor_notes: string | null }>;
   already_exist: string[];
   existing: Array<{ row: number; name: string; supply_id: string; supply_name: string; matched_by: 'id' | 'name' | 'name_km' | 'file' }>;
   possible_duplicates: Array<{ row: number; name: string; name_km: string | null; approved: boolean; matches: Array<{ supply_id: string | null; name: string; reason: 'same_khmer_name' | 'similar_name' }> }>;
@@ -992,7 +998,7 @@ export function importSupplies(
   if (vendorName.length > 200) throw new SupplyServiceError(400, 'vendor name is too long');
   const approvedRows = new Set((input.approvedRows ?? []).map(Number).filter(Number.isInteger));
 
-  const existingSupplies = db.prepare('SELECT id, name, name_km FROM supplies WHERE deleted_at IS NULL').all() as Array<{ id: string; name: string; name_km: string | null }>;
+  const existingSupplies = db.prepare('SELECT id, name, name_km, category FROM supplies WHERE deleted_at IS NULL').all() as Array<{ id: string; name: string; name_km: string | null; category: string | null }>;
   const byId = new Map(existingSupplies.map((row) => [row.id, row]));
   const byName = new Map(existingSupplies.map((row) => [importNameKey(row.name), row]));
   const byKhmer = new Map(existingSupplies.filter((row) => row.name_km).map((row) => [importNameKey(row.name_km as string), row]));
@@ -1006,6 +1012,7 @@ export function importSupplies(
     dry_run: input.dryRun,
     vendor_id: null,
     vendor_created: false,
+    to_update: [],
     to_create: [],
     already_exist: [],
     existing: [],
@@ -1021,6 +1028,8 @@ export function importSupplies(
       if (!name) throw new SupplyServiceError(400, 'name is required');
       if (name.length > 200) throw new SupplyServiceError(400, 'name is too long');
       const nameKm = normalizeKhmerName(row.nameKm);
+      const category = String(row.category ?? '').normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 80) || null;
+      const oldName = String(row.oldName ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
       const suppliedId = String(row.id ?? '').trim();
       const baseUnit = parseImportUnit(row.baseUnit, 'base_unit');
       const sizeText = row.packSize === undefined || row.packSize === null ? '' : String(row.packSize).trim();
@@ -1058,6 +1067,25 @@ export function importSupplies(
         result.already_exist.push(name);
         result.existing.push({ row: rowNumber, name, supply_id: match.id, supply_name: match.name, matched_by: matchedBy });
       };
+      // BackStreet: a row naming an ingredient already in the list (by old_name, or by the same name)
+      // updates its name, Khmer name and category instead of being skipped. Shown in the preview first.
+      const target = oldName ? byName.get(importNameKey(oldName)) : (!suppliedId ? byName.get(importNameKey(name)) : undefined);
+      if (oldName && !target) throw new SupplyServiceError(400, `no ingredient named ${oldName}`);
+      if (target) {
+        const taken = byName.get(importNameKey(name));
+        if (taken && taken.id !== target.id) throw new SupplyServiceError(400, `${name} is already another ingredient`);
+        const updateKey = `id:${target.id}`;
+        if (seenNames.has(updateKey)) throw new SupplyServiceError(400, `${target.name} is changed twice in this file (row ${seenNames.get(updateKey)})`);
+        seenNames.set(updateKey, rowNumber);
+        if (!seenNames.has(importNameKey(name))) seenNames.set(importNameKey(name), rowNumber);
+        const next = { name, name_km: nameKm ?? target.name_km, category: category ?? target.category };
+        if (next.name !== target.name || next.name_km !== target.name_km || next.category !== target.category) {
+          result.to_update.push({ row: rowNumber, supply_id: target.id, ...next, old_name: target.name, old_name_km: target.name_km, old_category: target.category });
+        } else {
+          markExisting(target, 'name');
+        }
+        return;
+      }
       if (suppliedId) {
         const match = byId.get(suppliedId);
         if (!match) throw new SupplyServiceError(400, `no ingredient with id ${suppliedId}`);
@@ -1097,7 +1125,7 @@ export function importSupplies(
         result.possible_duplicates.push({ row: rowNumber, name, name_km: nameKm, approved, matches: matches.slice(0, 5) });
         if (!approved) return;
       }
-      result.to_create.push({ row: rowNumber, name, name_km: nameKm, base_unit: baseUnit, pack_size: packSize, pack_label: packLabel, pack_price: packPrice, unit_cost: unitCost, pour_size: pourSize, par_level: parLevel, order_up_to: orderUpTo, group_name: groupName, vendor_sku: vendorSku, vendor_item_name: vendorItemName, vendor_notes: vendorNotes });
+      result.to_create.push({ row: rowNumber, name, name_km: nameKm, category, base_unit: baseUnit, pack_size: packSize, pack_label: packLabel, pack_price: packPrice, unit_cost: unitCost, pour_size: pourSize, par_level: parLevel, order_up_to: orderUpTo, group_name: groupName, vendor_sku: vendorSku, vendor_item_name: vendorItemName, vendor_notes: vendorNotes });
       if (groupName) groupUnits.set(groupName.toLowerCase(), baseUnit);
     } catch (error: unknown) {
       result.errors.push({ row: rowNumber, name, error: error instanceof Error ? error.message : 'invalid row' });
@@ -1121,6 +1149,11 @@ export function importSupplies(
       }
     }
     result.vendor_id = vendorId;
+    const stamp = now();
+    for (const item of result.to_update) {
+      db.prepare('UPDATE supplies SET name = ?, name_km = ?, category = ?, updated_at = ? WHERE id = ?')
+        .run(item.name, item.name_km, item.category, stamp, item.supply_id);
+    }
     for (const item of result.to_create) {
       const created = createSupply(db, {
         name: item.name,
@@ -1140,6 +1173,7 @@ export function importSupplies(
         db.prepare('UPDATE supply_vendors SET vendor_sku = ?, vendor_item_name = ?, notes = ?, updated_at = ? WHERE supply_id = ? AND vendor_id = ?')
           .run(item.vendor_sku, item.vendor_item_name, item.vendor_notes, now(), created.id, vendorId);
       }
+      if (item.category) db.prepare('UPDATE supplies SET category = ? WHERE id = ?').run(item.category, created.id);
     }
   });
   return result;

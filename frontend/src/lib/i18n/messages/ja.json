@@ -551,6 +551,7 @@
     "importHelp": "次の列を含むCSVファイルを選んでください: name, name_km, base_unit, pack_size, pack_label, pack_price。name_km（クメール語名）は任意なので、以前の5列のファイルもそのまま使えます。pack_priceはパック全体の価格で、単位あたりの原価はここから計算されます。在庫は取り込まれず、既存の材料が変更されることはありません。",
     "importVendor": "全品目の仕入先（任意）",
     "importNew": "新しい材料 {count} 件",
+    "importUpdate": "{count} ingredients will be updated (name, Khmer or category)",
     "importSkipped": "{count} 件は既にリストにあります（スキップ）",
     "importErrors": "{count} 行に問題があります",
     "importConfirm": "{count} 件の材料をインポート",
