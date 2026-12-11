@@ -1,6 +1,8 @@
 import express, { Express, Request, Response, NextFunction } from 'express';
 import { isDepositAppPath } from './routes/deposit-app';
 import { isPurchasingAppPath } from './routes/purchasing-app';
+import { isPayablesAppPath } from './routes/payables-app';
+import { payablesPhoneProblem } from './services/payables-phone';
 import { purchasingPhoneProblem } from './services/purchasing-phone';
 import cors from 'cors';
 import { WebSocketServer } from 'ws';
@@ -82,6 +84,8 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
   if (isDepositAppPath(req.method, req.path)) { next(); return; }
   // BackStreet Purchasing phones: approve / PIN steps only; the PIN session they give is checked below.
   if (isPurchasingAppPath(req.method, req.path)) { next(); return; }
+  // BackStreet Riverside Payables phones: approve / PIN steps only; the PIN session they give is checked below.
+  if (isPayablesAppPath(req.method, req.path)) { next(); return; }
   // BackStreet Register iPad: a device token, not a staff login. routes/mini.ts checks it on every request.
   if (req.path === '/api/mini' || req.path.startsWith('/api/mini/')) { next(); return; }
   // BackStreet: the laptop's daily backup fetch carries its own key (see backup-pull.ts).
@@ -126,7 +130,15 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     // network so phones next to it are recognised.
     // BackStreet Purchasing phone: only /api/purchasing, and only while the phone is still approved
     // and the person still has Purchasing. Never counted as the till (it can be anywhere).
-    if (decoded.purchasingPhone) {
+    // BackStreet Riverside Payables phone: only /api/payees, while the phone is still approved for this
+    // person and they still have "payables · manage". Never the till, never Office or settings.
+    if (decoded.payablesPhone) {
+      const problem = payablesPhoneProblem(decoded.payablesPhone, decoded.userId, req.method, req.path);
+      if (problem) {
+        res.status(problem.statusCode).json({ error: problem.message, code: problem.code });
+        return;
+      }
+    } else if (decoded.purchasingPhone) {
       const problem = purchasingPhoneProblem(decoded.purchasingPhone, decoded.userId, req.method, req.path);
       if (problem) {
         res.status(problem.statusCode).json({ error: problem.message, code: problem.code });
