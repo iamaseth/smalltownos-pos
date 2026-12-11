@@ -58,6 +58,8 @@ export interface OfficeTicket {
 export interface OfficeShift {
   sessionId: number | null;
   cashier: string;
+  /** Day or night shift, by when it opened (same rule as the envelopes on the Deposits page). */
+  part: 'morning' | 'night' | null;
   opened: string | null; closed: string | null;   // local 'D MMM HH:MM'
   /** differenceUsd: dollars and riel together (what is missing or extra). dollarsOnlyUsd / differenceKhr: the split, for the note. */
   cash: { status: ShiftCash; expectedUsd: number | null; countedUsd: number | null; differenceUsd: number | null; dollarsOnlyUsd: number | null; differenceKhr: number | null; reviewed: boolean };
@@ -94,6 +96,21 @@ export interface OfficeDay {
     problems: number;
     /** Problems already explained. */
     explained: number;
+    /**
+     * Sold against what came in, for the day. Card is left out until the card company pays it.
+     * shortUsd < 0 is money missing. Explained lines are left out (cashUsd/qrUsd say what is left).
+     */
+    money: {
+      salesUsd: number;
+      cashUsd: number;          // drawer counts: + over, - short (shifts not explained)
+      qrUsd: number;            // QR money with no ticket, less QR tickets with no money (not explained)
+      rungAsCashUsd: number;    // + cash tickets the bank got by QR (their drawer is short by the same)
+      shortUsd: number;
+      state: 'balanced' | 'mixup' | 'short' | 'over';
+      cardWaitingUsd: number; cardWaiting: number;
+      cashNotCounted: number;   // shifts still open or closed without a count
+      qrNotUploaded: number;
+    };
   };
   /** Reasons the owner can pick, by kind of problem. */
   reasons: typeof REASONS;
@@ -263,6 +280,7 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
     shifts.push({
       sessionId: id,
       cashier: s?.opened_by_name || (id === null ? 'No shift' : `Shift #${id}`),
+      part: s?.opened_at ? (() => { const h = Number(localParts(s.opened_at, tz)?.hm.slice(0, 2)); return h >= 5 && h < 16 ? 'morning' as const : 'night' as const; })() : null,
       opened: localParts(s?.opened_at ?? null, tz)?.dayHm ?? null,
       closed: localParts(s?.closed_at ?? null, tz)?.dayHm ?? null,
       cash: {
@@ -357,6 +375,7 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
       },
       problems: open,
       explained: done,
+      money: dayMoney(shifts, all, bankOnly, rate),
     },
     reasons: REASONS,
     shifts,
@@ -368,6 +387,33 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
  * Explain one line that needs checking, and the lines linked to it if asked. Checked against the
  * day as it is now: the line must still need checking and not be explained already.
  */
+/** Sold against what came in (see OfficeDay.summary.money). */
+function dayMoney(shifts: OfficeShift[], all: OfficeTicket[], bankOnly: OfficeBankLine[], rate: number): OfficeDay['summary']['money'] {
+  const sales = round2(all.reduce((a, t) => a + t.amount, 0));
+  let cash = 0;
+  let rungAsCash = 0;
+  for (const sh of shifts) {
+    if (sh.cash.differenceUsd === null || sh.explanation) continue;
+    cash += sh.cash.differenceUsd;
+    rungAsCash += sh.tickets.filter((t) => t.method === 'cash' && t.status === 'bank_got_it').reduce((a, t) => a + t.amount, 0);
+  }
+  // QR money with no ticket counts too (a table paying two tickets at once, a tip). Transfers of $100 or more
+  // and explained lines (owner money, a known payer) are left out.
+  const noTicket = bankOnly.filter((l) => l.status === 'bank_only' && !l.explanation)
+    .reduce((a, l) => a + (l.currency === 'KHR' ? l.amount / rate : l.amount), 0);
+  const qr = noTicket - all.filter((t) => t.status === 'no_money' && !t.explanation).reduce((a, t) => a + t.amount, 0);
+  const short = round2(cash + qr + rungAsCash);
+  const off = Math.abs(cash) * 100 >= MATCH_CENTS || Math.abs(qr) * 100 >= MATCH_CENTS;
+  const state = Math.abs(short) * 100 < MATCH_CENTS ? (off ? 'mixup' : 'balanced') : short < 0 ? 'short' : 'over';
+  const waiting = all.filter((t) => t.method === 'card' && t.status === 'to_verify');
+  return {
+    salesUsd: sales, cashUsd: round2(cash), qrUsd: round2(qr), rungAsCashUsd: round2(rungAsCash), shortUsd: short, state,
+    cardWaitingUsd: round2(waiting.reduce((a, t) => a + t.amount, 0)), cardWaiting: waiting.length,
+    cashNotCounted: shifts.filter((sh) => sh.sessionId !== null && (sh.cash.status === 'open' || sh.cash.status === 'not_counted')).length,
+    qrNotUploaded: all.filter((t) => t.status === 'not_uploaded').length,
+  };
+}
+
 export function explainLine(
   input: { date: unknown; key: unknown; reason: unknown; note: unknown; withLinks: unknown },
   user: { id: string | null; name: string },
