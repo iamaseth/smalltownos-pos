@@ -209,6 +209,9 @@ async function main() {
 
   console.log('\nWeek');
   const wk = officeWeek('2026-12-05');
+  const wkDay = wk.days.find((x: any) => x.date === '2026-12-05');
+  assert(wkDay && wkDay.short === officeDay('2026-12-05').summary.money.shortUsd && wkDay.money === officeDay('2026-12-05').summary.money.state, 'the week shows each day\'s short/over, same as the day');
+  assert(wk.days.find((x: any) => x.date === '2026-12-01')?.money === 'none', 'a day with nothing has no short/over');
   assert(wk.start === '2026-11-30' && wk.end === '2026-12-06' && wk.days.length === 7, 'the week runs Monday 30 Nov to Sunday 6 Dec');
   const sat = wk.days.find((x: any) => x.date === '2026-12-05');
   assert(sat?.state === 'to_check' && sat.problems === 4 && sat.explained === 1, `Saturday shows 4 to check, 1 explained (got ${sat?.state} ${sat?.problems})`);
