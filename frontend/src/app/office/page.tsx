@@ -54,7 +54,7 @@ interface Day {
 }
 
 type WeekState = 'done' | 'to_check' | 'waiting' | 'empty' | 'future';
-interface WeekDay { date: string; sales: number; cash: number; card: number; qr: number; tickets: number; problems: number; explained: number; waiting: number; state: WeekState }
+interface WeekDay { date: string; sales: number; cash: number; card: number; qr: number; tickets: number; problems: number; explained: number; waiting: number; state: WeekState ; short: number; money: 'balanced' | 'mixup' | 'short' | 'over' | 'none' }
 interface Week { start: string; end: string; today: string; days: WeekDay[] }
 
 interface Envelope { sessionId: number; cashier: string; date: string; part?: 'morning' | 'night'; closedAt: string | null; usdCents: number; khrRiel: number }
@@ -335,7 +335,7 @@ const COPY = {
   weekLabel: (a: string, b: string) => `${a} – ${b}`,
   prevWeek: 'Previous week',
   nextWeek: 'Next week',
-  wk: { day: 'Day', sales: 'Sales', cash: 'Cash', card: 'Card', qr: 'QR', state: 'Check' },
+  wk: { day: 'Day', sales: 'Sales', cash: 'Cash', card: 'Card', qr: 'QR', short: 'Short / over', ok: 'OK', mixup: 'Mix-up, OK', state: 'Check' },
   weekTotal: 'Week',
   stDone: (n: number) => (n ? `✓ Done · ${n} explained` : '✓ Done'),
   stToCheck: (n: number) => `${n} to check`,
@@ -692,12 +692,19 @@ function WeekTable({ week, onPick }: { week: Week; onPick: (d: string) => void }
     if (d.state === 'empty') return <span className="text-sm text-neutral-500">{COPY.stEmpty}</span>;
     return null;
   };
-  const cols = 'grid grid-cols-[1fr_auto_auto] items-center gap-x-4 px-3 sm:grid-cols-[9rem_6rem_6rem_6rem_6rem_1fr]';
+  const shortTotal = week.days.reduce((a, d) => a + (d.money === 'none' ? 0 : d.short), 0);
+  const shortCell = (n: number, state: WeekDay['money']) => {
+    if (state === 'none') return <span />;
+    const near = Math.abs(n) < 0.5;
+    const cls = near ? 'text-emerald-700' : n < 0 ? 'font-bold text-red-700' : 'font-semibold text-amber-700';
+    return <span className={`hidden text-right tabular-nums sm:block ${cls}`}>{near ? (state === 'mixup' ? COPY.wk.mixup : COPY.wk.ok) : n < 0 ? `−${usd(-n)}` : `+${usd(n)}`}</span>;
+  };
+  const cols = 'grid grid-cols-[1fr_auto_auto] items-center gap-x-4 px-3 sm:grid-cols-[9rem_6rem_6rem_6rem_6rem_6rem_1fr]';
   return (
     <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
       <div className={`${cols} hidden bg-neutral-50 py-1.5 text-xs font-semibold text-neutral-600 sm:grid`}>
         <span>{COPY.wk.day}</span><span className="text-right">{COPY.wk.sales}</span><span className="text-right">{COPY.wk.cash}</span>
-        <span className="text-right">{COPY.wk.card}</span><span className="text-right">{COPY.wk.qr}</span><span>{COPY.wk.state}</span>
+        <span className="text-right">{COPY.wk.card}</span><span className="text-right">{COPY.wk.qr}</span><span className="text-right">{COPY.wk.short}</span><span>{COPY.wk.state}</span>
       </div>
       <ul className="divide-y divide-neutral-100">
         {week.days.map((d) => (
@@ -709,6 +716,7 @@ function WeekTable({ week, onPick }: { week: Week; onPick: (d: string) => void }
               <span className="hidden text-right tabular-nums text-neutral-700 sm:block">{d.state === 'future' ? '' : usd(d.cash)}</span>
               <span className="hidden text-right tabular-nums text-neutral-700 sm:block">{d.state === 'future' ? '' : usd(d.card)}</span>
               <span className="hidden text-right tabular-nums text-neutral-700 sm:block">{d.state === 'future' ? '' : usd(d.qr)}</span>
+              {d.state === 'future' ? <span className="hidden sm:block" /> : shortCell(d.short, d.money)}
               <span className="col-span-3 sm:col-span-1">{chip(d)}</span>
             </button>
           </li>
@@ -719,6 +727,7 @@ function WeekTable({ week, onPick }: { week: Week; onPick: (d: string) => void }
           <span className="hidden text-right tabular-nums sm:block">{usd(total('cash'))}</span>
           <span className="hidden text-right tabular-nums sm:block">{usd(total('card'))}</span>
           <span className="hidden text-right tabular-nums sm:block">{usd(total('qr'))}</span>
+          {shortCell(Math.round(shortTotal * 100) / 100, 'short')}
           <span />
         </li>
       </ul>

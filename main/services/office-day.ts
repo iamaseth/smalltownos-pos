@@ -10,7 +10,7 @@
  */
 import { dayBoundsInTimezone, getDatabase, localDateInTimezone, parseDbTimestamp, tenantBusinessDayStartTime } from '../db';
 import { tenantTimezone } from '../routes/cash-closures';
-import { BankCheckError, bankCheck, type BankCheckRow } from './bank-check';
+import { BankCheckError, bankCheck, exchangeRate, type BankCheckRow } from './bank-check';
 import { depositsBySession, depositsStart } from './office-deposits';
 import { paidOutDays } from './office-card';
 import { payersForDeposits } from './office-payers';
@@ -354,7 +354,7 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
   const all = shifts.flatMap((s) => s.tickets);
   const qr = all.filter((t) => t.method === 'qr');
   const counted = shifts.filter((s) => s.cash.countedUsd !== null);
-  const rate = 4100;
+  const rate = exchangeRate(db);
   return {
     date,
     bankCoverage: { first: localParts(bank.first, tz)?.dayHm ?? null, last: localParts(bank.last, tz)?.dayHm ?? null, messages: bank.messages },
@@ -468,6 +468,9 @@ export interface OfficeWeekDay {
   /** Lines still waiting on something outside Office: card payouts, bank messages not uploaded, an open shift. */
   waiting: number;
   state: WeekDayState;
+  /** Sold against what came in (as summary.money.shortUsd): < 0 missing, > 0 extra. */
+  short: number;
+  money: 'balanced' | 'mixup' | 'short' | 'over' | 'none';
 }
 
 export interface OfficeWeek { start: string; end: string; today: string; days: OfficeWeekDay[] }
@@ -488,7 +491,7 @@ export function officeWeek(date: string, db: Db = getDatabase()): OfficeWeek {
   for (let i = 0; i < 7; i++) {
     const d = addDays(start, i);
     if (d > today) {
-      days.push({ date: d, sales: 0, cash: 0, card: 0, qr: 0, tickets: 0, problems: 0, explained: 0, waiting: 0, state: 'future' });
+      days.push({ date: d, sales: 0, cash: 0, card: 0, qr: 0, tickets: 0, problems: 0, explained: 0, waiting: 0, state: 'future', short: 0, money: 'none' });
       continue;
     }
     const day = officeDay(d, db);
@@ -501,7 +504,7 @@ export function officeWeek(date: string, db: Db = getDatabase()): OfficeWeek {
       : s.problems > 0 ? 'to_check'
       : waiting > 0 ? 'waiting'
       : 'done';
-    days.push({ date: d, sales, cash, card: s.card.total, qr: s.qr.total, tickets: s.tickets.all, problems: s.problems, explained: s.explained, waiting, state });
+    days.push({ date: d, sales, cash, card: s.card.total, qr: s.qr.total, tickets: s.tickets.all, problems: s.problems, explained: s.explained, waiting, state, short: s.money.shortUsd, money: state === 'empty' ? 'none' : s.money.state });
   }
   return { start, end: addDays(start, 6), today, days };
 }
