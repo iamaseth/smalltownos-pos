@@ -123,7 +123,14 @@ export function hello(token: unknown, userAgent: string, db: Db = getDatabase())
     .get(`-${PENDING_HOURS} hours`) as { n: number }).n;
   if (waiting >= PENDING_LIMIT) throw new OwnerDeviceError(429, 'too_many_waiting', 'Too many computers are waiting. Ask the owner to clear the list.');
   const fresh = crypto.randomBytes(32).toString('hex');
-  db.prepare('INSERT INTO owner_devices (token_hash, user_agent) VALUES (?, ?)').run(hashOf(fresh), String(userAgent || '').slice(0, 200));
+  const id = Number(db.prepare('INSERT INTO owner_devices (token_hash, user_agent) VALUES (?, ?)').run(hashOf(fresh), String(userAgent || '').slice(0, 200)).lastInsertRowid);
+  // Tell the owner on Telegram (Approve / Refuse buttons). Never blocks or fails the request.
+  if (approvalOn(db)) {
+    try {
+      const telegram = require('./telegram') as typeof import('./telegram');
+      void telegram.sendOwnerDeviceRequest(id, describeAgent(String(userAgent || '')), db).catch(() => undefined);
+    } catch { /* Telegram not available: approve in Office */ }
+  }
   return { token: fresh, state: 'pending', approvalOn: approvalOn(db) };
 }
 
@@ -247,4 +254,29 @@ export function recover(token: unknown, code: unknown, db: Db = getDatabase()): 
     db.prepare(`UPDATE owner_recovery_codes SET used_at = datetime('now'), used_by_device = ? WHERE id = ?`).run(device.id, row.id);
     db.prepare(`UPDATE owner_devices SET approved_at = COALESCE(approved_at, datetime('now')), label = CASE WHEN label = '' THEN 'Recovered with a code' ELSE label END WHERE id = ?`).run(device.id);
   })();
+}
+
+/** "Chrome on Windows", enough to recognise a computer in a Telegram message. */
+export function describeAgent(ua: string): string {
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'A browser';
+  const os = /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iPhone/iPad' : /Mac OS X/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '';
+  return os ? `${browser} on ${os}` : browser;
+}
+
+/**
+ * Approve or refuse from the owner's Telegram button. Only a computer still waiting can be
+ * decided this way (not one already approved, refused, removed or older than a day).
+ */
+export function decideFromTelegram(id: number, approveIt: boolean, db: Db = getDatabase()): { ok: boolean; reason?: string } {
+  if (!approvalOn(db)) return { ok: false, reason: 'approval is off' };
+  ensureTable(db);
+  const r = db.prepare('SELECT * FROM owner_devices WHERE id = ?').get(id) as Row | undefined;
+  if (!r || r.removed_at) return { ok: false, reason: 'gone' };
+  if (r.approved_at) return { ok: false, reason: 'already approved' };
+  if (r.refused_at) return { ok: false, reason: 'already refused' };
+  const age = Date.now() - new Date(`${r.created_at.replace(' ', 'T')}Z`).getTime();
+  if (age > PENDING_HOURS * 3600_000) return { ok: false, reason: 'too old: ask again from that computer' };
+  if (approveIt) db.prepare(`UPDATE owner_devices SET approved_at = datetime('now'), label = CASE WHEN label = '' THEN 'Approved on Telegram' ELSE label END WHERE id = ?`).run(id);
+  else db.prepare(`UPDATE owner_devices SET refused_at = datetime('now') WHERE id = ?`).run(id);
+  return { ok: true };
 }
