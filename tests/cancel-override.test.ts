@@ -42,7 +42,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { initDatabase, getDatabase, closeDatabase, now } = require('../main/db');
 const { getJWTSecret } = require('../main/routes/auth');
-const { orderRoutes } = require('../main/routes/orders');
+const { orderRoutes, resetPinRateLimitForTests } = require('../main/routes/orders');
 
 // ── Test Helpers ──────────────────────────────────────────────────────────────
 
@@ -345,6 +345,53 @@ async function main() {
         body: JSON.stringify({ status: 'invalid_status' }),
       });
       assertEqual(res.status, 400, 'returns 400 for invalid status');
+    }
+
+    // ── Void ticket (BackStreet): always a manager PIN, a set reason, unpaid only ──
+    console.log('\n9. Void ticket on a pending order');
+    {
+      const db = getDatabase();
+      const ins = db.prepare(`INSERT INTO orders (order_number, table_id, type, status, subtotal, total, created_at, updated_at) VALUES (?, NULL, 'dine_in', 'pending', 100, 100, ?, ?)`);
+      ins.run('ORD-TEST-005', now(), now());
+      ins.run('ORD-TEST-006', now(), now());
+      const v = (db.prepare("SELECT id FROM orders WHERE order_number = 'ORD-TEST-005'").get() as any).id;
+      const paid = (db.prepare("SELECT id FROM orders WHERE order_number = 'ORD-TEST-006'").get() as any).id;
+      const item = db.prepare(`INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity, subtotal, tax_amount, total, status, created_at, updated_at) VALUES (?, 'prod-test', 'Test Item', 100, 1, 100, 0, 100, 'pending', ?, ?)`);
+      item.run(v, now(), now());
+      item.run(paid, now(), now());
+      db.prepare(`INSERT INTO bills (bill_number, order_id, subtotal, total, paid_amount, balance, payment_status, created_at, updated_at) VALUES ('INV-TEST-006', ?, 100, 100, 40, 60, 'partial', ?, ?)`).run(paid, now(), now());
+      const patch = (id: number, body: Record<string, unknown>) => request(baseUrl, `/api/orders/${id}/status`, {
+        method: 'PATCH', headers: { Authorization: authHeader }, body: JSON.stringify({ status: 'cancelled', ...body }),
+      });
+
+      resetPinRateLimitForTests();
+      const noPin = await patch(v, { void_ticket: true, reason: 'Customer left' });
+      assertEqual(noPin.status, 400, 'void ticket on a pending order still needs a PIN');
+      assert(String(noPin.data.error).includes('Manager PIN'), 'error asks for the manager PIN');
+
+      const badReason = await patch(v, { void_ticket: true, reason: 'because', override_pin: MANAGER_PIN });
+      assertEqual(badReason.status, 400, 'a reason outside the list is refused');
+
+      const wrongPin = await patch(v, { void_ticket: true, reason: 'Customer left', override_pin: WRONG_PIN });
+      assertEqual(wrongPin.status, 403, 'a wrong PIN is refused');
+      assertEqual((db.prepare('SELECT status FROM orders WHERE id = ?').get(v) as any).status, 'pending', 'nothing changes after refusals');
+
+      const partPaid = await patch(paid, { void_ticket: true, reason: 'Customer left', override_pin: MANAGER_PIN });
+      assertEqual(partPaid.status, 409, 'a part-paid ticket cannot be voided');
+      assert(String(partPaid.data.error).includes('refund'), 'error points to a refund');
+
+      resetPinRateLimitForTests();
+      const ok = await patch(v, { void_ticket: true, reason: 'Rung in twice', override_pin: MANAGER_PIN });
+      assertEqual(ok.status, 200, 'void ticket works with reason and PIN');
+      const row = db.prepare('SELECT status, cancellation_reason FROM orders WHERE id = ?').get(v) as any;
+      assertEqual(row.status, 'cancelled', 'ticket is cancelled');
+      assertEqual(row.cancellation_reason, 'Rung in twice', 'reason saved on the ticket');
+      const audit = db.prepare("SELECT details_json FROM order_audit_log WHERE order_id = ? AND action = 'status_changed' ORDER BY id DESC LIMIT 1").get(v) as any;
+      const details = JSON.parse(audit.details_json);
+      assertEqual(details.void_ticket, true, 'history marks it as a void ticket');
+      assertEqual(details.approved_by, managerUserId, 'history records who approved');
+      const items = db.prepare("SELECT COUNT(*) AS n FROM order_items WHERE order_id = ? AND status <> 'cancelled'").get(v) as any;
+      assertEqual(items.n, 0, 'every item is taken off');
     }
   } finally {
     server.close();

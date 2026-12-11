@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { X, ShoppingCart, Users, BadgePercent, Printer, Undo2, ArrowLeftRight, Plus, Gift } from 'lucide-react';
+import { X, ShoppingCart, Users, BadgePercent, Printer, Undo2, ArrowLeftRight, Plus, Gift, Ban } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import TaxBreakdown from '@/components/pos/TaxBreakdown';
 import api from '@/lib/api';
@@ -15,6 +15,7 @@ import FreeBillPanel from '@/components/pos/FreeBillPanel';
 import { useAuthStore } from '@/store/auth';
 import { tenantCan } from '@/lib/permissions';
 import { VoidCompDialog } from '@/components/orders/VoidCompDialog';
+import VoidTicketDialog from '@/components/pos/VoidTicketDialog';
 import { ItemActionsPanel, NoteDialog, ChangeItemDialog, MoveItemsDialog, errorText, sentAtMs, toneStyle, type ItemAction } from '@/components/pos/BillItemActions';
 import { usePrinterStore } from '@/hooks/usePrinter';
 import { usePosSettingsStore } from '@/store/pos-settings';
@@ -34,6 +35,8 @@ interface Props {
   onPrintBill?: (order: Order, bill?: Bill) => Promise<void> | void;
   tables?: Table[];
   onTablesChanged?: () => void;
+  /** Called after Void ticket takes the whole ticket off. */
+  onOrderVoided?: (order: Order) => void;
 }
 
 export default function TableCheckoutModal({
@@ -47,6 +50,7 @@ export default function TableCheckoutModal({
   onPrintBill,
   tables = [],
   onTablesChanged,
+  onOrderVoided,
 }: Props) {
   const t = useTranslations('pos');
   const tOrders = useTranslations('orders');
@@ -54,6 +58,7 @@ export default function TableCheckoutModal({
   const canCancelItems = tenantCan(currentTenant, 'orders.item.cancel');
   const canDiscount = tenantCan(currentTenant, 'orders.discount.apply');
   const [freeOpen, setFreeOpen] = useState(false);
+  const [voidOpen, setVoidOpen] = useState(false);
   const [discountTarget, setDiscountTarget] = useState<{ kind: 'order' } | { kind: 'item'; item: OrderItem } | null>(null);
   const [printingBill, setPrintingBill] = useState(false);
   const [removingId, setRemovingId] = useState<number | string | null>(null);
@@ -483,41 +488,53 @@ export default function TableCheckoutModal({
             </div>
           )}
 
-          {splitBills.length === 0 && order.bill?.payment_status !== 'paid' && (
-            <div className="grid grid-cols-2 gap-2">
-              {canEditOrder && (
-                <Button variant="outline" size="lg" style={toneStyle('move')} className="h-14 border-2 text-lg font-bold hover:brightness-125" onClick={() => setMoveIds(activeItems.map((i) => Number(i.id)))}>
-                  <ArrowLeftRight strokeWidth={2.25} className="me-2 size-7" />Move table
-                </Button>
-              )}
-              {canEditOrder && (
-                <div className="grid grid-cols-2 gap-2">
-                  {canDiscount ? (
-                    <Button variant="outline" size="lg" style={toneStyle('discount')} className="h-14 border-2 px-2 text-base font-bold hover:brightness-125" onClick={() => setDiscountTarget({ kind: 'order' })}>
-                      <BadgePercent strokeWidth={2.25} className="me-1.5 size-6 shrink-0" />{Number(order.discount_amount) > 0 ? 'Change' : 'Discount'}
-                    </Button>
-                  ) : <span />}
-                  <Button variant="outline" size="lg" style={toneStyle('free')} className="h-14 border-2 px-2 text-base font-bold hover:brightness-125" onClick={() => setFreeOpen(true)}>
-                    <Gift strokeWidth={2.25} className="me-1.5 size-6 shrink-0" />Free
+          {splitBills.length === 0 && order.bill?.payment_status !== 'paid' && (() => {
+            // Two rows: Add items · Discount · Free · Void ticket, then Print bill (wide) · Split bill · Move table.
+            const showAdd = cartItemCount === 0;
+            const showSplit = splitChecksEnabled && order.type === 'dine_in';
+            const showVoid = canEditOrder && !(Number(order.bill?.paid_amount ?? 0) > 0);
+            const btn = 'flex h-auto min-h-16 flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-1 py-2 text-base font-bold leading-tight hover:brightness-125';
+            return (
+              <div className="grid grid-cols-4 gap-2">
+                {showAdd && (
+                  <Button variant="outline" style={toneStyle('add')} className={btn} onClick={() => onAddItems(table, order)}>
+                    <Plus strokeWidth={2.25} className="size-6" />{t('addItems')}
                   </Button>
-                </div>
-              )}
-              {cartItemCount === 0 && (
-                <Button variant="outline" size="lg" style={toneStyle('add')} className="h-14 border-2 text-lg font-bold hover:brightness-125" onClick={() => onAddItems(table, order)}>
-                  <Plus strokeWidth={2.25} className="me-2 size-7" />{t('addItems')}
-                </Button>
-              )}
-              {onPrintBill && (
-                <Button variant="outline" size="lg" disabled={printingBill}
-                  style={toneStyle('print')} className="h-14 border-2 text-lg font-bold hover:brightness-125"
-                  onClick={async () => { setPrintingBill(true); try { await onPrintBill(order); } finally { setPrintingBill(false); } }}>
-                  <Printer strokeWidth={2.25} className="me-2 size-7" />{printingBill ? 'Printing…' : 'Print bill'}
-                </Button>
-              )}
-            </div>
-          )}
-          {/* Show different buttons based on cart state */}
-          {splitBills.length === 0 && splitChecksEnabled && order.type === 'dine_in' && order.bill?.payment_status !== 'paid' && <Button variant="outline" onClick={handleSplitCheck} disabled={generating} className="w-full"><Users size={15} className="me-2" />{t('splitCheck')}</Button>}
+                )}
+                {canEditOrder && (canDiscount ? (
+                  <Button variant="outline" style={toneStyle('discount')} className={btn} onClick={() => setDiscountTarget({ kind: 'order' })}>
+                    <BadgePercent strokeWidth={2.25} className="size-6" />{Number(order.discount_amount) > 0 ? 'Change' : 'Discount'}
+                  </Button>
+                ) : <span />)}
+                {canEditOrder && (
+                  <Button variant="outline" style={toneStyle('free')} className={btn} onClick={() => setFreeOpen(true)}>
+                    <Gift strokeWidth={2.25} className="size-6" />Free
+                  </Button>
+                )}
+                {showVoid && (
+                  <Button variant="outline" className={`${btn} border-red-500 bg-neutral-950 text-red-300 hover:bg-red-950 ${showAdd ? '' : 'col-span-2'}`} onClick={() => setVoidOpen(true)}>
+                    <Ban strokeWidth={2.25} className="size-6" />Void ticket
+                  </Button>
+                )}
+                {onPrintBill && (
+                  <Button variant="outline" disabled={printingBill} style={toneStyle('print')} className={`${btn} col-span-2`}
+                    onClick={async () => { setPrintingBill(true); try { await onPrintBill(order); } finally { setPrintingBill(false); } }}>
+                    <Printer strokeWidth={2.25} className="size-6" />{printingBill ? 'Printing…' : 'Print bill'}
+                  </Button>
+                )}
+                {showSplit && (
+                  <Button variant="outline" disabled={generating} style={toneStyle('note')} className={btn} onClick={handleSplitCheck}>
+                    <Users strokeWidth={2.25} className="size-6" />Split bill
+                  </Button>
+                )}
+                {canEditOrder && (
+                  <Button variant="outline" style={toneStyle('move')} className={`${btn} ${showSplit ? '' : 'col-span-2'}`} onClick={() => setMoveIds(activeItems.map((i) => Number(i.id)))}>
+                    <ArrowLeftRight strokeWidth={2.25} className="size-6" />Move table
+                  </Button>
+                )}
+              </div>
+            );
+          })()}
           {cartItemCount > 0 ? (
             // Cart has items - show "Add items to order" option
             <div className="space-y-2">
@@ -574,6 +591,10 @@ export default function TableCheckoutModal({
     {moveIds && (
       <MoveItemsDialog order={order} items={activeItems} currentTableId={table.id} tables={tables} initialIds={moveIds}
         onClose={() => setMoveIds(null)} onMove={(ids, target) => moveItems(ids, target, ids.length === activeItems.length)} />
+    )}
+    {voidOpen && order && (
+      <VoidTicketDialog order={order} label={table.name} onClose={() => setVoidOpen(false)}
+        onDone={() => { setVoidOpen(false); onOrderVoided?.(order); onTablesChanged?.(); onClose(); }} />
     )}
     {splitBill && <SplitCheckModal bill={splitBill} order={order} onClose={() => setSplitBill(null)} onSplit={(bills) => { setOrder({ ...order, bill: bills[0], bills }); setSplitBill(null); }} />}
     </>
