@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { BankCheck } from '@/components/reports/BankCheck';
 import { shrinkPhoto } from '@/lib/receipt-photo';
+import { SalariesCard } from '@/components/staff/StaffPay';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Lock, RefreshCw } from 'lucide-react';
@@ -1226,6 +1227,8 @@ function MoneyView({ page, date, onPage }: { page: MoneyPage; date: string; onPa
       </section>
 
       <BillsOwed owed={page.owed} busy={busy} onPay={pay} />
+
+      <SalariesCard />
 
       <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
         <h2 className="flex flex-wrap items-baseline gap-x-3 border-b border-neutral-100 px-3 py-2 font-bold">{COPY.mo.spendTitle}<span className="text-xs font-normal text-neutral-600">{COPY.mo.tipsNote}</span></h2>
