@@ -118,6 +118,7 @@ export const PERMISSION_DEFINITIONS = [
   { id: 'schedule.view', area: 'staff', defaultRoles: ALL_STAFF, configurable: true, risk: 'standard' },
   { id: 'staff.operational.manage', area: 'staff', defaultRoles: OWNER_MANAGER, configurable: true, risk: 'sensitive' },
   { id: 'staff.privileged.manage', area: 'staff', defaultRoles: OWNER, configurable: false, risk: 'sensitive' },
+  { id: 'staff.pay', area: 'staff', defaultRoles: OWNER, configurable: true, risk: 'sensitive' },
   { id: 'authorization.manage', area: 'authorization', defaultRoles: OWNER, configurable: false, risk: 'sensitive' },
 
   { id: 'settings.view', area: 'settings', defaultRoles: ALL_STAFF, configurable: true, risk: 'standard' },
