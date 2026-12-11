@@ -7,7 +7,7 @@
  */
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Building2, ShoppingBasket, Smartphone, Receipt } from 'lucide-react';
+import { Building2, Copy, ShoppingBasket, Smartphone, Receipt } from 'lucide-react';
 import api from '@/lib/api';
 
 interface InstallApp { key: string; name: string; path: string; url: string; qr: string; signIn: string; where: string }
@@ -78,6 +78,11 @@ function ConnectPhones({ title, icon, base, codePath, removePath, hint, shared }
     api.post(removePath(p.id)).then(({ data: d }) => { setData(d); toast.success('Disconnected'); }).catch((x) => toast.error(errorText(x, 'Could not remove it')));
   };
   const left = made ? Math.max(0, Math.round((made.expiresMs - nowMs) / 1000)) : 0;
+  const copyLink = (m: Made) => {
+    const text = `${m.name ? `${m.name}: ` : ''}open this on your phone to set up the app (works once, for 10 minutes): ${m.link}`;
+    navigator.clipboard.writeText(text).then(() => toast.success('Link copied. Paste it in Telegram.'))
+      .catch(() => toast.error(`Could not copy. The link is: ${m.link}`));
+  };
   return (
     <div className="rounded-xl border border-border bg-card p-5">
       <div className="flex items-center gap-2">{icon}<h2 className="font-semibold text-foreground">{title}</h2></div>
@@ -97,6 +102,11 @@ function ConnectPhones({ title, icon, base, codePath, removePath, hint, shared }
             <p className="font-semibold text-foreground">{made.name || 'Phone'}: scan with the phone</p>
             <p className="text-muted-foreground">Or type the code <span className="font-mono font-bold text-foreground">{made.code}</span></p>
             <p className="text-muted-foreground">Works for {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} more, once.</p>
+            <button type="button" onClick={() => copyLink(made)}
+              className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-semibold text-foreground">
+              <Copy size={14} /> Copy link to send on Telegram
+            </button>
+            <p className="mt-1 text-xs text-muted-foreground">They tap the link on their phone. It works once, within the time above.</p>
           </div>
         </div>
       )}
