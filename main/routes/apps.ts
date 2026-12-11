@@ -13,6 +13,7 @@ router.use(rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: true, legac
 router.use(requirePermission('settings.manage'));
 
 export const INSTALL_APPS = [
+  { key: 'riverside', name: 'BackStreet Riverside (all my apps)', path: '/home', signIn: 'Nothing extra: shows the apps this phone is connected to', where: 'Anywhere', ownerOnly: false },
   { key: 'pos', name: 'POS', path: '/pos', signIn: 'Staff PIN', where: 'Shop Wi-Fi', ownerOnly: false },
   { key: 'phone', name: 'Phone POS', path: '/phone', signIn: 'Staff phone card + PIN', where: 'Shop Wi-Fi', ownerOnly: false },
   { key: 'kitchen', name: 'Kitchen', path: '/kds-standalone', signIn: 'Kitchen screen code', where: 'Shop Wi-Fi', ownerOnly: false },
