@@ -46,10 +46,10 @@ async function main() {
   console.log('\nInstall QR codes');
   const o = await request(app).get('/api/apps/install').set('Authorization', token('owner')).set('Host', 'pos.test');
   const keys = (o.body.apps || []).map((a: any) => a.key).join(',');
-  assert(o.status === 200 && keys === 'riverside,pos,phone,kitchen,purchasing,deposit,office', `the owner sees the BackStreet Riverside folder first, then all six apps (got ${keys})`);
+  assert(o.status === 200 && keys === 'riverside,pos,phone,kitchen,purchasing,payables,deposit,office', `the owner sees the BackStreet Riverside folder first, then all six apps (got ${keys})`);
   assert(o.body.apps.every((a: any) => a.qr.startsWith('data:image/png;base64,') && a.url.startsWith('http://pos.test/')), 'each has a QR of its address on this server');
   const m = await request(app).get('/api/apps/install').set('Authorization', token('manager'));
-  assert(m.status === 200 && !m.body.apps.some((a: any) => a.key === 'deposit' || a.key === 'office') && m.body.apps.length === 5, 'a manager sees the folder and the four staff apps, not Deposit or Office');
+  assert(m.status === 200 && !m.body.apps.some((a: any) => a.key === 'deposit' || a.key === 'office') && m.body.apps.length === 6, 'a manager sees the folder and the staff apps (Payables included), not Deposit or Office');
   const c = await request(app).get('/api/apps/install').set('Authorization', token('cashier'));
   assert(c.status === 403, `a cashier is refused (got ${c.status})`);
 

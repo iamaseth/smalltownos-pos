@@ -11,8 +11,16 @@ import Link from 'next/link';
 import { setRegisterSessionToken } from '@/lib/api';
 import { Btn, Card, Phone, Two, inputClass } from './common';
 
-const TOKEN_KEY = 'backstreet.buyPhone';
-const SESSION_FLAG = 'backstreet.buySession';
+/** Which app this gate opens. Purchasing is the default; Payables uses the same steps (one person only). */
+export interface GateApp { api: string; tokenKey: string; sessionFlag: string; title: string; name: string; gone: string[] }
+export const PURCHASING_GATE: GateApp = {
+  api: '/api/purchasing-app', tokenKey: 'backstreet.buyPhone', sessionFlag: 'backstreet.buySession',
+  title: 'ទិញ · Purchasing', name: 'Purchasing', gone: ['buy_phone_unknown', 'buy_phone_removed'],
+};
+export const PAYABLES_GATE: GateApp = {
+  api: '/api/payables-app', tokenKey: 'backstreet.payPhone', sessionFlag: 'backstreet.paySession',
+  title: 'ការបង់ប្រាក់ · Payables', name: 'Payables', gone: ['pay_phone_unknown', 'pay_phone_removed'],
+};
 
 type Stage = 'loading' | 'login' | 'setup' | 'pin' | 'open';
 type Person = { id: string; name: string };
@@ -22,18 +30,19 @@ class GateError extends Error {
   constructor(public code: string, message: string) { super(message); }
 }
 
-async function call<T>(path: string, body: unknown, auth?: string): Promise<T> {
+async function call<T>(base: string, path: string, body: unknown, auth?: string): Promise<T> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (auth) headers.Authorization = auth;
-  const res = await fetch(`/api/purchasing-app${path}`, { method: 'POST', headers, body: JSON.stringify(body ?? {}) });
+  const res = await fetch(`${base}${path}`, { method: 'POST', headers, body: JSON.stringify(body ?? {}) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new GateError(String(data.code || ''), String(data.error || 'Something went wrong. Try again.'));
   return data as T;
 }
 
-const device = () => { try { return localStorage.getItem(TOKEN_KEY); } catch { return null; } };
-
-export function PhoneGate({ children }: { children: (phone: PhoneMode | null) => React.ReactNode }) {
+export function PhoneGate({ children, app = PURCHASING_GATE }: { children: (phone: PhoneMode | null) => React.ReactNode; app?: GateApp }) {
+  const TOKEN_KEY = app.tokenKey;
+  const SESSION_FLAG = app.sessionFlag;
+  const device = useCallback(() => { try { return localStorage.getItem(TOKEN_KEY); } catch { return null; } }, [TOKEN_KEY]);
   const [stage, setStage] = useState<Stage>('loading');
   const [shared, setShared] = useState(false);
   const [who, setWho] = useState<Person | null>(null);
@@ -49,23 +58,23 @@ export function PhoneGate({ children }: { children: (phone: PhoneMode | null) =>
 
   const fail = useCallback((x: unknown) => {
     const e = x instanceof GateError ? x : new GateError('', 'Something went wrong. Try again.');
-    if (e.code === 'buy_phone_unknown' || e.code === 'buy_phone_removed') {
+    if (app.gone.includes(e.code)) {
       try { localStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
       setStage('setup');
     }
     setMsg(e.message);
-  }, []);
+  }, [TOKEN_KEY, app.gone]);
 
   const toPin = useCallback(() => {
     const token = device();
     if (!token) { setStage('setup'); return; }
     setPin(''); setWho(null);
-    call<{ shared: boolean; people: Person[] }>('/people', {}, `Device ${token}`)
+    call<{ shared: boolean; people: Person[] }>(app.api, '/people', {}, `Device ${token}`)
       .then((d) => {
         setShared(d.shared); setWho(d.shared ? null : d.people[0] ?? null); setStage('pin');
       })
       .catch(fail);
-  }, [fail]);
+  }, [fail, app.api, device]);
 
   useEffect(() => {
     const onPrompt = (e: Event) => { e.preventDefault(); setInstallPrompt(e as unknown as { prompt: () => void }); };
@@ -91,11 +100,11 @@ export function PhoneGate({ children }: { children: (phone: PhoneMode | null) =>
       window.removeEventListener('beforeinstallprompt', onPrompt);
       window.removeEventListener('flo:register-session-expired', onExpired);
     };
-  }, [toPin]);
+  }, [toPin, SESSION_FLAG, device]);
 
   const connect = () => {
     setBusy(true); setMsg(null);
-    call<{ token: string; name: string | null; shared: boolean }>('/enroll', { code, label })
+    call<{ token: string; name: string | null; shared: boolean }>(app.api, '/enroll', { code, label })
       .then((d) => {
         localStorage.setItem(TOKEN_KEY, d.token);
         setCode('');
@@ -110,7 +119,7 @@ export function PhoneGate({ children }: { children: (phone: PhoneMode | null) =>
     const token = device();
     if (!token) return;
     setBusy(true); setMsg(null);
-    call<{ access_token: string; name: string }>('/unlock', { pin: value }, `Device ${token}`)
+    call<{ access_token: string; name: string }>(app.api, '/unlock', { pin: value }, `Device ${token}`)
       .then((d) => {
         setRegisterSessionToken(d.access_token, null);
         sessionStorage.setItem(SESSION_FLAG, '1');
@@ -123,18 +132,18 @@ export function PhoneGate({ children }: { children: (phone: PhoneMode | null) =>
   const lockNow = useCallback(() => {
     let token: string | null = null;
     try { token = JSON.parse(sessionStorage.getItem('flo.registerSession') || 'null')?.token ?? null; } catch { /* ignore */ }
-    if (token) void fetch('/api/purchasing-app/lock', { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => undefined);
+    if (token) void fetch(`${app.api}/lock`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => undefined);
     setRegisterSessionToken(null);
     sessionStorage.removeItem(SESSION_FLAG);
     toPin();
-  }, [toPin]);
+  }, [toPin, SESSION_FLAG, app.api]);
 
   if (stage === 'open') return <>{children(device() ? { shared, onLock: lockNow } : null)}</>;
-  if (stage === 'loading') return <Phone title="ទិញ · Purchasing"><p className="text-neutral-500">…</p></Phone>;
+  if (stage === 'loading') return <Phone title={app.title}><p className="text-neutral-500">…</p></Phone>;
 
   if (stage === 'login') {
     return (
-      <Phone title="ទិញ · Purchasing" sub="ទូរស័ព្ទនេះមិនទាន់រៀបចំ · this phone is not set up">
+      <Phone title={app.title} sub="ទូរស័ព្ទនេះមិនទាន់រៀបចំ · this phone is not set up">
         <Card className="space-y-2">
           <p className="text-lg font-bold"><Two km="សុំម្ចាស់ឱ្យអនុញ្ញាតទូរស័ព្ទនេះ" en="Ask the owner to approve this phone" /></p>
           <p className="text-base"><Two km="គាត់បង្ហាញកូដ QR។ ស្កេនវាដោយកាមេរ៉ា ហើយធ្វើតាមជំហាន។" en="They show you a QR code. Scan it with the camera and follow the steps." /></p>
@@ -160,7 +169,7 @@ export function PhoneGate({ children }: { children: (phone: PhoneMode | null) =>
     // iPhone: the home-screen app does not share Safari's storage: install first, type the code inside it.
     if (!installed && ios && !browserAnyway) {
       return (
-        <Phone title="ទិញ · Purchasing" sub="លើកដំបូងលើទូរស័ព្ទនេះ · First time on this phone">
+        <Phone title={app.title} sub="លើកដំបូងលើទូរស័ព្ទនេះ · First time on this phone">
           {msg && <Card tone="red"><p className="font-semibold">{msg}</p></Card>}
           {code && (
             <Card tone="green">
@@ -174,7 +183,7 @@ export function PhoneGate({ children }: { children: (phone: PhoneMode | null) =>
             <ol className="mt-2 list-decimal space-y-2 pl-5 text-base">
               <li><Two km="ចុច Share នៅខាងក្រោម Safari (ការ៉េមានព្រួញឡើងលើ)។" en="Tap Share at the bottom of Safari (the square with an arrow up)." /></li>
               <li><Two km="រំកិលចុះក្រោម ហើយចុច “Add to Home Screen” បន្ទាប់មក “Add”។" en="Scroll down and tap “Add to Home Screen”, then “Add”." /></li>
-              <li><Two km="បិទ Safari ហើយបើក “Purchasing” ពីអេក្រង់ដើម។" en="Close Safari and open “Purchasing” from your home screen." /></li>
+              <li><Two km={`បិទ Safari ហើយបើក “${app.name}” ពីអេក្រង់ដើម។`} en={`Close Safari and open “${app.name}” from your home screen.`} /></li>
               <li><Two km="វាយកូដរបស់អ្នកនៅទីនោះ បន្ទាប់មកលេខសម្ងាត់។" en="Type your code there, then your PIN." /></li>
             </ol>
           </Card>
@@ -183,13 +192,13 @@ export function PhoneGate({ children }: { children: (phone: PhoneMode | null) =>
       );
     }
     return (
-      <Phone title="ទិញ · Purchasing" sub={installed ? 'រៀបចំទូរស័ព្ទនេះម្តង · Set up this phone once' : 'លើកដំបូងលើទូរស័ព្ទនេះ · First time on this phone'}>
+      <Phone title={app.title} sub={installed ? 'រៀបចំទូរស័ព្ទនេះម្តង · Set up this phone once' : 'លើកដំបូងលើទូរស័ព្ទនេះ · First time on this phone'}>
         {msg && <Card tone="red"><p className="font-semibold">{msg}</p></Card>}
         {!installed && !ios && (
           <Card>
             <p className="text-lg font-bold"><Two km="រក្សាទុកលើទូរស័ព្ទដូចកម្មវិធី" en="Save it on your phone like an app" /></p>
             {installPrompt
-              ? <Btn tone="black" className="mt-2 w-full" onClick={() => { installPrompt.prompt(); setInstallPrompt(null); }}>ដំឡើងកម្មវិធី · Install the Purchasing app</Btn>
+              ? <Btn tone="black" className="mt-2 w-full" onClick={() => { installPrompt.prompt(); setInstallPrompt(null); }}>ដំឡើងកម្មវិធី · Install the {app.name} app</Btn>
               : <p className="mt-1 text-sm"><Two km="ចុច ⋮ (ខាងលើស្តាំក្នុង Chrome) បន្ទាប់មក “Install app” ឬ “Add to Home screen”។" en="Tap ⋮ (top right in Chrome), then “Install app” or “Add to Home screen”." /></p>}
             <p className="mt-2 text-sm"><Two km="អ្នកអាចវាយកូដនៅទីនេះឥឡូវ កម្មវិធីនឹងចាំវា។" en="You can type the code here now; the app keeps it." /></p>
           </Card>
@@ -206,7 +215,7 @@ export function PhoneGate({ children }: { children: (phone: PhoneMode | null) =>
     if (next.length === 4) unlockWith(next);
   };
   return (
-    <Phone title="ទិញ · Purchasing" sub={who ? `${who.name} · លេខសម្ងាត់ · your PIN` : 'លេខសម្ងាត់ · type your PIN'}>
+    <Phone title={app.title} sub={who ? `${who.name} · លេខសម្ងាត់ · your PIN` : 'លេខសម្ងាត់ · type your PIN'}>
       {msg && <Card tone="red"><p className="font-semibold">{msg}</p></Card>}
       <p className="py-2 text-center text-3xl font-bold tracking-[0.5em]">{'•'.repeat(pin.length).padEnd(4, '·')}</p>
       <div className="grid grid-cols-3 gap-2">

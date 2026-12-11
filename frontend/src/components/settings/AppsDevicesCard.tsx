@@ -7,7 +7,7 @@
  */
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Building2, ShoppingBasket, Smartphone } from 'lucide-react';
+import { Building2, ShoppingBasket, Smartphone, Receipt } from 'lucide-react';
 import api from '@/lib/api';
 
 interface InstallApp { key: string; name: string; path: string; url: string; qr: string; signIn: string; where: string }
@@ -130,6 +130,11 @@ export function AppsDevicesCard({ isOwner }: { isOwner: boolean }) {
         <ConnectPhones title="Purchasing phones" icon={<ShoppingBasket size={20} className="text-muted-foreground" />}
           base="/purchasing/phones" codePath="/purchasing/phones/code" removePath={(id) => `/purchasing/phones/${id}/remove`}
           hint="Approve a phone once for a person; they sign in with their PIN, at the market or anywhere." shared="Shared phone (kitchen)" />
+      )}
+      {isOwner && (
+        <ConnectPhones title="Payables phones" icon={<Receipt size={20} className="text-muted-foreground" />}
+          base="/payables-app/phones" codePath="/payables-app/phones/code" removePath={(id) => `/payables-app/phones/${id}/remove`}
+          hint="For the person who pays the bills (now Ly). One phone per person, never shared. Only staff with a PIN and the payables permission (Staff → permissions) are in the list. The phone can only open Payables." />
       )}
       {isOwner && (
         <div className="flex items-start gap-2 rounded-xl border border-border bg-card p-5 text-sm">
