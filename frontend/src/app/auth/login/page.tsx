@@ -89,9 +89,10 @@ function LoginContent() {
   useEffect(() => {
     // Navigate to landing page once user and tenant are selected (auto-selection handled in auth store).
     if (user && currentTenant) {
-      router.push(getLandingPage(currentTenant));
+      // Office has its own login button that comes back here: only that one page is allowed as a target.
+      router.push(searchParams.get('next') === '/office' ? '/office' : getLandingPage(currentTenant));
     }
-  }, [user, currentTenant, router]);
+  }, [user, currentTenant, router, searchParams]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();

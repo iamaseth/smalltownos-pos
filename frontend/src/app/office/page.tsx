@@ -4,8 +4,10 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { BankCheck } from '@/components/reports/BankCheck';
 import { shrinkPhoto } from '@/lib/receipt-photo';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Lock, RefreshCw } from 'lucide-react';
 import api from '@/lib/api';
+import { useAuthStore } from '@/store/auth';
 
 /* ── Types (from GET /api/office/day) ─────────────────────────────────── */
 
@@ -84,6 +86,9 @@ const COPY = {
   refresh: 'Refresh',
   loading: 'Loading…',
   ownerOnly: 'Office is for the owner only.',
+  loginFirst: 'Log in to open Office.',
+  otherUser: 'You are logged in as someone else on this computer.',
+  loginOwner: 'Log in as the owner',
   backToPos: 'Back to the POS',
   couldNotLoad: 'Could not load this day.',
   cash: 'Cash',
@@ -1782,7 +1787,8 @@ const monthLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(
 export default function OfficePage() {
   const [today, setToday] = useState<string | null>(null);
   const [date, setDate] = useState<string | null>(null);
-  const [denied, setDenied] = useState(false);
+  const [denied, setDenied] = useState<null | 'login' | 'owner'>(null);
+  const router = useRouter();
   const [day, setDay] = useState<Day | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
@@ -1820,7 +1826,7 @@ export default function OfficePage() {
   useEffect(() => {
     api.get('/office/me')
       .then(({ data }) => { setToday(data.today); setDate(data.today); })
-      .catch(() => setDenied(true));
+      .catch((x) => setDenied((x as { response?: { status?: number } })?.response?.status === 401 ? 'login' : 'owner'));
   }, []);
 
   const [tick, setTick] = useState(0);
@@ -1907,8 +1913,11 @@ export default function OfficePage() {
   if (denied) {
     return (
       <main className="mx-auto max-w-md p-6 text-center">
-        <p className="text-lg font-bold">{COPY.ownerOnly}</p>
-        <Link href="/dashboard" className="mt-4 inline-block underline">{COPY.backToPos}</Link>
+        <p className="text-lg font-bold">{denied === 'login' ? COPY.loginFirst : COPY.ownerOnly}</p>
+        {denied === 'owner' && <p className="mt-1 text-sm text-neutral-600">{COPY.otherUser}</p>}
+        <button type="button" onClick={() => { useAuthStore.getState().logout(); router.push('/auth/login?next=/office'); }}
+          className="mt-4 h-11 rounded-lg bg-neutral-900 px-5 text-sm font-semibold text-white">{COPY.loginOwner}</button>
+        <div><Link href="/dashboard" className="mt-4 inline-block underline">{COPY.backToPos}</Link></div>
       </main>
     );
   }

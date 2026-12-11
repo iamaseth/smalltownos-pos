@@ -114,7 +114,7 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
     // Auth loaded + setup status known + not on public path
     if (!user) {
       // A staff phone (QR card) goes back to its own screen, never to the email login.
-      router.push(isPhoneLinked() ? '/phone/' : '/auth/login');
+      router.push(isPhoneLinked() ? '/phone/' : pathname?.startsWith('/office') ? '/auth/login?next=/office' : '/auth/login');
     } else if (!currentTenant) {
       router.push('/auth/login?select_tenant=true');
     } else {
