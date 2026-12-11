@@ -1082,7 +1082,10 @@ export function importSupplies(
       };
       // BackStreet: a row naming an ingredient already in the list (by old_name, or by the same name)
       // updates its name, Khmer name and category instead of being skipped. Shown in the preview first.
-      const target = oldName ? byName.get(importNameKey(oldName)) : (!suppliedId ? byName.get(importNameKey(name)) : undefined);
+      // Already renamed (the same file uploaded again): treat it as the new name.
+      const target = oldName
+        ? (byName.get(importNameKey(oldName)) ?? byName.get(importNameKey(name)))
+        : (!suppliedId ? byName.get(importNameKey(name)) : undefined);
       if (oldName && !target) throw new SupplyServiceError(400, `no ingredient named ${oldName}`);
       if (target) {
         const taken = byName.get(importNameKey(name));

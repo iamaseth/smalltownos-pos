@@ -70,8 +70,9 @@ async function main() {
   assertOrThrow(/^[A-Z]/.test(String((row(idOf('Angkor Draft')) as any).product_number)) && (row(idOf('Angkor Draft')) as any).product_number !== 'VEG-01', 'items not in the file keep their number');
   assertEqualOrThrow(listSupplies(db, {}).length, 4, 'no duplicates');
 
-  const again = importSupplies(db, { rows: rows.map((r) => ({ ...r, oldName: r.oldName ? 'Green bell pepper' : undefined, name: r.name })), dryRun: true, actorUserId: actor });
-  assertEqualOrThrow(again.to_update.length + again.to_create.length, 0, 'the same file again changes nothing');
+  const again = importSupplies(db, { rows, dryRun: true, actorUserId: actor });
+  assertEqualOrThrow(again.errors.length, 0, 'the same file again has no errors (rename already done)');
+  assertEqualOrThrow(again.to_update.length + again.to_create.length + again.possible_duplicates.length, 0, 'the same file again changes nothing');
 
   console.log('\nClashes');
   const clash = importSupplies(db, { rows: [{ name: 'Salt', baseUnit: 'kg', productNumber: 'VEG-01' }], dryRun: true, actorUserId: actor });
