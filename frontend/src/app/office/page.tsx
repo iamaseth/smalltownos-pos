@@ -13,7 +13,7 @@ import { useAuthStore } from '@/store/auth';
 
 /* ── Types (from GET /api/office/day) ─────────────────────────────────── */
 
-type TicketStatus = 'ok' | 'tip' | 'no_money' | 'not_uploaded' | 'bank_got_it' | 'to_verify' | 'shift_short' | 'shift_over' | 'shift_open' | 'not_counted';
+type TicketStatus = 'ok' | 'tip' | 'together' | 'no_money' | 'not_uploaded' | 'bank_got_it' | 'to_verify' | 'shift_short' | 'shift_over' | 'shift_open' | 'not_counted';
 type ShiftCash = 'balanced' | 'short' | 'over' | 'open' | 'not_counted';
 type ProblemKind = 'no_money' | 'rung_wrong' | 'shift' | 'bank';
 interface Explanation { id: number; reason: string; reasonLabel: string; note: string | null; by: string; at: string; alsoKeys: string[]; auto?: boolean }
@@ -100,6 +100,7 @@ const COPY = {
   toVerify: 'To verify',
   ok: '✓ Proven',
   okTip: '✓ Proven + tip',
+  okTogether: '✓ Proven · paid together',
   opened: 'opened the shift',
   closed: (n: number, cash: string) => `closed · ${n} tickets · cash ${cash}`,
   bankWho: 'Bank',
@@ -452,6 +453,7 @@ const COPY = {
 const STATUS: Record<TicketStatus, { label: string; tone: string }> = {
   ok: { label: 'Proven', tone: 'bg-emerald-50 text-emerald-700' },
   tip: { label: 'Proven + tip', tone: 'bg-green-100 text-green-800' },
+  together: { label: 'Proven · paid together', tone: 'bg-green-100 text-green-800' },
   no_money: { label: 'No money arrived', tone: 'bg-red-100 text-red-800' },
   not_uploaded: { label: 'Bank not uploaded', tone: 'bg-neutral-200 text-neutral-700' },
   bank_got_it: { label: 'Rung as cash, paid by QR', tone: 'bg-amber-100 text-amber-900' },
@@ -646,8 +648,8 @@ function Proof({ t, shiftExplained }: { t: Ticket; shiftExplained: boolean }) {
   if ((t.status === 'shift_short' || t.status === 'shift_over') && shiftExplained) {
     return <span className="text-sm font-medium text-emerald-700">{COPY.shiftExplained}</span>;
   }
-  if (t.status === 'ok' || t.status === 'tip') {
-    return <span className="text-sm font-semibold text-emerald-700">{t.status === 'tip' ? COPY.okTip : COPY.ok}</span>;
+  if (t.status === 'ok' || t.status === 'tip' || t.status === 'together') {
+    return <span className="text-sm font-semibold text-emerald-700">{t.status === 'tip' ? COPY.okTip : t.status === 'together' ? COPY.okTogether : COPY.ok}</span>;
   }
   const st = STATUS[t.status];
   const label = t.status === 'bank_got_it' ? COPY.pRungAs(t.methodLabel) : st.label;
