@@ -124,6 +124,12 @@ async function main() {
   assert(d.bankOnly.length === 2 && d.bankOnly.some((b: any) => b.status === 'large' && b.amount === 500) && d.bankOnly.some((b: any) => b.status === 'bank_only' && b.amount === 3.25), 'bank money with no ticket: $3.25 and the $500 (large)');
   assert(d.summary.problems === 5, `5 things to check: 2 tickets, 1 short shift, 2 bank lines (got ${d.summary.problems})`);
   assert(d.summary.qr.matched === 2 && d.summary.qr.noMoney === 1, 'QR summary: 2 matched, 1 no money');
+  const m = d.summary.money;
+  assert(m.qrUsd === -8.75, `QR: $3.25 came with no ticket, $12 ticket got no money: -$8.75 (got ${m.qrUsd})`);
+  assert(m.rungAsCashUsd === 17.25, 'the $17.25 rung as cash but paid by QR is money in the bank');
+  assert(m.shortUsd === Math.round((m.cashUsd + m.rungAsCashUsd + m.qrUsd) * 100) / 100 && m.state === (m.shortUsd < -0.005 ? 'short' : m.shortUsd > 0.005 ? 'over' : 'balanced'), `short/over adds up (got ${JSON.stringify(m)})`);
+  assert(m.salesUsd > 0 && m.cardWaiting >= 1 && m.cardWaitingUsd >= 15, 'total sales and card tickets waiting for payout');
+  assert(dayShift.part === 'morning' || dayShift.part === 'night', 'each shift says day or night');
   const times = dayShift.tickets.map((t: any) => t.time);
   assert(times[0] === '12:00' && times[times.length - 1] === '14:00', 'times are shown in local time, in order');
   const empty = officeDay('2026-12-01');
@@ -145,6 +151,7 @@ async function main() {
   const notProblem = await request(app).post('/api/office/explain').set('Authorization', ownerAuth).send({ date: '2026-12-05', key: okKey, reason: 'other', note: 'x' });
   assert(notProblem.status === 404, 'a proven line cannot be explained');
   const done = await request(app).post('/api/office/explain').set('Authorization', ownerAuth).send({ date: '2026-12-05', key: noMoneyKey, reason: 'money_other_day', note: 'came on the 6th' });
+  assert(done.body.summary.money.qrUsd !== m.qrUsd || done.body.summary.money.cashUsd !== m.cashUsd || done.body.summary.money.rungAsCashUsd !== m.rungAsCashUsd, 'an explained line drops out of short/over');
   assert(done.status === 200 && done.body.summary.problems === 4 && done.body.summary.explained === 1, `explaining one line leaves 4 to check (got ${done.body.summary?.problems})`);
   const explainedTicket = done.body.shifts.flatMap((s: any) => s.tickets).find((t: any) => t.key === noMoneyKey);
   assert(explainedTicket?.explanation?.reasonLabel === 'Money came on another day' && explainedTicket.explanation.note === 'came on the 6th' && explainedTicket.explanation.by === 'owner', 'the line shows the reason, the note and who explained it');

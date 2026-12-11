@@ -4,7 +4,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { BankCheck } from '@/components/reports/BankCheck';
 import { shrinkPhoto } from '@/lib/receipt-photo';
 import Link from 'next/link';
-import { CalendarDays, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
+import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Lock, RefreshCw } from 'lucide-react';
 import api from '@/lib/api';
 
 /* ── Types (from GET /api/office/day) ─────────────────────────────────── */
@@ -23,6 +23,7 @@ interface Ticket extends Checkable {
 }
 interface Shift extends Checkable {
   sessionId: number | null; cashier: string; opened: string | null; closed: string | null;
+  part?: 'morning' | 'night' | null;
   cash: { status: ShiftCash; expectedUsd: number | null; countedUsd: number | null; differenceUsd: number | null; differenceKhr: number | null; reviewed: boolean };
   totals: { cash: number; card: number; qr: number; other: number };
   counts: { tickets: number; ok: number; toVerify: number; notMatched: number; inShiftOff: number };
@@ -41,6 +42,11 @@ interface Day {
     tickets: { all: number; ok: number; toVerify: number; notMatched: number };
     problems: number;
     explained: number;
+    money: {
+      salesUsd: number; cashUsd: number; qrUsd: number; rungAsCashUsd: number; shortUsd: number;
+      state: 'balanced' | 'mixup' | 'short' | 'over';
+      cardWaitingUsd: number; cardWaiting: number; cashNotCounted: number; qrNotUploaded: number;
+    };
   };
   reasons: Record<ProblemKind, { code: string; label: string }[]>;
   shifts: Shift[];
@@ -341,6 +347,28 @@ const COPY = {
   rungAsOther: (n: number) => `${n} ticket${n === 1 ? '' : 's'} the bank paid by QR but rung as cash/card`,
   problems: (n: number) => (n === 0 ? 'All checked' : `${n} thing${n === 1 ? '' : 's'} to check`),
   checkedLabel: 'Nothing left to check',
+  totalSales: 'Total sales',
+  drawerBalanced: 'Drawer balanced',
+  drawerOver: (d: string) => `Drawer +${d}`,
+  drawerShort: (d: string) => `Drawer short ${d}`,
+  drawerNotCounted: 'Not counted yet',
+  dayShift: 'Day',
+  nightShift: 'Night',
+  drawerOk: 'drawer ok',
+  drawerOverShort: (d: string) => `drawer +${d}`,
+  drawerShortShort: (d: string) => `drawer short ${d}`,
+  shiftOpen: 'still open',
+  deposited: 'Deposited',
+  cardWaitingPayout: 'Waiting for payout',
+  cardPaidOut: 'Paid out',
+  bankMatches: 'Bank matches',
+  bankOver: (d: string) => `Bank +${d}`,
+  bankShort: (d: string) => `Bank −${d}`,
+  bankNotUploaded: 'Bank not uploaded',
+  dayState: { balanced: 'Balanced', mixup: 'Mix-up, total OK', short: 'Short today', over: 'Over today' } as Record<'balanced' | 'mixup' | 'short' | 'over', string>,
+  dayParts: (cash: string, qr: string) => `Cash ${cash} · QR ${qr} · card not paid out yet`,
+  dayNotFinal: 'Not final: a count or bank messages are missing',
+  cardsWaiting: (n: number) => `+ ${n} card ticket${n === 1 ? '' : 's'} waiting`,
   shiftExplained: 'Shift explained',
   coverage: (first: string, last: string) => `Bank messages uploaded: ${first} → ${last}`,
   noCoverage: 'No bank messages uploaded yet. Upload the ACLEDA export in Reports → Bank check.',
@@ -1878,24 +1906,88 @@ export default function OfficePage() {
         const shown = onlyProblems ? lines.filter(isProblem) : lines;
         return (
           <>
-            <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {[
-                { label: COPY.cash, value: usd(cashSales), cls: 'border-violet-200 bg-violet-50/50' },
-                { label: COPY.card, value: usd(s.card.total), cls: 'border-blue-200 bg-blue-50/50' },
-                { label: COPY.qr, value: usd(s.qr.total), cls: 'border-emerald-200 bg-emerald-50/50' },
-              ].map((m) => (
-                <div key={m.label} className={`rounded-xl border px-3 py-2 ${m.cls}`}>
-                  <p className="text-xs font-semibold text-neutral-600">{m.label}</p>
-                  <p className="text-lg font-bold tabular-nums">{m.value}</p>
-                </div>
-              ))}
-              <button type="button" onClick={() => setOnlyProblems((v) => !v)}
-                className={`rounded-xl border px-3 py-2 text-left ${s.problems ? (onlyProblems ? 'border-red-600 bg-red-600 text-white' : 'border-red-200 bg-red-50 text-red-800') : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
-                <p className="text-xs font-semibold opacity-80">{onlyProblems ? COPY.showWholeDay : s.problems ? COPY.needsReview : COPY.checkedLabel}</p>
-                <p className="text-lg font-bold">{COPY.problems(s.problems)}</p>
-                {s.explained > 0 && <p className="text-xs font-semibold opacity-80">{COPY.explainedCount(s.explained)}</p>}
-              </button>
-            </section>
+            {(() => {
+              const m = s.money;
+              const signed = (n: number) => (Math.abs(n) < 0.005 ? usd(0) : n > 0 ? `+${usd(n)}` : `−${usd(-n)}`);
+              const near = (n: number) => Math.abs(n) < 0.5;
+              const cashLine = m.cashNotCounted > 0 ? { t: COPY.drawerNotCounted, c: 'text-neutral-600' }
+                : near(m.cashUsd) ? { t: COPY.drawerBalanced, c: 'text-emerald-700' }
+                : m.cashUsd > 0 ? { t: COPY.drawerOver(usd(m.cashUsd)), c: 'text-amber-700' } : { t: COPY.drawerShort(usd(-m.cashUsd)), c: 'text-red-700' };
+              const qrLine = m.qrNotUploaded > 0 ? { t: COPY.bankNotUploaded, c: 'text-neutral-600' }
+                : near(m.qrUsd) ? { t: COPY.bankMatches, c: 'text-emerald-700' }
+                : m.qrUsd > 0 ? { t: COPY.bankOver(usd(m.qrUsd)), c: 'text-amber-700' } : { t: COPY.bankShort(usd(-m.qrUsd)), c: 'text-red-700' };
+              const shiftRows = day.shifts.filter((sh) => sh.sessionId !== null).map((sh) => {
+                const d = sh.cash.differenceUsd;
+                const drawer = sh.cash.status === 'open' || sh.cash.status === 'not_counted' || d === null
+                  ? { t: sh.cash.status === 'open' ? COPY.shiftOpen : COPY.drawerNotCounted, c: 'text-neutral-600' }
+                  : Math.abs(d) < 0.5 ? { t: COPY.drawerOk, c: 'text-emerald-700' }
+                  : d > 0 ? { t: COPY.drawerOverShort(usd(d)), c: 'text-amber-700' } : { t: COPY.drawerShortShort(usd(-d)), c: 'text-red-700' };
+                const dep = sh.banked?.bank === 'before' ? { t: COPY.beforeOffice, c: 'text-neutral-600', ok: true }
+                  : sh.banked ? { t: COPY.deposited, c: 'text-emerald-700', ok: true }
+                  : { t: COPY.inSafe, c: 'text-neutral-600', ok: false };
+                return { key: sh.key, label: sh.part === 'night' ? COPY.nightShift : COPY.dayShift, who: sh.cashier, cash: sh.totals.cash, drawer, dep };
+              });
+              const cardLine = m.cardWaiting > 0 ? { t: COPY.cardWaitingPayout, c: 'text-neutral-600' } : { t: COPY.cardPaidOut, c: 'text-emerald-700' };
+              const tone = m.state === 'balanced' ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : m.state === 'short' ? 'border-red-200 bg-red-50 text-red-800' : 'border-amber-200 bg-amber-50 text-amber-900';
+              return (
+                <>
+                  <section className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_1.6fr_1fr_1fr]">
+                    <div className="rounded-xl border-2 border-neutral-300 bg-white px-3 py-2">
+                      <p className="text-xs font-semibold text-neutral-600">{COPY.totalSales}</p>
+                      <p className="text-2xl font-black tabular-nums">{usd(m.salesUsd)}</p>
+                      <p className="text-xs font-semibold text-neutral-600">{COPY.tickets(s.tickets.all)}</p>
+                    </div>
+                    <div className="rounded-xl border border-violet-200 bg-violet-50/50 px-3 py-2">
+                      <p className="flex items-baseline justify-between gap-2">
+                        <span className="text-xs font-semibold text-neutral-600">{COPY.cash}</span>
+                        <span className="text-lg font-bold tabular-nums">{usd(cashSales)}</span>
+                      </p>
+                      {shiftRows.length === 0 && <p className={`text-xs font-semibold ${cashLine.c}`}>{cashLine.t}</p>}
+                      <ul className="mt-0.5 space-y-0.5">
+                        {shiftRows.map((r) => (
+                          <li key={r.key} className="flex flex-wrap items-center gap-x-1.5 text-xs" title={r.who}>
+                            <span className="w-9 font-semibold text-neutral-600">{r.label}</span>
+                            <span className="font-semibold tabular-nums">{usd(r.cash)}</span>
+                            <span className={`font-semibold ${r.drawer.c}`}>{r.drawer.t}</span>
+                            <span className={`ml-auto inline-flex items-center gap-0.5 font-semibold ${r.dep.c}`}>
+                              {r.dep.ok ? <CheckCircle2 className="size-3.5" aria-hidden /> : <Lock className="size-3.5" aria-hidden />}{r.dep.t}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    {[
+                      { label: COPY.card, value: usd(s.card.total), line: cardLine, cls: 'border-blue-200 bg-blue-50/50' },
+                      { label: COPY.qr, value: usd(s.qr.total), line: qrLine, cls: 'border-emerald-200 bg-emerald-50/50' },
+                    ].map((b) => (
+                      <div key={b.label} className={`rounded-xl border px-3 py-2 ${b.cls}`}>
+                        <p className="text-xs font-semibold text-neutral-600">{b.label}</p>
+                        <p className="text-lg font-bold tabular-nums">{b.value}</p>
+                        <p className={`text-xs font-semibold ${b.line.c}`}>{b.line.t}</p>
+                      </div>
+                    ))}
+                  </section>
+                  <section className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div className={`rounded-xl border px-3 py-2 ${tone}`}>
+                      <p className="text-xs font-semibold opacity-80">{COPY.dayState[m.state]}</p>
+                      <p className="text-lg font-bold tabular-nums">{m.state === 'balanced' || m.state === 'mixup' ? usd(0) : signed(m.shortUsd)}</p>
+                      <p className="text-xs font-semibold opacity-80">
+                        {m.cashNotCounted > 0 || m.qrNotUploaded > 0 ? COPY.dayNotFinal : COPY.dayParts(signed(m.cashUsd + m.rungAsCashUsd), signed(m.qrUsd))}
+                      </p>
+                    </div>
+                    <button type="button" onClick={() => setOnlyProblems((v) => !v)}
+                      className={`rounded-xl border px-3 py-2 text-left ${s.problems ? (onlyProblems ? 'border-red-600 bg-red-600 text-white' : 'border-red-200 bg-red-50 text-red-800') : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
+                      <p className="text-xs font-semibold opacity-80">{onlyProblems ? COPY.showWholeDay : s.problems ? COPY.needsReview : COPY.checkedLabel}</p>
+                      <p className="text-lg font-bold">{COPY.problems(s.problems)}</p>
+                      <p className="text-xs font-semibold opacity-80">
+                        {[m.cardWaiting > 0 ? COPY.cardsWaiting(m.cardWaiting) : null, s.explained > 0 ? COPY.explainedCount(s.explained) : null].filter(Boolean).join(' · ')}
+                      </p>
+                    </button>
+                  </section>
+                </>
+              );
+            })()}
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-sm text-neutral-700">
               {people.map((p) => <Name key={p.who} who={p.who} color={p.color} />)}
