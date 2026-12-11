@@ -3,13 +3,16 @@
  *
  * The owner pastes the bank's Telegram messages (or uploads the chat export). We keep only the
  * date, time, amount, currency and the bank's reference: never the payer's name or phone, which
- * are dropped while reading the message. Then each deposit is matched to a POS payment line, and
+ * are dropped while reading the message. The one exception is the owner's Known payers list
+ * (office-payers): a message from someone on it is linked to the list entry by id, still without
+ * the name. Then each deposit is matched to a POS payment line, and
  * what is left over on either side is listed for the owner to look at.
  *
  * Only ACLEDA is read today; the table has a `bank` column so ABA can be added the same way.
  */
 import { dayBoundsInTimezone, getDatabase, localDateInTimezone, now, parseDbTimestamp, tenantBusinessDayStartTime } from '../db';
 import { tenantTimezone } from '../routes/cash-closures';
+import { payerKey, payerKeys } from './office-payers';
 
 type Db = ReturnType<typeof getDatabase>;
 
@@ -38,6 +41,11 @@ function ensureTables(db: Db): void {
     );
     CREATE INDEX IF NOT EXISTS idx_bank_deposits_paid ON bank_deposits(paid_at);
   `);
+  // Added later (both empty on older rows until the chat is uploaded again):
+  // stand: the ACLEDA QR stand the money was paid at; known_id: a known payer (owner's list), never a name.
+  const cols = (db.prepare('PRAGMA table_info(bank_deposits)').all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes('stand')) db.exec('ALTER TABLE bank_deposits ADD COLUMN stand TEXT');
+  if (!cols.includes('known_id')) db.exec('ALTER TABLE bank_deposits ADD COLUMN known_id INTEGER');
   ready.add(db);
 }
 
@@ -51,6 +59,10 @@ export interface ParsedDeposit {
   amount: number;
   currency: 'USD' | 'KHR';
   kind: 'khqr' | 'acleda' | 'card_payout';
+  /** The QR stand number in the message, if any. */
+  stand: string | null;
+  /** A known payer from the owner's list (only those; other names are dropped). */
+  knownId: number | null;
 }
 
 const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
@@ -58,6 +70,7 @@ const AMOUNT = /Received\s+([\d,]+(?:\.\d+)?)\s*(USD|KHR)\b/i;
 const WHEN = /(\d{1,2})-([A-Za-z]{3})-(\d{4}),?\s*(\d{1,2}):(\d{2})\s*([AP]M)/i;
 const HASH = /\(Hash\.?\s*([0-9a-f]{6,64})\)/i;
 const REF_ID = /Ref\.?\s*ID:?\s*(\d{6,20})/i;
+const STAND = /STAND:?\s*(\d{4,12})/i;
 
 /**
  * Turn HTML (a Telegram chat export) into plain text so the same reader works on both. The result is
@@ -106,7 +119,11 @@ function senderOf(chunk: string): string {
  * 'card_payout' (card sales paid out, less the fee), never matched to QR tickets. The name itself is
  * only compared, not stored with the payment.
  */
-export function parseBankMessages(input: string, cardSenders: string[] = []): { deposits: ParsedDeposit[]; unreadable: number } {
+export function parseBankMessages(
+  input: string,
+  cardSenders: string[] = [],
+  known: Map<string, { id: number; kind: string }> = new Map(),
+): { deposits: ParsedDeposit[]; unreadable: number } {
   const card = new Set(cardSenders.map((n) => n.trim().toUpperCase()).filter(Boolean));
   const text = plainText(String(input || ''));
   const chunks = text.split(/(?=Received\s+[\d,])/i).filter((c) => /^Received\s+[\d,]/i.test(c));
@@ -126,13 +143,18 @@ export function parseBankMessages(input: string, cardSenders: string[] = []): { 
     const minute = Number(w[5]);
     const day = Number(w[1]);
     if (day < 1 || day > 31 || minute > 59) { unreadable += 1; continue; }
+    const sender = senderOf(chunk);
+    const payer = known.get(payerKey(sender)) ?? null;
+    const stand = STAND.exec(chunk);
     deposits.push({
       bank: 'acleda',
       ref: hash ? `h:${hash[1].toLowerCase()}` : `r:${refId![1]}`,
       localTime: `${w[3]}-${pad(month)}-${pad(day)} ${pad(hour)}:${pad(minute)}`,
       amount: Math.round(amount * 100) / 100,
       currency: a[2].toUpperCase() as 'USD' | 'KHR',
-      kind: card.has(senderOf(chunk)) ? 'card_payout' : hash || /by\s+KHQR/i.test(chunk) ? 'khqr' : 'acleda',
+      kind: card.has(sender) || payer?.kind === 'card_payout' ? 'card_payout' : hash || /by\s+KHQR/i.test(chunk) ? 'khqr' : 'acleda',
+      stand: stand ? stand[1] : null,
+      knownId: payer ? payer.id : null,
     });
   }
   return { deposits, unreadable };
@@ -150,23 +172,26 @@ export function localToUtc(localTime: string, timezone: string): string {
 export function addDeposits(input: string, addedBy: string | null, db: Db = getDatabase()): { added: number; already: number; unreadable: number } {
   ensureTables(db);
   if (typeof input !== 'string' || !input.trim()) throw new BankCheckError(400, 'empty', 'Paste the bank messages first.');
-  const { deposits, unreadable } = parseBankMessages(input, cardPayoutSenders(db));
+  const { deposits, unreadable } = parseBankMessages(input, cardPayoutSenders(db), payerKeys(db));
   if (!deposits.length) {
     throw new BankCheckError(400, 'nothing_found', 'No bank payment messages found. Copy the ACLEDA messages that start with "Received".');
   }
   const tz = tenantTimezone();
   const insert = db.prepare(`
-    INSERT OR IGNORE INTO bank_deposits (bank, ref, paid_at, amount, currency, kind, added_at, added_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT OR IGNORE INTO bank_deposits (bank, ref, paid_at, amount, currency, kind, added_at, added_by, stand, known_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
+  // Uploading a chat again fills in what older rows lack: the stand, and a payer added to the list since.
+  const fill = db.prepare(`UPDATE bank_deposits SET stand = COALESCE(stand, ?), known_id = COALESCE(?, known_id) WHERE bank = ? AND ref = ?`);
   // A message already saved before its sender was marked as the card agent gets the label now.
   const relabel = db.prepare(`UPDATE bank_deposits SET kind = 'card_payout' WHERE bank = ? AND ref = ? AND kind <> 'card_payout'`);
   let added = 0;
   const at = now();
   db.transaction(() => {
     for (const d of deposits) {
-      const n = insert.run(d.bank, d.ref, localToUtc(d.localTime, tz), d.amount, d.currency, d.kind, at, addedBy).changes;
+      const n = insert.run(d.bank, d.ref, localToUtc(d.localTime, tz), d.amount, d.currency, d.kind, at, addedBy, d.stand, d.knownId).changes;
       added += n;
+      if (!n && (d.stand || d.knownId)) fill.run(d.stand, d.knownId, d.bank, d.ref);
       if (!n && d.kind === 'card_payout') relabel.run(d.bank, d.ref);
     }
   })();

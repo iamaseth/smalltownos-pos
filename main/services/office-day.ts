@@ -13,6 +13,7 @@ import { tenantTimezone } from '../routes/cash-closures';
 import { BankCheckError, bankCheck, type BankCheckRow } from './bank-check';
 import { depositsBySession, depositsStart } from './office-deposits';
 import { paidOutDays } from './office-card';
+import { payersForDeposits } from './office-payers';
 import { REASONS, explanationsFor, saveExplanation, type OfficeExplanation, type ProblemKind } from './office-explain';
 
 type Db = ReturnType<typeof getDatabase>;
@@ -81,6 +82,8 @@ export interface OfficeBankLine {
   key: string;
   problem: ProblemKind;
   explanation?: OfficeExplanation;
+  /** From the owner's Known payers list: labelled without asking (who it is, not the bank name). */
+  payer?: { who: string; kindLabel: string };
 }
 
 export interface OfficeDay {
@@ -336,6 +339,15 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
     const e = it.problem ? explained.get(it.key) : undefined;
     if (e) it.explanation = e;
   }
+  // Money from a known payer (partner, owner, envelope cash by phone…) explains itself. An
+  // explanation the owner typed still wins.
+  const payers = payersForDeposits(bankOnly.map((l) => l.depositId ?? 0), db);
+  for (const line of bankOnly) {
+    const p = line.depositId ? payers.get(line.depositId) : undefined;
+    if (!p) continue;
+    line.payer = { who: p.who, kindLabel: p.kindLabel };
+    if (!line.explanation) line.explanation = { id: 0, reason: p.kind, reasonLabel: p.kindLabel, note: p.who, by: 'Known payers', at: '', alsoKeys: [], auto: true };
+  }
   const open = items.filter((it) => it.problem && !it.explanation).length;
   const done = items.filter((it) => it.problem && it.explanation).length;
 
@@ -428,7 +440,8 @@ export function explainLine(
   ];
   const line = lines.find((l) => l.key === input.key);
   if (!line || !line.problem) throw new OfficeError(404, 'not_a_problem', 'That line does not need checking any more. Refresh the day.');
-  if (line.explanation) throw new OfficeError(409, 'already_explained', 'That line is already explained.');
+  // A label from the Known payers list can be replaced by the owner's own explanation.
+  if (line.explanation && !line.explanation.auto) throw new OfficeError(409, 'already_explained', 'That line is already explained.');
   const reason = REASONS[line.problem].find((r) => r.code === input.reason);
   if (!reason) throw new OfficeError(400, 'bad_reason', 'Choose a reason.');
   if (reason.code === 'other' && !note) throw new OfficeError(400, 'note_needed', 'Write a short note for "Other".');
