@@ -1,0 +1,75 @@
+'use client';
+
+/**
+ * BackStreet Riverside: one icon on a person's phone that holds their apps.
+ *
+ * No sign-in of its own. Each app keeps its own approval (the owner connects the phone to Purchasing,
+ * Deposit…, then the person's PIN). This page only shows the apps this phone is connected to, read
+ * from what each app remembers on the phone, and opens them. Places' devices (register iPad, KDS,
+ * the kitchen's shared phone) keep opening their one app directly.
+ */
+import { useEffect, useState } from 'react';
+
+interface Tile { key: string; name: string; path: string; icon: string; connected: () => boolean }
+
+const has = (key: string) => { try { return !!window.localStorage.getItem(key); } catch { return false; } };
+
+const TILES: Tile[] = [
+  { key: 'deposit', name: 'Deposit', path: '/deposit', icon: '/apps/deposit-192.png', connected: () => has('backstreet.depositPhone') },
+  { key: 'purchasing', name: 'Purchasing', path: '/purchasing', icon: '/apps/purchasing-192.png', connected: () => has('backstreet.buyPhone') },
+  { key: 'phone', name: 'Phone POS', path: '/phone', icon: '/apps/phone-192.png', connected: () => { try { return window.localStorage.getItem('flo.phoneLinked') === '1' || has('flo.phoneCard'); } catch { return false; } } },
+  { key: 'office', name: 'Office', path: '/office', icon: '/apps/office-192.png', connected: () => has('owner_device') },
+];
+
+export default function RiversideHome() {
+  const [tiles, setTiles] = useState<Tile[] | null>(null);
+  const [installed, setInstalled] = useState(true);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      setTiles(TILES.filter((t) => t.connected()));
+      setInstalled(window.matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true);
+    });
+  }, []);
+
+  return (
+    <main className="mx-auto max-w-md px-5 pb-10 pt-8">
+      <header className="flex items-center gap-3">
+        <img src="/apps/riverside-192.png" alt="" className="h-11 w-11 rounded-xl" />
+        <div>
+          <h1 className="text-xl font-bold leading-tight">BackStreet Riverside</h1>
+          <p className="text-sm text-neutral-600">{tiles ? (tiles.length === 1 ? '1 app on this phone' : `${tiles.length} apps on this phone`) : ' '}</p>
+        </div>
+      </header>
+
+      {tiles && tiles.length > 0 && (
+        <nav aria-label="Apps" className="mt-8 grid grid-cols-3 gap-x-4 gap-y-6">
+          {tiles.map((t) => (
+            <a key={t.key} href={t.path} className="flex flex-col items-center gap-1.5 text-center">
+              <img src={t.icon} alt="" className="h-16 w-16 rounded-2xl shadow-sm" />
+              <span className="text-sm font-medium">{t.name}</span>
+            </a>
+          ))}
+        </nav>
+      )}
+
+      {tiles && tiles.length === 0 && (
+        <section className="mt-8 rounded-2xl bg-white p-5">
+          <h2 className="font-semibold">No apps on this phone yet</h2>
+          <p className="mt-1 text-sm text-neutral-600">Ask the owner to connect this phone to your apps (Deposit, Purchasing…). Each one then shows up here.</p>
+        </section>
+      )}
+
+      {tiles && tiles.length > 0 && (
+        <p className="mt-10 text-sm text-neutral-600">Need another app? Ask the owner to connect this phone to it. It then shows up here.</p>
+      )}
+
+      {!installed && (
+        <section className="mt-6 rounded-2xl bg-white p-4 text-sm text-neutral-700">
+          <p className="font-semibold">Add to your home screen</p>
+          <p className="mt-1">iPhone: tap Share, then &quot;Add to Home Screen&quot;. Android: tap ⋮, then &quot;Install app&quot;. You then have one BackStreet Riverside icon for all your apps.</p>
+        </section>
+      )}
+    </main>
+  );
+}

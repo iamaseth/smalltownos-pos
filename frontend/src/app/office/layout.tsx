@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Office · BackStreet',
+  title: 'Office · BackStreet Riverside',
   manifest: '/office.webmanifest',
   icons: { icon: '/apps/office-192.png', apple: '/apps/office-180.png' },
   appleWebApp: { capable: true, statusBarStyle: 'default', title: 'Office' },

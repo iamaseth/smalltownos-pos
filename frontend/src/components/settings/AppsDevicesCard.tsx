@@ -33,7 +33,7 @@ function InstallGrid() {
   return (
     <div className="rounded-xl border border-border bg-card p-5">
       <h2 className="font-semibold text-foreground">Install the apps</h2>
-      <p className="mt-1 text-sm text-muted-foreground">Scan with the phone or tablet camera, then &ldquo;Add to Home screen&rdquo;. Each app gets its own icon. Signing in still needs the app&rsquo;s own check.</p>
+      <p className="mt-1 text-sm text-muted-foreground">Scan with the phone or tablet camera, then &ldquo;Add to Home screen&rdquo;. On a person&rsquo;s phone, add <b>BackStreet Riverside</b>: one icon that holds every app this phone is connected to. Register iPads, kitchen screens and the kitchen phone keep their own single app. Signing in still needs each app&rsquo;s own check.</p>
       <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         {(apps ?? []).map((a) => (
           <div key={a.key} className="rounded-lg border border-border p-2 text-center">
