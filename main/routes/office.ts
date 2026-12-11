@@ -15,6 +15,7 @@ import { OFFICE_ACCOUNTS } from '../../shared/office-accounts';
 import { MoneyError, moneyOutDay, owedBills, spending } from '../services/office-money';
 import { PurchasingError } from '../services/purchasing';
 import { payBill } from '../services/purchase-payments';
+import { cashierPerformance } from '../services/office-performance';
 import { PAYER_KINDS, PayerError, accounts, addPayer, listPayers, removePayer, setAccountName } from '../services/office-payers';
 import { DepositError, depositsPage, receiptPhoto, saveDeposit, setDepositsStart, undoDeposit } from '../services/office-deposits';
 
@@ -76,6 +77,17 @@ function who(req: Request): { id: string | null; name: string } {
   const row = id ? getDatabase().prepare('SELECT name FROM users WHERE id = ?').get(id) as { name?: string } | undefined : undefined;
   return { id, name: row?.name || user?.email || 'Owner' };
 }
+
+/** Office → Cashiers: each person's shifts, drawer over/short and QR not received for a month. */
+router.get('/cashiers', (req: Request, res: Response) => {
+  try {
+    const today = officeToday();
+    const month = typeof req.query.month === 'string' ? req.query.month : today.slice(0, 7);
+    res.json(cashierPerformance(month, today));
+  } catch (error) {
+    fail(res, error);
+  }
+});
 
 router.get('/week', (req: Request, res: Response) => {
   try {

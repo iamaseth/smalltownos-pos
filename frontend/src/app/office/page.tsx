@@ -127,7 +127,7 @@ const COPY = {
   viewMoney: 'Money out',
   viewBank: 'Bank',
   viewBooks: 'Books',
-  pages: { bankrec: 'Bank reconciliation', sales: 'Sales check', payables: 'Payables', receivables: 'Receivables', reports: 'Reports', tax: 'Tax', accounting: 'Accounting', computers: 'Computers' } as Record<string, string>,
+  pages: { bankrec: 'Bank reconciliation', sales: 'Sales check', payables: 'Payables', cashiers: 'Cashiers', receivables: 'Receivables', reports: 'Reports', tax: 'Tax', accounting: 'Accounting', computers: 'Computers' } as Record<string, string>,
   pc: {
     title: 'Computers that can use the owner login',
     intro: 'With approval on, a new computer that signs in with the owner email and password has to wait until you approve it here. Staff PIN logins, phones, the kitchen screen and the deposit app are not affected.',
@@ -1707,6 +1707,68 @@ function describeAgent(ua: string): string {
   return os ? `${browser} on ${os}` : browser;
 }
 
+interface CashierIncident { date: string; time: string; kind: 'drawer_short' | 'drawer_over' | 'qr_not_received'; amount: number; note: string | null; counted: boolean }
+interface CashierRow { name: string; shifts: number; salesUsd: number; drawerOverUsd: number; drawerShortUsd: number; qrNotReceived: number; qrNotReceivedUsd: number; lossUsd: number; incidents: CashierIncident[] }
+interface CashiersData { month: string; days: number; daysWithoutBank: number; people: CashierRow[] }
+const INCIDENT_LABEL: Record<CashierIncident['kind'], string> = { drawer_short: 'Drawer short', drawer_over: 'Drawer over', qr_not_received: 'QR not received' };
+
+/** Office → Cashiers: per person for a month (losses still count after they are explained). */
+function CashiersView() {
+  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [data, setData] = useState<CashiersData | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.get('/office/cashiers', { params: { month } }).then(({ data: d }) => { if (live) { setData(d); setErr(null); } }).catch((x) => { if (live) setErr(errorText(x)); });
+    return () => { live = false; };
+  }, [month]);
+  const usd = (n: number) => `$${n.toFixed(2)}`;
+  return (
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="text-xl font-bold">Cashiers</h2>
+        <input type="month" aria-label="Month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="rounded-lg border border-neutral-200 bg-white px-2 py-1 text-sm" />
+        {data && <span className="text-sm text-neutral-500">{data.days} days{data.daysWithoutBank ? ` · ${data.daysWithoutBank} without bank messages (QR losses not known yet)` : ''}</span>}
+      </div>
+      <p className="text-sm text-neutral-600">Money lost = drawer short + QR not received. A loss still counts after it is explained; a drawer over is shown but never makes up for a loss.</p>
+      {err && <p className="rounded-xl bg-red-100 p-3 font-semibold text-red-800">{err}</p>}
+      {data && (
+        <div className="overflow-x-auto rounded-2xl border border-neutral-200 bg-white">
+          <table className="w-full text-sm">
+            <thead className="bg-neutral-50 text-left text-xs text-neutral-500">
+              <tr><th className="px-3 py-2">Who</th><th className="px-3 py-2 text-right">Shifts</th><th className="px-3 py-2 text-right">Sales</th><th className="px-3 py-2 text-right">Drawer over</th><th className="px-3 py-2 text-right">Drawer short</th><th className="px-3 py-2 text-right">QR not received</th><th className="px-3 py-2 text-right">Money lost</th></tr>
+            </thead>
+            <tbody>
+              {data.people.length === 0 && <tr><td colSpan={7} className="px-3 py-6 text-center text-neutral-500">No shifts this month.</td></tr>}
+              {data.people.map((p) => (
+                <Fragment key={p.name}>
+                  <tr className="cursor-pointer border-t border-neutral-100 hover:bg-neutral-50" onClick={() => setOpen(open === p.name ? null : p.name)}>
+                    <td className="px-3 py-2 font-semibold">{p.name}{p.incidents.length > 0 && <span className="ml-1 text-xs font-normal text-neutral-500">({p.incidents.length})</span>}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{p.shifts}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{usd(p.salesUsd)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-neutral-600">{p.drawerOverUsd ? `+${usd(p.drawerOverUsd)}` : '—'}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{p.drawerShortUsd ? `−${usd(p.drawerShortUsd)}` : '—'}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{p.qrNotReceived ? `${p.qrNotReceived} · −${usd(p.qrNotReceivedUsd)}` : '—'}</td>
+                    <td className={`px-3 py-2 text-right font-bold tabular-nums ${p.lossUsd > 0 ? 'text-red-700' : 'text-emerald-700'}`}>{p.lossUsd > 0 ? `−${usd(p.lossUsd)}` : '$0.00'}</td>
+                  </tr>
+                  {open === p.name && p.incidents.map((i, n) => (
+                    <tr key={`${p.name}-${n}`} className="bg-neutral-50 text-xs">
+                      <td className="px-3 py-1.5 pl-6 text-neutral-500">{i.date.slice(8)} {i.time}</td>
+                      <td colSpan={4} className="px-3 py-1.5">{INCIDENT_LABEL[i.kind]}{i.note ? ` · ${i.note}` : ''}{!i.counted ? ' · not counted (explained)' : ''}</td>
+                      <td colSpan={2} className={`px-3 py-1.5 text-right font-semibold tabular-nums ${i.kind === 'drawer_over' ? 'text-neutral-600' : i.counted ? 'text-red-700' : 'text-neutral-400 line-through'}`}>{i.kind === 'drawer_over' ? '+' : '−'}{usd(i.amount)}</td>
+                    </tr>
+                  ))}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function ComputersView() {
   const [data, setData] = useState<DevicesData | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -2011,11 +2073,11 @@ function PhonesView() {
   );
 }
 
-type OfficePageKey = 'bankrec' | 'sales' | 'payables' | 'receivables' | 'reports' | 'tax' | 'accounting' | 'computers';
-type View = 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec' | 'phones' | 'accounts' | 'computers';
-const PAGES: OfficePageKey[] = ['sales', 'bankrec', 'payables', 'receivables', 'reports', 'tax', 'accounting', 'computers'];
-const PAGE_OF: Record<View, OfficePageKey> = { computers: 'computers', accounts: 'bankrec', phones: 'bankrec', bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
-const FIRST_VIEW: Record<OfficePageKey, View> = { bankrec: 'bankrec', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'pl', tax: 'tax', accounting: 'books', computers: 'computers' };
+type OfficePageKey = 'bankrec' | 'sales' | 'cashiers' | 'payables' | 'receivables' | 'reports' | 'tax' | 'accounting' | 'computers';
+type View = 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec' | 'phones' | 'accounts' | 'computers' | 'cashiers';
+const PAGES: OfficePageKey[] = ['sales', 'cashiers', 'bankrec', 'payables', 'receivables', 'reports', 'tax', 'accounting', 'computers'];
+const PAGE_OF: Record<View, OfficePageKey> = { cashiers: 'cashiers', computers: 'computers', accounts: 'bankrec', phones: 'bankrec', bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
+const FIRST_VIEW: Record<OfficePageKey, View> = { bankrec: 'bankrec', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'pl', tax: 'tax', accounting: 'books', computers: 'computers', cashiers: 'cashiers' };
 const monthLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 export default function OfficePage() {
@@ -2220,6 +2282,7 @@ export default function OfficePage() {
       {view === 'phones' && <PhonesView />}
       {view === 'accounts' && <AccountsView />}
       {view === 'computers' && <ComputersView />}
+      {view === 'cashiers' && <CashiersView />}
       {view === 'bankrec' && (brec && brec.from.slice(0, 7) === date.slice(0, 7) ? <BankRecView data={brec} onChanged={() => setTick((n) => n + 1)} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'tax' && (tax && tax.from.slice(0, 7) === date.slice(0, 7) ? <TaxView data={tax} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'books' && books && <BooksView page={books} date={date} period={booksPeriod} onPage={setBooks} />}
