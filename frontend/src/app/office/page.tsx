@@ -124,7 +124,37 @@ const COPY = {
   viewMoney: 'Money out',
   viewBank: 'Bank',
   viewBooks: 'Books',
-  pages: { bankrec: 'Bank reconciliation', sales: 'Sales check', payables: 'Payables', receivables: 'Receivables', reports: 'Reports', tax: 'Tax', accounting: 'Accounting' } as Record<string, string>,
+  pages: { bankrec: 'Bank reconciliation', sales: 'Sales check', payables: 'Payables', receivables: 'Receivables', reports: 'Reports', tax: 'Tax', accounting: 'Accounting', computers: 'Computers' } as Record<string, string>,
+  pc: {
+    title: 'Computers that can use the owner login',
+    intro: 'With approval on, a new computer that signs in with the owner email and password has to wait until you approve it here. Staff PIN logins, phones, the kitchen screen and the deposit app are not affected.',
+    offNow: 'Approval is off: the owner email and password work on any computer.',
+    onNow: 'Approval is on. New computers wait for you.',
+    turnOn: 'Turn on computer approval',
+    turnOnHint: 'This computer is approved in the same step. Every other computer will have to wait for your approval.',
+    myLaptop: 'Owner laptop',
+    nameThis: 'Name for this computer',
+    namePh: 'Name (Office PC…)',
+    waiting: 'Waiting for approval',
+    asked: (w: string) => `asked ${w}`,
+    approve: 'Approve',
+    refuse: 'Refuse',
+    approved: 'Approved computers',
+    thisOne: 'this computer',
+    lastUsed: (w: string) => `last used ${w}`,
+    never: 'not yet',
+    remove: 'Remove',
+    turnOff: 'Turn approval off',
+    recovery: 'Lost every approved computer? In Railway, add the variable OWNER_DEVICE_APPROVAL = off to switch it off.',
+    envOff: 'Switched off on Railway (OWNER_DEVICE_APPROVAL = off). Remove that variable first to turn approval on.',
+    codesTitle: 'Your recovery codes',
+    codesHow: 'If you ever have no approved computer, type one of these on the "waiting for approval" screen. Each code works once. Print them or write them down, and keep them somewhere safe, away from the till.',
+    codesOnce: 'They are shown only now. Nobody, not even Office, can show them again.',
+    print: 'Print',
+    savedThem: 'I saved them',
+    codesLeft: (n: number) => `Recovery codes left: ${n}.`,
+    makeCodes: 'Make a new set',
+  },
   kp: {
     accounts: 'Money accounts',
     aba: 'ABA (cash deposits)',
@@ -1659,6 +1689,132 @@ function BankRecView({ data, onChanged }: { data: BankRecData; onChanged: () => 
   );
 }
 
+interface OwnerDevice { id: number; label: string; userAgent: string; createdAt: string; approvedAt: string | null; lastUsedAt: string | null; state: 'approved' | 'pending'; thisOne: boolean }
+interface DevicesData { approvalOn: boolean; envOff: boolean; codesLeft: number; devices: OwnerDevice[]; codes?: string[] }
+
+/** "Chrome on Windows" from a browser's user agent; enough to recognise a computer. */
+function describeAgent(ua: string): string {
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+  const os = /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iPhone/iPad' : /Mac OS X/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '';
+  return os ? `${browser} on ${os}` : browser;
+}
+
+function ComputersView() {
+  const [data, setData] = useState<DevicesData | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [labels, setLabels] = useState<Record<number, string>>({});
+  const [codes, setCodes] = useState<string[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.get('/owner-device/list').then(({ data: d }) => { if (live) setData(d); }).catch((x) => { if (live) setErr(errorText(x)); });
+    return () => { live = false; };
+  }, []);
+  const post = (path: string, body: Record<string, unknown> = {}) => {
+    setBusy(true);
+    setErr(null);
+    api.post(path, body).then(({ data: d }) => setData(d)).catch((x) => setErr(errorText(x))).finally(() => setBusy(false));
+  };
+  const turnOn = () => {
+    setBusy(true);
+    setErr(null);
+    api.post('/owner-device/hello')
+      .then(({ data: h }) => { try { localStorage.setItem('owner_device', h.token); } catch { /* ignore */ } return api.post('/owner-device/turn-on', { label: labels[0] || COPY.pc.myLaptop }); })
+      .then(({ data: d }) => { setData(d); if (d.codes) setCodes(d.codes); })
+      .catch((x) => setErr(errorText(x)))
+      .finally(() => setBusy(false));
+  };
+  const newCodes = () => {
+    setBusy(true);
+    setErr(null);
+    api.post('/owner-device/codes').then(({ data: d }) => { setData(d); setCodes(d.codes); }).catch((x) => setErr(errorText(x))).finally(() => setBusy(false));
+  };
+  const when = (t: string | null) => (t ? whenLocal(t) : COPY.pc.never);
+  const waiting = data?.devices.filter((d) => d.state === 'pending') ?? [];
+  const approved = data?.devices.filter((d) => d.state === 'approved') ?? [];
+  return (
+    <div className="space-y-3">
+      {err && <p className="rounded-xl bg-red-100 p-3 font-semibold text-red-800">{err}</p>}
+      <section className="rounded-2xl border border-neutral-200 bg-white p-4">
+        <h2 className="font-bold">{COPY.pc.title}</h2>
+        <p className="mt-1 text-sm text-neutral-700">{COPY.pc.intro}</p>
+        {data && !data.approvalOn && (
+          <div className="mt-3 space-y-2">
+            {data.envOff && <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">{COPY.pc.envOff}</p>}
+            <p className="text-sm font-semibold text-neutral-800">{COPY.pc.offNow}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <input value={labels[0] ?? ''} onChange={(x) => setLabels((l) => ({ ...l, 0: x.target.value }))} placeholder={COPY.pc.myLaptop} aria-label={COPY.pc.nameThis} maxLength={40}
+                className="h-10 w-56 rounded-lg border border-neutral-300 px-3 text-sm" />
+              <button type="button" disabled={busy || data.envOff} onClick={turnOn} className="h-10 rounded-lg bg-neutral-900 px-4 text-sm font-semibold text-white disabled:opacity-40">{COPY.pc.turnOn}</button>
+            </div>
+            <p className="text-xs text-neutral-600">{COPY.pc.turnOnHint}</p>
+          </div>
+        )}
+        {data?.approvalOn && <p className="mt-2 text-sm font-semibold text-emerald-700">{COPY.pc.onNow}</p>}
+      </section>
+
+      {codes && (
+        <section className="rounded-2xl border-2 border-neutral-900 bg-white p-4 print:border-0">
+          <h2 className="text-lg font-bold">{COPY.pc.codesTitle}</h2>
+          <p className="mt-1 text-sm text-neutral-700">{COPY.pc.codesHow}</p>
+          <ol className="mt-3 grid grid-cols-2 gap-2 font-mono text-xl font-bold tracking-wider sm:grid-cols-4">
+            {codes.map((c) => <li key={c} className="rounded-lg bg-neutral-100 px-3 py-2 text-center">{c}</li>)}
+          </ol>
+          <p className="mt-3 text-sm font-semibold text-red-800">{COPY.pc.codesOnce}</p>
+          <div className="mt-3 flex flex-wrap gap-2 print:hidden">
+            <button type="button" onClick={() => window.print()} className="h-10 rounded-lg bg-neutral-900 px-4 text-sm font-semibold text-white">{COPY.pc.print}</button>
+            <button type="button" onClick={() => setCodes(null)} className="h-10 rounded-lg border border-neutral-300 px-4 text-sm font-semibold">{COPY.pc.savedThem}</button>
+          </div>
+        </section>
+      )}
+
+      {data?.approvalOn && waiting.length > 0 && (
+        <section className="overflow-hidden rounded-2xl border border-amber-300 bg-amber-50">
+          <h2 className="px-3 py-2 font-bold text-amber-900">{COPY.pc.waiting}</h2>
+          <ul className="divide-y divide-amber-200">
+            {waiting.map((d) => (
+              <li key={d.id} className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-sm">
+                <span className="min-w-48 font-semibold">{describeAgent(d.userAgent)}</span>
+                <span className="text-neutral-700">{COPY.pc.asked(when(d.createdAt))}</span>
+                <input value={labels[d.id] ?? ''} onChange={(x) => setLabels((l) => ({ ...l, [d.id]: x.target.value }))} placeholder={COPY.pc.namePh} aria-label={COPY.pc.nameThis} maxLength={40}
+                  className="ml-auto h-9 w-44 rounded-md border border-neutral-300 bg-white px-2" />
+                <button type="button" disabled={busy} onClick={() => post(`/owner-device/${d.id}/refuse`)} className="h-9 rounded-md border border-neutral-300 bg-white px-3 font-semibold disabled:opacity-40">{COPY.pc.refuse}</button>
+                <button type="button" disabled={busy} onClick={() => post(`/owner-device/${d.id}/approve`, { label: labels[d.id] })} className="h-9 rounded-md bg-neutral-900 px-3 font-semibold text-white disabled:opacity-40">{COPY.pc.approve}</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {data?.approvalOn && (
+        <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+          <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.pc.approved}</h2>
+          <ul className="divide-y divide-neutral-100">
+            {approved.map((d) => (
+              <li key={d.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2.5 text-sm">
+                <span className="w-44 font-semibold">{d.label || describeAgent(d.userAgent)}{d.thisOne && <span className="ml-2 rounded bg-emerald-100 px-1.5 py-0.5 text-xs text-emerald-800">{COPY.pc.thisOne}</span>}</span>
+                <span className="text-neutral-700">{describeAgent(d.userAgent)}</span>
+                <span className="text-neutral-600">{COPY.pc.lastUsed(when(d.lastUsedAt ?? d.approvedAt))}</span>
+                {!d.thisOne && (
+                  <button type="button" disabled={busy} onClick={() => post(`/owner-device/${d.id}/remove`)} className="ml-auto text-sm font-semibold text-neutral-600 underline disabled:opacity-40">{COPY.pc.remove}</button>
+                )}
+              </li>
+            ))}
+          </ul>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-100 px-3 py-2">
+            <p className="text-xs text-neutral-600">
+              <span className="font-semibold text-neutral-800">{COPY.pc.codesLeft(data.codesLeft)}</span>{' '}
+              <button type="button" disabled={busy} onClick={newCodes} className="font-semibold underline disabled:opacity-40">{COPY.pc.makeCodes}</button>
+              <span className="block">{COPY.pc.recovery}</span>
+            </p>
+            <button type="button" disabled={busy} onClick={() => post('/owner-device/turn-off')} className="text-sm font-semibold text-neutral-600 underline disabled:opacity-40">{COPY.pc.turnOff}</button>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
 interface KnownPayer { id: number; bankName: string; who: string; kind: string; kindLabel: string; seen: number }
 interface AccountsData {
   payers: KnownPayer[]; kinds: { code: string; label: string }[];
@@ -1847,11 +2003,11 @@ function PhonesView() {
   );
 }
 
-type OfficePageKey = 'bankrec' | 'sales' | 'payables' | 'receivables' | 'reports' | 'tax' | 'accounting';
-type View = 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec' | 'phones' | 'accounts';
-const PAGES: OfficePageKey[] = ['sales', 'bankrec', 'payables', 'receivables', 'reports', 'tax', 'accounting'];
-const PAGE_OF: Record<View, OfficePageKey> = { accounts: 'bankrec', phones: 'bankrec', bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
-const FIRST_VIEW: Record<OfficePageKey, View> = { bankrec: 'bankrec', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'pl', tax: 'tax', accounting: 'books' };
+type OfficePageKey = 'bankrec' | 'sales' | 'payables' | 'receivables' | 'reports' | 'tax' | 'accounting' | 'computers';
+type View = 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec' | 'phones' | 'accounts' | 'computers';
+const PAGES: OfficePageKey[] = ['sales', 'bankrec', 'payables', 'receivables', 'reports', 'tax', 'accounting', 'computers'];
+const PAGE_OF: Record<View, OfficePageKey> = { computers: 'computers', accounts: 'bankrec', phones: 'bankrec', bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
+const FIRST_VIEW: Record<OfficePageKey, View> = { bankrec: 'bankrec', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'pl', tax: 'tax', accounting: 'books', computers: 'computers' };
 const monthLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 export default function OfficePage() {
@@ -2055,6 +2211,7 @@ export default function OfficePage() {
       {view === 'receivables' && recv && <ReceivablesView data={recv} />}
       {view === 'phones' && <PhonesView />}
       {view === 'accounts' && <AccountsView />}
+      {view === 'computers' && <ComputersView />}
       {view === 'bankrec' && (brec && brec.from.slice(0, 7) === date.slice(0, 7) ? <BankRecView data={brec} onChanged={() => setTick((n) => n + 1)} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'tax' && (tax && tax.from.slice(0, 7) === date.slice(0, 7) ? <TaxView data={tax} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'books' && books && <BooksView page={books} date={date} period={booksPeriod} onPage={setBooks} />}
