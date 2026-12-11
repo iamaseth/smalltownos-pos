@@ -106,12 +106,16 @@ function useBlobUrl(path: string | null, version: number): string | null {
   const key = `${path}#${version}`;
   useEffect(() => {
     if (!path) return;
-    let made: string | null = null;
+    // A data URL, not a blob: URL: the page's security rules only allow data: pictures.
     let live = true;
     api.get(path, { responseType: 'blob' })
-      .then(({ data }) => { if (live) { made = URL.createObjectURL(data as Blob); setGot({ key, url: made }); } })
+      .then(({ data }) => {
+        const reader = new FileReader();
+        reader.onload = () => { if (live) setGot({ key, url: String(reader.result) }); };
+        reader.readAsDataURL(data as Blob);
+      })
       .catch(() => { if (live) setGot({ key, url: null }); });
-    return () => { live = false; if (made) URL.revokeObjectURL(made); };
+    return () => { live = false; };
   }, [path, key]);
   return path && got?.key === key ? got.url : null;
 }
