@@ -551,6 +551,7 @@
     "importHelp": "選擇包含以下欄位的 CSV 檔案：name, name_km, base_unit, pack_size, pack_label, pack_price。name_km（高棉語名稱）為選填，因此舊的五欄檔案仍可使用。pack_price 是整包價格，單位成本會據此計算。不會匯入庫存，清單中已有的食材永遠不會被修改。",
     "importVendor": "所有品項的供應商（選填）",
     "importNew": "{count} 項新食材",
+    "importUpdate": "{count} ingredients will be updated (name, Khmer or category)",
     "importSkipped": "{count} 項已在清單中（略過）",
     "importErrors": "{count} 列有問題",
     "importConfirm": "匯入 {count} 項食材",
@@ -585,6 +586,7 @@
     "reasonSimilar": "名稱相似",
     "inThisFile": "在此檔案中",
     "importAsNew": "以新項目匯入",
+    "importTickAll": "全部勾選",
     "perUnitCost": "每 {unit} {cost}",
     "findIngredient": "尋找食材"
   },

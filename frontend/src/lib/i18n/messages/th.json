@@ -551,6 +551,7 @@
     "importHelp": "เลือกไฟล์ CSV ที่มีคอลัมน์: name, name_km, base_unit, pack_size, pack_label, pack_price โดย name_km (ชื่อภาษาเขมร) ไม่บังคับ ไฟล์เก่าแบบห้าคอลัมน์จึงยังใช้ได้ pack_price คือราคาทั้งแพ็ก ระบบจะคำนวณต้นทุนต่อหน่วยจากราคานี้ ไม่มีการนำเข้าสต็อก และวัตถุดิบที่มีอยู่แล้วจะไม่ถูกเปลี่ยนแปลง",
     "importVendor": "ซัพพลายเออร์สำหรับทุกรายการ (ไม่บังคับ)",
     "importNew": "วัตถุดิบใหม่ {count} รายการ",
+    "importUpdate": "{count} ingredients will be updated (name, Khmer or category)",
     "importSkipped": "มีอยู่ในรายการแล้ว {count} รายการ (ข้าม)",
     "importErrors": "มี {count} แถวที่มีปัญหา",
     "importConfirm": "นำเข้าวัตถุดิบ {count} รายการ",
@@ -585,6 +586,7 @@
     "reasonSimilar": "ชื่อคล้ายกัน",
     "inThisFile": "ในไฟล์นี้",
     "importAsNew": "นำเข้าเป็นรายการใหม่",
+    "importTickAll": "เลือกทั้งหมด",
     "perUnitCost": "{cost} ต่อ {unit}",
     "findIngredient": "ค้นหาวัตถุดิบ"
   },

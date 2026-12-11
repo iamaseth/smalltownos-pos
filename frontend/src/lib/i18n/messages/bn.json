@@ -551,6 +551,7 @@
     "importHelp": "এই কলামগুলোসহ একটি CSV ফাইল বেছে নিন: name, name_km, base_unit, pack_size, pack_label, pack_price। name_km (খেমার নাম) ঐচ্ছিক, তাই পুরোনো পাঁচ কলামের ফাইলও চলে। pack_price হলো পুরো প্যাকের দাম; প্রতি এককের খরচ এখান থেকে হিসাব হয়। স্টক আমদানি হয় না এবং তালিকায় থাকা উপকরণ কখনো বদলানো হয় না।",
     "importVendor": "সব আইটেমের সরবরাহকারী (ঐচ্ছিক)",
     "importNew": "{count}টি নতুন উপাদান",
+    "importUpdate": "{count} ingredients will be updated (name, Khmer or category)",
     "importSkipped": "{count}টি ইতিমধ্যে তালিকায় আছে (বাদ দেওয়া হয়েছে)",
     "importErrors": "{count}টি সারিতে সমস্যা আছে",
     "importConfirm": "{count}টি উপাদান ইমপোর্ট করুন",
@@ -585,6 +586,7 @@
     "reasonSimilar": "কাছাকাছি নাম",
     "inThisFile": "এই ফাইলে",
     "importAsNew": "নতুন হিসেবে আমদানি করুন",
+    "importTickAll": "সব টিক দিন",
     "perUnitCost": "প্রতি {unit} {cost}",
     "findIngredient": "উপকরণ খুঁজুন"
   },

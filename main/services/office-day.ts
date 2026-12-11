@@ -10,9 +10,10 @@
  */
 import { dayBoundsInTimezone, getDatabase, localDateInTimezone, parseDbTimestamp, tenantBusinessDayStartTime } from '../db';
 import { tenantTimezone } from '../routes/cash-closures';
-import { BankCheckError, bankCheck, type BankCheckRow } from './bank-check';
+import { BankCheckError, bankCheck, exchangeRate, type BankCheckRow } from './bank-check';
 import { depositsBySession, depositsStart } from './office-deposits';
 import { paidOutDays } from './office-card';
+import { payersForDeposits } from './office-payers';
 import { REASONS, explanationsFor, saveExplanation, type OfficeExplanation, type ProblemKind } from './office-explain';
 
 type Db = ReturnType<typeof getDatabase>;
@@ -58,6 +59,8 @@ export interface OfficeTicket {
 export interface OfficeShift {
   sessionId: number | null;
   cashier: string;
+  /** Day or night shift, by when it opened (same rule as the envelopes on the Deposits page). */
+  part: 'morning' | 'night' | null;
   opened: string | null; closed: string | null;   // local 'D MMM HH:MM'
   /** differenceUsd: dollars and riel together (what is missing or extra). dollarsOnlyUsd / differenceKhr: the split, for the note. */
   cash: { status: ShiftCash; expectedUsd: number | null; countedUsd: number | null; differenceUsd: number | null; dollarsOnlyUsd: number | null; differenceKhr: number | null; reviewed: boolean };
@@ -79,6 +82,8 @@ export interface OfficeBankLine {
   key: string;
   problem: ProblemKind;
   explanation?: OfficeExplanation;
+  /** From the owner's Known payers list: labelled without asking (who it is, not the bank name). */
+  payer?: { who: string; kindLabel: string };
 }
 
 export interface OfficeDay {
@@ -94,6 +99,21 @@ export interface OfficeDay {
     problems: number;
     /** Problems already explained. */
     explained: number;
+    /**
+     * Sold against what came in, for the day. Card is left out until the card company pays it.
+     * shortUsd < 0 is money missing. Explained lines are left out (cashUsd/qrUsd say what is left).
+     */
+    money: {
+      salesUsd: number;
+      cashUsd: number;          // drawer counts: + over, - short (shifts not explained)
+      qrUsd: number;            // QR money with no ticket, less QR tickets with no money (not explained)
+      rungAsCashUsd: number;    // + cash tickets the bank got by QR (their drawer is short by the same)
+      shortUsd: number;
+      state: 'balanced' | 'mixup' | 'short' | 'over';
+      cardWaitingUsd: number; cardWaiting: number;
+      cashNotCounted: number;   // shifts still open or closed without a count
+      qrNotUploaded: number;
+    };
   };
   /** Reasons the owner can pick, by kind of problem. */
   reasons: typeof REASONS;
@@ -263,6 +283,7 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
     shifts.push({
       sessionId: id,
       cashier: s?.opened_by_name || (id === null ? 'No shift' : `Shift #${id}`),
+      part: s?.opened_at ? (() => { const h = Number(localParts(s.opened_at, tz)?.hm.slice(0, 2)); return h >= 5 && h < 16 ? 'morning' as const : 'night' as const; })() : null,
       opened: localParts(s?.opened_at ?? null, tz)?.dayHm ?? null,
       closed: localParts(s?.closed_at ?? null, tz)?.dayHm ?? null,
       cash: {
@@ -318,13 +339,22 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
     const e = it.problem ? explained.get(it.key) : undefined;
     if (e) it.explanation = e;
   }
+  // Money from a known payer (partner, owner, envelope cash by phone…) explains itself. An
+  // explanation the owner typed still wins.
+  const payers = payersForDeposits(bankOnly.map((l) => l.depositId ?? 0), db);
+  for (const line of bankOnly) {
+    const p = line.depositId ? payers.get(line.depositId) : undefined;
+    if (!p) continue;
+    line.payer = { who: p.who, kindLabel: p.kindLabel };
+    if (!line.explanation) line.explanation = { id: 0, reason: p.kind, reasonLabel: p.kindLabel, note: p.who, by: 'Known payers', at: '', alsoKeys: [], auto: true };
+  }
   const open = items.filter((it) => it.problem && !it.explanation).length;
   const done = items.filter((it) => it.problem && it.explanation).length;
 
   const all = shifts.flatMap((s) => s.tickets);
   const qr = all.filter((t) => t.method === 'qr');
   const counted = shifts.filter((s) => s.cash.countedUsd !== null);
-  const rate = 4100;
+  const rate = exchangeRate(db);
   return {
     date,
     bankCoverage: { first: localParts(bank.first, tz)?.dayHm ?? null, last: localParts(bank.last, tz)?.dayHm ?? null, messages: bank.messages },
@@ -357,6 +387,7 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
       },
       problems: open,
       explained: done,
+      money: dayMoney(shifts, all, bankOnly, rate),
     },
     reasons: REASONS,
     shifts,
@@ -368,6 +399,33 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
  * Explain one line that needs checking, and the lines linked to it if asked. Checked against the
  * day as it is now: the line must still need checking and not be explained already.
  */
+/** Sold against what came in (see OfficeDay.summary.money). */
+function dayMoney(shifts: OfficeShift[], all: OfficeTicket[], bankOnly: OfficeBankLine[], rate: number): OfficeDay['summary']['money'] {
+  const sales = round2(all.reduce((a, t) => a + t.amount, 0));
+  let cash = 0;
+  let rungAsCash = 0;
+  for (const sh of shifts) {
+    if (sh.cash.differenceUsd === null || sh.explanation) continue;
+    cash += sh.cash.differenceUsd;
+    rungAsCash += sh.tickets.filter((t) => t.method === 'cash' && t.status === 'bank_got_it').reduce((a, t) => a + t.amount, 0);
+  }
+  // QR money with no ticket counts too (a table paying two tickets at once, a tip). Transfers of $100 or more
+  // and explained lines (owner money, a known payer) are left out.
+  const noTicket = bankOnly.filter((l) => l.status === 'bank_only' && !l.explanation)
+    .reduce((a, l) => a + (l.currency === 'KHR' ? l.amount / rate : l.amount), 0);
+  const qr = noTicket - all.filter((t) => t.status === 'no_money' && !t.explanation).reduce((a, t) => a + t.amount, 0);
+  const short = round2(cash + qr + rungAsCash);
+  const off = Math.abs(cash) * 100 >= MATCH_CENTS || Math.abs(qr) * 100 >= MATCH_CENTS;
+  const state = Math.abs(short) * 100 < MATCH_CENTS ? (off ? 'mixup' : 'balanced') : short < 0 ? 'short' : 'over';
+  const waiting = all.filter((t) => t.method === 'card' && t.status === 'to_verify');
+  return {
+    salesUsd: sales, cashUsd: round2(cash), qrUsd: round2(qr), rungAsCashUsd: round2(rungAsCash), shortUsd: short, state,
+    cardWaitingUsd: round2(waiting.reduce((a, t) => a + t.amount, 0)), cardWaiting: waiting.length,
+    cashNotCounted: shifts.filter((sh) => sh.sessionId !== null && (sh.cash.status === 'open' || sh.cash.status === 'not_counted')).length,
+    qrNotUploaded: all.filter((t) => t.status === 'not_uploaded').length,
+  };
+}
+
 export function explainLine(
   input: { date: unknown; key: unknown; reason: unknown; note: unknown; withLinks: unknown },
   user: { id: string | null; name: string },
@@ -382,7 +440,8 @@ export function explainLine(
   ];
   const line = lines.find((l) => l.key === input.key);
   if (!line || !line.problem) throw new OfficeError(404, 'not_a_problem', 'That line does not need checking any more. Refresh the day.');
-  if (line.explanation) throw new OfficeError(409, 'already_explained', 'That line is already explained.');
+  // A label from the Known payers list can be replaced by the owner's own explanation.
+  if (line.explanation && !line.explanation.auto) throw new OfficeError(409, 'already_explained', 'That line is already explained.');
   const reason = REASONS[line.problem].find((r) => r.code === input.reason);
   if (!reason) throw new OfficeError(400, 'bad_reason', 'Choose a reason.');
   if (reason.code === 'other' && !note) throw new OfficeError(400, 'note_needed', 'Write a short note for "Other".');
@@ -409,6 +468,9 @@ export interface OfficeWeekDay {
   /** Lines still waiting on something outside Office: card payouts, bank messages not uploaded, an open shift. */
   waiting: number;
   state: WeekDayState;
+  /** Sold against what came in (as summary.money.shortUsd): < 0 missing, > 0 extra. */
+  short: number;
+  money: 'balanced' | 'mixup' | 'short' | 'over' | 'none';
 }
 
 export interface OfficeWeek { start: string; end: string; today: string; days: OfficeWeekDay[] }
@@ -429,7 +491,7 @@ export function officeWeek(date: string, db: Db = getDatabase()): OfficeWeek {
   for (let i = 0; i < 7; i++) {
     const d = addDays(start, i);
     if (d > today) {
-      days.push({ date: d, sales: 0, cash: 0, card: 0, qr: 0, tickets: 0, problems: 0, explained: 0, waiting: 0, state: 'future' });
+      days.push({ date: d, sales: 0, cash: 0, card: 0, qr: 0, tickets: 0, problems: 0, explained: 0, waiting: 0, state: 'future', short: 0, money: 'none' });
       continue;
     }
     const day = officeDay(d, db);
@@ -442,7 +504,7 @@ export function officeWeek(date: string, db: Db = getDatabase()): OfficeWeek {
       : s.problems > 0 ? 'to_check'
       : waiting > 0 ? 'waiting'
       : 'done';
-    days.push({ date: d, sales, cash, card: s.card.total, qr: s.qr.total, tickets: s.tickets.all, problems: s.problems, explained: s.explained, waiting, state });
+    days.push({ date: d, sales, cash, card: s.card.total, qr: s.qr.total, tickets: s.tickets.all, problems: s.problems, explained: s.explained, waiting, state, short: s.money.shortUsd, money: state === 'empty' ? 'none' : s.money.state });
   }
   return { start, end: addDays(start, 6), today, days };
 }

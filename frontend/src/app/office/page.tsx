@@ -4,15 +4,17 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { BankCheck } from '@/components/reports/BankCheck';
 import { shrinkPhoto } from '@/lib/receipt-photo';
 import Link from 'next/link';
-import { CalendarDays, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Lock, RefreshCw } from 'lucide-react';
 import api from '@/lib/api';
+import { useAuthStore } from '@/store/auth';
 
 /* ── Types (from GET /api/office/day) ─────────────────────────────────── */
 
 type TicketStatus = 'ok' | 'tip' | 'no_money' | 'not_uploaded' | 'bank_got_it' | 'to_verify' | 'shift_short' | 'shift_over' | 'shift_open' | 'not_counted';
 type ShiftCash = 'balanced' | 'short' | 'over' | 'open' | 'not_counted';
 type ProblemKind = 'no_money' | 'rung_wrong' | 'shift' | 'bank';
-interface Explanation { id: number; reason: string; reasonLabel: string; note: string | null; by: string; at: string; alsoKeys: string[] }
+interface Explanation { id: number; reason: string; reasonLabel: string; note: string | null; by: string; at: string; alsoKeys: string[]; auto?: boolean }
 /** What every line that can need checking carries. */
 interface Checkable { key: string; problem?: ProblemKind; explanation?: Explanation; links?: string[] }
 interface Ticket extends Checkable {
@@ -23,6 +25,7 @@ interface Ticket extends Checkable {
 }
 interface Shift extends Checkable {
   sessionId: number | null; cashier: string; opened: string | null; closed: string | null;
+  part?: 'morning' | 'night' | null;
   cash: { status: ShiftCash; expectedUsd: number | null; countedUsd: number | null; differenceUsd: number | null; differenceKhr: number | null; reviewed: boolean };
   totals: { cash: number; card: number; qr: number; other: number };
   counts: { tickets: number; ok: number; toVerify: number; notMatched: number; inShiftOff: number };
@@ -41,6 +44,11 @@ interface Day {
     tickets: { all: number; ok: number; toVerify: number; notMatched: number };
     problems: number;
     explained: number;
+    money: {
+      salesUsd: number; cashUsd: number; qrUsd: number; rungAsCashUsd: number; shortUsd: number;
+      state: 'balanced' | 'mixup' | 'short' | 'over';
+      cardWaitingUsd: number; cardWaiting: number; cashNotCounted: number; qrNotUploaded: number;
+    };
   };
   reasons: Record<ProblemKind, { code: string; label: string }[]>;
   shifts: Shift[];
@@ -48,7 +56,7 @@ interface Day {
 }
 
 type WeekState = 'done' | 'to_check' | 'waiting' | 'empty' | 'future';
-interface WeekDay { date: string; sales: number; cash: number; card: number; qr: number; tickets: number; problems: number; explained: number; waiting: number; state: WeekState }
+interface WeekDay { date: string; sales: number; cash: number; card: number; qr: number; tickets: number; problems: number; explained: number; waiting: number; state: WeekState ; short: number; money: 'balanced' | 'mixup' | 'short' | 'over' | 'none' }
 interface Week { start: string; end: string; today: string; days: WeekDay[] }
 
 interface Envelope { sessionId: number; cashier: string; date: string; part?: 'morning' | 'night'; closedAt: string | null; usdCents: number; khrRiel: number }
@@ -78,6 +86,9 @@ const COPY = {
   refresh: 'Refresh',
   loading: 'Loading…',
   ownerOnly: 'Office is for the owner only.',
+  loginFirst: 'Log in to open Office.',
+  otherUser: 'You are logged in as someone else on this computer.',
+  loginOwner: 'Log in as the owner',
   backToPos: 'Back to the POS',
   couldNotLoad: 'Could not load this day.',
   cash: 'Cash',
@@ -114,7 +125,34 @@ const COPY = {
   viewBank: 'Bank',
   viewBooks: 'Books',
   pages: { bankrec: 'Bank reconciliation', sales: 'Sales check', payables: 'Payables', receivables: 'Receivables', reports: 'Reports', tax: 'Tax', accounting: 'Accounting' } as Record<string, string>,
-  subs: { phones: 'Deposit app', bankrec: 'This month', bank: 'Add bank messages', deposits: 'Deposits', card: 'Card payouts', day: 'Day', week: 'Week', month: 'Month' } as Record<string, string>,
+  kp: {
+    accounts: 'Money accounts',
+    aba: 'ABA (cash deposits)',
+    abaDeposits: (n: number, last: string | null) => `${n} deposit${n === 1 ? '' : 's'} recorded${last ? ` · last ${last}` : ''}`,
+    standName: 'Name (Night QR, Day QR…)',
+    standNameFor: (s: string) => `Name for QR stand ${s}`,
+    stand: (s: string) => `ACLEDA QR · stand ${s}`,
+    messages: (n: number) => `${n} message${n === 1 ? '' : 's'}`,
+    uploadedTo: (w: string) => `Uploaded up to ${w}`,
+    noStands: 'No ACLEDA messages with a stand yet. Upload both QR chats in Add bank messages.',
+    withoutStand: (n: number) => `${n} older message${n === 1 ? ' has' : 's have'} no stand yet. Upload both QR chats again once; nothing is counted twice.`,
+    title: 'Known payers',
+    ownerOnly: 'Owner only',
+    intro: 'Business people only: partners, owners, staff who send cash by phone, the card company, the landlord. Their bank payments are labelled for you. Guest names from the bank are never kept.',
+    bankNameCol: 'Name in the bank message',
+    whoCol: 'Who',
+    kindCol: 'Their money is',
+    seenCol: 'Seen',
+    bankNamePh: 'Name as the bank shows it',
+    whoPh: 'Who (Thida · partner)',
+    add: 'Add',
+    remove: 'Remove',
+    none: 'No one on the list yet.',
+    reupload: 'After adding someone, upload the QR chats again once so older payments get their label too.',
+    fromList: 'from Known payers',
+    change: 'Change',
+  },
+  subs: { phones: 'Deposit app', accounts: 'Accounts', bankrec: 'This month', bank: 'Add bank messages', deposits: 'Deposits', card: 'Card payouts', day: 'Day', week: 'Week', month: 'Month' } as Record<string, string>,
   pl: {
     title: 'Profit and loss',
     sales: 'Sales', cost: 'Cost of food and drinks', expenses: 'Running costs', other: 'Other income and costs',
@@ -302,7 +340,7 @@ const COPY = {
   weekLabel: (a: string, b: string) => `${a} – ${b}`,
   prevWeek: 'Previous week',
   nextWeek: 'Next week',
-  wk: { day: 'Day', sales: 'Sales', cash: 'Cash', card: 'Card', qr: 'QR', state: 'Check' },
+  wk: { day: 'Day', sales: 'Sales', cash: 'Cash', card: 'Card', qr: 'QR', short: 'Short / over', ok: 'OK', mixup: 'Mix-up, OK', state: 'Check' },
   weekTotal: 'Week',
   stDone: (n: number) => (n ? `✓ Done · ${n} explained` : '✓ Done'),
   stToCheck: (n: number) => `${n} to check`,
@@ -341,6 +379,28 @@ const COPY = {
   rungAsOther: (n: number) => `${n} ticket${n === 1 ? '' : 's'} the bank paid by QR but rung as cash/card`,
   problems: (n: number) => (n === 0 ? 'All checked' : `${n} thing${n === 1 ? '' : 's'} to check`),
   checkedLabel: 'Nothing left to check',
+  totalSales: 'Total sales',
+  drawerBalanced: 'Drawer balanced',
+  drawerOver: (d: string) => `Drawer +${d}`,
+  drawerShort: (d: string) => `Drawer short ${d}`,
+  drawerNotCounted: 'Not counted yet',
+  dayShift: 'Day',
+  nightShift: 'Night',
+  drawerOk: 'drawer ok',
+  drawerOverShort: (d: string) => `drawer +${d}`,
+  drawerShortShort: (d: string) => `drawer short ${d}`,
+  shiftOpen: 'still open',
+  deposited: 'Deposited',
+  cardWaitingPayout: 'Waiting for payout',
+  cardPaidOut: 'Paid out',
+  bankMatches: 'Bank matches',
+  bankOver: (d: string) => `Bank +${d}`,
+  bankShort: (d: string) => `Bank −${d}`,
+  bankNotUploaded: 'Bank not uploaded',
+  dayState: { balanced: 'Balanced', mixup: 'Mix-up, total OK', short: 'Short today', over: 'Over today' } as Record<'balanced' | 'mixup' | 'short' | 'over', string>,
+  dayParts: (cash: string, qr: string) => `Cash ${cash} · QR ${qr} · card not paid out yet`,
+  dayNotFinal: 'Not final: a count or bank messages are missing',
+  cardsWaiting: (n: number) => `+ ${n} card ticket${n === 1 ? '' : 's'} waiting`,
   shiftExplained: 'Shift explained',
   coverage: (first: string, last: string) => `Bank messages uploaded: ${first} → ${last}`,
   noCoverage: 'No bank messages uploaded yet. Upload the ACLEDA export in Reports → Bank check.',
@@ -476,7 +536,18 @@ function ExplainRow({ item, day, onDay }: { item: Checkable; day: Day; onDay: (d
       .finally(() => setBusy(false));
   };
 
-  if (e) {
+  if (e?.auto && !open) {
+    return (
+      <li className="flex flex-wrap items-center gap-x-2 bg-emerald-50/60 px-3 py-1 pl-[4.25rem] text-sm text-emerald-900">
+        <span className="font-semibold">{e.reasonLabel}</span>
+        {e.note && <span className="text-emerald-800">· {e.note}</span>}
+        <span className="text-emerald-700">{COPY.kp.fromList}</span>
+        <button type="button" onClick={() => setOpen(true)}
+          className="ml-auto rounded-md px-2 py-0.5 text-sm font-semibold text-neutral-600 underline hover:bg-white">{COPY.kp.change}</button>
+      </li>
+    );
+  }
+  if (e && !e.auto) {
     return (
       <li className="flex flex-wrap items-center gap-x-2 bg-emerald-50/60 px-3 py-1 pl-[4.25rem] text-sm text-emerald-900">
         <span className="font-semibold">{COPY.explained(e.reasonLabel)}</span>
@@ -626,12 +697,19 @@ function WeekTable({ week, onPick }: { week: Week; onPick: (d: string) => void }
     if (d.state === 'empty') return <span className="text-sm text-neutral-500">{COPY.stEmpty}</span>;
     return null;
   };
-  const cols = 'grid grid-cols-[1fr_auto_auto] items-center gap-x-4 px-3 sm:grid-cols-[9rem_6rem_6rem_6rem_6rem_1fr]';
+  const shortTotal = week.days.reduce((a, d) => a + (d.money === 'none' ? 0 : d.short), 0);
+  const shortCell = (n: number, state: WeekDay['money']) => {
+    if (state === 'none') return <span />;
+    const near = Math.abs(n) < 0.5;
+    const cls = near ? 'text-emerald-700' : n < 0 ? 'font-bold text-red-700' : 'font-semibold text-amber-700';
+    return <span className={`hidden text-right tabular-nums sm:block ${cls}`}>{near ? (state === 'mixup' ? COPY.wk.mixup : COPY.wk.ok) : n < 0 ? `−${usd(-n)}` : `+${usd(n)}`}</span>;
+  };
+  const cols = 'grid grid-cols-[1fr_auto_auto] items-center gap-x-4 px-3 sm:grid-cols-[9rem_6rem_6rem_6rem_6rem_6rem_1fr]';
   return (
     <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
       <div className={`${cols} hidden bg-neutral-50 py-1.5 text-xs font-semibold text-neutral-600 sm:grid`}>
         <span>{COPY.wk.day}</span><span className="text-right">{COPY.wk.sales}</span><span className="text-right">{COPY.wk.cash}</span>
-        <span className="text-right">{COPY.wk.card}</span><span className="text-right">{COPY.wk.qr}</span><span>{COPY.wk.state}</span>
+        <span className="text-right">{COPY.wk.card}</span><span className="text-right">{COPY.wk.qr}</span><span className="text-right">{COPY.wk.short}</span><span>{COPY.wk.state}</span>
       </div>
       <ul className="divide-y divide-neutral-100">
         {week.days.map((d) => (
@@ -643,6 +721,7 @@ function WeekTable({ week, onPick }: { week: Week; onPick: (d: string) => void }
               <span className="hidden text-right tabular-nums text-neutral-700 sm:block">{d.state === 'future' ? '' : usd(d.cash)}</span>
               <span className="hidden text-right tabular-nums text-neutral-700 sm:block">{d.state === 'future' ? '' : usd(d.card)}</span>
               <span className="hidden text-right tabular-nums text-neutral-700 sm:block">{d.state === 'future' ? '' : usd(d.qr)}</span>
+              {d.state === 'future' ? <span className="hidden sm:block" /> : shortCell(d.short, d.money)}
               <span className="col-span-3 sm:col-span-1">{chip(d)}</span>
             </button>
           </li>
@@ -653,6 +732,7 @@ function WeekTable({ week, onPick }: { week: Week; onPick: (d: string) => void }
           <span className="hidden text-right tabular-nums sm:block">{usd(total('cash'))}</span>
           <span className="hidden text-right tabular-nums sm:block">{usd(total('card'))}</span>
           <span className="hidden text-right tabular-nums sm:block">{usd(total('qr'))}</span>
+          {shortCell(Math.round(shortTotal * 100) / 100, 'short')}
           <span />
         </li>
       </ul>
@@ -694,7 +774,10 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
   const expKhr = picked.reduce((a, e) => a + e.khrRiel, 0);
   const amt = cents(amount);
   const rielAmt = khr.trim() ? Math.round(Number(khr.split(',').join(''))) : 0;
-  const diff = amt === null ? null : amt - expUsd;
+  // Dollars and riel together, like the saved list (a receipt may hold more riel than the envelopes).
+  const rate = page.rate || 4000;
+  const diff = amt === null ? null : Math.round((amt + (rielAmt / rate) * 100) - (expUsd + (expKhr / rate) * 100));
+  const close = diff !== null && Math.abs(diff) < 50;
   const ready = picked.length > 0 && amt !== null && amt + rielAmt > 0 && Number.isFinite(rielAmt) && rielAmt >= 0 && !!photo && !!on;
 
   const toggle = (id: number) => setTicked((t) => (t.includes(id) ? t.filter((x) => x !== id) : [...t, id]));
@@ -794,8 +877,8 @@ function DepositsView({ page, onPage }: { page: DepositsPage; onPage: (p: Deposi
           <input inputMode="numeric" value={khr} onChange={(x) => setKhr(x.target.value)} className={`${field} mt-1 tabular-nums`} />
         </label>
         {picked.length > 0 && amount.trim() && diff !== null && (
-          <p className={`text-sm font-bold ${diff === 0 ? 'text-emerald-700' : 'text-red-700'}`}>
-            {diff === 0 ? COPY.dp.matches : diff < 0 ? COPY.dp.less(usd(-diff / 100)) : COPY.dp.more(usd(diff / 100))}
+          <p className={`text-sm font-bold ${close ? 'text-emerald-700' : 'text-red-700'}`}>
+            {close ? COPY.dp.matches : diff < 0 ? COPY.dp.less(usd(-diff / 100)) : COPY.dp.more(usd(diff / 100))}
           </p>
         )}
         <div>
@@ -1506,6 +1589,109 @@ function BankRecView({ data, onChanged }: { data: BankRecData; onChanged: () => 
   );
 }
 
+interface KnownPayer { id: number; bankName: string; who: string; kind: string; kindLabel: string; seen: number }
+interface AccountsData {
+  payers: KnownPayer[]; kinds: { code: string; label: string }[];
+  stands: { stand: string; name: string; messages: number; first: string | null; last: string | null }[];
+  withoutStand: number; aba: { deposits: number; last: string | null };
+}
+
+const whenLocal = (utc: string | null) => (utc ? new Date(`${utc.replace(' ', 'T')}Z`).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+
+function AccountsView() {
+  const [data, setData] = useState<AccountsData | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [bankName, setBankName] = useState('');
+  const [whoName, setWhoName] = useState('');
+  const [kind, setKind] = useState('owner_money');
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api.get('/office/accounts').then(({ data: d }) => { if (live) setData(d); }).catch((x) => { if (live) setErr(errorText(x)); });
+    return () => { live = false; };
+  }, []);
+  const post = (path: string, body: Record<string, unknown>, then?: () => void) => {
+    setBusy(true);
+    setErr(null);
+    api.post(path, body).then(({ data: d }) => { setData(d); then?.(); }).catch((x) => setErr(errorText(x))).finally(() => setBusy(false));
+  };
+  const field = 'h-10 rounded-lg border border-neutral-300 bg-white px-3 text-sm';
+  return (
+    <div className="space-y-3">
+      {err && <p className="rounded-xl bg-red-100 p-3 font-semibold text-red-800">{err}</p>}
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <h2 className="border-b border-neutral-100 px-3 py-2 font-bold">{COPY.kp.accounts}</h2>
+        <ul className="divide-y divide-neutral-100 text-sm">
+          <li className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2.5">
+            <span className="w-44 font-semibold">{COPY.kp.aba}</span>
+            <span className="text-neutral-700">{data ? COPY.kp.abaDeposits(data.aba.deposits, data.aba.last ? dayLabel(data.aba.last) : null) : '…'}</span>
+          </li>
+          {data?.stands.map((a) => (
+            <li key={a.stand} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2.5">
+              <span className="w-44">
+                <input value={names[a.stand] ?? a.name} placeholder={COPY.kp.standName} maxLength={40} aria-label={COPY.kp.standNameFor(a.stand)}
+                  onChange={(x) => setNames((n) => ({ ...n, [a.stand]: x.target.value }))}
+                  onBlur={() => names[a.stand] !== undefined && names[a.stand] !== a.name && post('/office/accounts/name', { stand: a.stand, name: names[a.stand] })}
+                  className="h-9 w-full rounded-md border border-neutral-300 px-2 font-semibold" />
+              </span>
+              <span className="text-neutral-600">{COPY.kp.stand(a.stand)}</span>
+              <span className="text-neutral-700">{COPY.kp.messages(a.messages)}</span>
+              <span className="ml-auto font-semibold">{COPY.kp.uploadedTo(whenLocal(a.last))}</span>
+            </li>
+          ))}
+          {data && data.stands.length === 0 && <li className="px-3 py-2.5 text-neutral-600">{COPY.kp.noStands}</li>}
+        </ul>
+        {data && data.withoutStand > 0 && <p className="border-t border-neutral-100 bg-amber-50 px-3 py-2 text-sm text-amber-900">{COPY.kp.withoutStand(data.withoutStand)}</p>}
+      </section>
+
+      <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-neutral-100 px-3 py-2">
+          <h2 className="font-bold">{COPY.kp.title}</h2>
+          <span className="rounded-md bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">{COPY.kp.ownerOnly}</span>
+        </div>
+        <p className="px-3 pt-2 text-sm text-neutral-600">{COPY.kp.intro}</p>
+        <table className="mt-1 w-full table-fixed text-sm">
+          <thead>
+            <tr className="text-left text-xs text-neutral-600">
+              <th className="w-[34%] px-3 py-1.5 font-semibold">{COPY.kp.bankNameCol}</th>
+              <th className="w-[24%] py-1.5 font-semibold">{COPY.kp.whoCol}</th>
+              <th className="w-[26%] py-1.5 font-semibold">{COPY.kp.kindCol}</th>
+              <th className="w-[8%] py-1.5 text-right font-semibold">{COPY.kp.seenCol}</th>
+              <th className="w-[8%]" />
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-neutral-100">
+            {data?.payers.map((p) => (
+              <tr key={p.id}>
+                <td className="truncate px-3 py-2 font-semibold">{p.bankName}</td>
+                <td className="truncate py-2">{p.who}</td>
+                <td className="truncate py-2">{p.kindLabel}</td>
+                <td className="py-2 text-right tabular-nums">{p.seen}</td>
+                <td className="py-2 pr-3 text-right">
+                  <button type="button" disabled={busy} onClick={() => post(`/office/payers/${p.id}/remove`, {})}
+                    className="text-sm font-semibold text-neutral-600 underline disabled:opacity-50">{COPY.kp.remove}</button>
+                </td>
+              </tr>
+            ))}
+            {data && data.payers.length === 0 && <tr><td colSpan={5} className="px-3 py-2.5 text-neutral-600">{COPY.kp.none}</td></tr>}
+          </tbody>
+        </table>
+        <form className="grid gap-2 border-t border-neutral-100 p-3 sm:grid-cols-[1.4fr_1fr_1fr_auto]"
+          onSubmit={(x) => { x.preventDefault(); post('/office/payers', { bankName, who: whoName, kind }, () => { setBankName(''); setWhoName(''); }); }}>
+          <input value={bankName} onChange={(x) => setBankName(x.target.value)} placeholder={COPY.kp.bankNamePh} aria-label={COPY.kp.bankNameCol} maxLength={80} className={field} />
+          <input value={whoName} onChange={(x) => setWhoName(x.target.value)} placeholder={COPY.kp.whoPh} aria-label={COPY.kp.whoCol} maxLength={60} className={field} />
+          <select value={kind} onChange={(x) => setKind(x.target.value)} aria-label={COPY.kp.kindCol} className={field}>
+            {(data?.kinds ?? []).map((k) => <option key={k.code} value={k.code}>{k.label}</option>)}
+          </select>
+          <button type="submit" disabled={busy || !bankName.trim() || !whoName.trim()} className="h-10 rounded-lg bg-neutral-900 px-4 text-sm font-semibold text-white disabled:opacity-40">{COPY.kp.add}</button>
+        </form>
+        <p className="border-t border-neutral-100 px-3 py-2 text-xs text-neutral-600">{COPY.kp.reupload}</p>
+      </section>
+    </div>
+  );
+}
+
 interface PhonesData { people: { id: string; name: string }[]; phones: { id: string; userId: string; userName: string; label: string; createdAt: string; createdBy: string; lastUsedAt: string | null }[]; minutes: number }
 interface PhoneCode { code: string; link: string; qr: string; expiresMs: number; name: string }
 
@@ -1592,16 +1778,17 @@ function PhonesView() {
 }
 
 type OfficePageKey = 'bankrec' | 'sales' | 'payables' | 'receivables' | 'reports' | 'tax' | 'accounting';
-type View = 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec' | 'phones';
+type View = 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec' | 'phones' | 'accounts';
 const PAGES: OfficePageKey[] = ['sales', 'bankrec', 'payables', 'receivables', 'reports', 'tax', 'accounting'];
-const PAGE_OF: Record<View, OfficePageKey> = { phones: 'bankrec', bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
+const PAGE_OF: Record<View, OfficePageKey> = { accounts: 'bankrec', phones: 'bankrec', bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
 const FIRST_VIEW: Record<OfficePageKey, View> = { bankrec: 'bankrec', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'pl', tax: 'tax', accounting: 'books' };
 const monthLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 export default function OfficePage() {
   const [today, setToday] = useState<string | null>(null);
   const [date, setDate] = useState<string | null>(null);
-  const [denied, setDenied] = useState(false);
+  const [denied, setDenied] = useState<null | 'login' | 'owner'>(null);
+  const router = useRouter();
   const [day, setDay] = useState<Day | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
@@ -1612,7 +1799,7 @@ export default function OfficePage() {
   const [recv, setRecv] = useState<ReceivablesData | null>(null);
   const page = PAGE_OF[view];
   const subs: { id: string; active: boolean; go: () => void }[] =
-    page === 'bankrec' ? (['bankrec', 'bank', 'deposits', 'card', 'phones'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
+    page === 'bankrec' ? (['bankrec', 'bank', 'deposits', 'card', 'accounts', 'phones'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
       : page === 'sales' ? (['day', 'week'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
         : page === 'accounting' ? (['day', 'month'] as const).map((v) => ({ id: v, active: booksPeriod === v, go: () => setBooksPeriod(v) }))
           : [];
@@ -1639,7 +1826,7 @@ export default function OfficePage() {
   useEffect(() => {
     api.get('/office/me')
       .then(({ data }) => { setToday(data.today); setDate(data.today); })
-      .catch(() => setDenied(true));
+      .catch((x) => setDenied((x as { response?: { status?: number } })?.response?.status === 401 ? 'login' : 'owner'));
   }, []);
 
   const [tick, setTick] = useState(0);
@@ -1726,8 +1913,11 @@ export default function OfficePage() {
   if (denied) {
     return (
       <main className="mx-auto max-w-md p-6 text-center">
-        <p className="text-lg font-bold">{COPY.ownerOnly}</p>
-        <Link href="/dashboard" className="mt-4 inline-block underline">{COPY.backToPos}</Link>
+        <p className="text-lg font-bold">{denied === 'login' ? COPY.loginFirst : COPY.ownerOnly}</p>
+        {denied === 'owner' && <p className="mt-1 text-sm text-neutral-600">{COPY.otherUser}</p>}
+        <button type="button" onClick={() => { useAuthStore.getState().logout(); router.push('/auth/login?next=/office'); }}
+          className="mt-4 h-11 rounded-lg bg-neutral-900 px-5 text-sm font-semibold text-white">{COPY.loginOwner}</button>
+        <div><Link href="/dashboard" className="mt-4 inline-block underline">{COPY.backToPos}</Link></div>
       </main>
     );
   }
@@ -1794,6 +1984,7 @@ export default function OfficePage() {
       {view === 'pl' && (pl && pl.from.slice(0, 7) === date.slice(0, 7) ? <PlView data={pl} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'receivables' && recv && <ReceivablesView data={recv} />}
       {view === 'phones' && <PhonesView />}
+      {view === 'accounts' && <AccountsView />}
       {view === 'bankrec' && (brec && brec.from.slice(0, 7) === date.slice(0, 7) ? <BankRecView data={brec} onChanged={() => setTick((n) => n + 1)} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'tax' && (tax && tax.from.slice(0, 7) === date.slice(0, 7) ? <TaxView data={tax} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'books' && books && <BooksView page={books} date={date} period={booksPeriod} onPage={setBooks} />}
@@ -1805,24 +1996,88 @@ export default function OfficePage() {
         const shown = onlyProblems ? lines.filter(isProblem) : lines;
         return (
           <>
-            <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {[
-                { label: COPY.cash, value: usd(cashSales), cls: 'border-violet-200 bg-violet-50/50' },
-                { label: COPY.card, value: usd(s.card.total), cls: 'border-blue-200 bg-blue-50/50' },
-                { label: COPY.qr, value: usd(s.qr.total), cls: 'border-emerald-200 bg-emerald-50/50' },
-              ].map((m) => (
-                <div key={m.label} className={`rounded-xl border px-3 py-2 ${m.cls}`}>
-                  <p className="text-xs font-semibold text-neutral-600">{m.label}</p>
-                  <p className="text-lg font-bold tabular-nums">{m.value}</p>
-                </div>
-              ))}
-              <button type="button" onClick={() => setOnlyProblems((v) => !v)}
-                className={`rounded-xl border px-3 py-2 text-left ${s.problems ? (onlyProblems ? 'border-red-600 bg-red-600 text-white' : 'border-red-200 bg-red-50 text-red-800') : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
-                <p className="text-xs font-semibold opacity-80">{onlyProblems ? COPY.showWholeDay : s.problems ? COPY.needsReview : COPY.checkedLabel}</p>
-                <p className="text-lg font-bold">{COPY.problems(s.problems)}</p>
-                {s.explained > 0 && <p className="text-xs font-semibold opacity-80">{COPY.explainedCount(s.explained)}</p>}
-              </button>
-            </section>
+            {(() => {
+              const m = s.money;
+              const signed = (n: number) => (Math.abs(n) < 0.005 ? usd(0) : n > 0 ? `+${usd(n)}` : `−${usd(-n)}`);
+              const near = (n: number) => Math.abs(n) < 0.5;
+              const cashLine = m.cashNotCounted > 0 ? { t: COPY.drawerNotCounted, c: 'text-neutral-600' }
+                : near(m.cashUsd) ? { t: COPY.drawerBalanced, c: 'text-emerald-700' }
+                : m.cashUsd > 0 ? { t: COPY.drawerOver(usd(m.cashUsd)), c: 'text-amber-700' } : { t: COPY.drawerShort(usd(-m.cashUsd)), c: 'text-red-700' };
+              const qrLine = m.qrNotUploaded > 0 ? { t: COPY.bankNotUploaded, c: 'text-neutral-600' }
+                : near(m.qrUsd) ? { t: COPY.bankMatches, c: 'text-emerald-700' }
+                : m.qrUsd > 0 ? { t: COPY.bankOver(usd(m.qrUsd)), c: 'text-amber-700' } : { t: COPY.bankShort(usd(-m.qrUsd)), c: 'text-red-700' };
+              const shiftRows = day.shifts.filter((sh) => sh.sessionId !== null).map((sh) => {
+                const d = sh.cash.differenceUsd;
+                const drawer = sh.cash.status === 'open' || sh.cash.status === 'not_counted' || d === null
+                  ? { t: sh.cash.status === 'open' ? COPY.shiftOpen : COPY.drawerNotCounted, c: 'text-neutral-600' }
+                  : Math.abs(d) < 0.5 ? { t: COPY.drawerOk, c: 'text-emerald-700' }
+                  : d > 0 ? { t: COPY.drawerOverShort(usd(d)), c: 'text-amber-700' } : { t: COPY.drawerShortShort(usd(-d)), c: 'text-red-700' };
+                const dep = sh.banked?.bank === 'before' ? { t: COPY.beforeOffice, c: 'text-neutral-600', ok: true }
+                  : sh.banked ? { t: COPY.deposited, c: 'text-emerald-700', ok: true }
+                  : { t: COPY.inSafe, c: 'text-neutral-600', ok: false };
+                return { key: sh.key, label: sh.part === 'night' ? COPY.nightShift : COPY.dayShift, who: sh.cashier, cash: sh.totals.cash, drawer, dep };
+              });
+              const cardLine = m.cardWaiting > 0 ? { t: COPY.cardWaitingPayout, c: 'text-neutral-600' } : { t: COPY.cardPaidOut, c: 'text-emerald-700' };
+              const tone = m.state === 'balanced' ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : m.state === 'short' ? 'border-red-200 bg-red-50 text-red-800' : 'border-amber-200 bg-amber-50 text-amber-900';
+              return (
+                <>
+                  <section className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_1.6fr_1fr_1fr]">
+                    <div className="rounded-xl border-2 border-neutral-300 bg-white px-3 py-2">
+                      <p className="text-xs font-semibold text-neutral-600">{COPY.totalSales}</p>
+                      <p className="text-2xl font-black tabular-nums">{usd(m.salesUsd)}</p>
+                      <p className="text-xs font-semibold text-neutral-600">{COPY.tickets(s.tickets.all)}</p>
+                    </div>
+                    <div className="rounded-xl border border-violet-200 bg-violet-50/50 px-3 py-2">
+                      <p className="flex items-baseline justify-between gap-2">
+                        <span className="text-xs font-semibold text-neutral-600">{COPY.cash}</span>
+                        <span className="text-lg font-bold tabular-nums">{usd(cashSales)}</span>
+                      </p>
+                      {shiftRows.length === 0 && <p className={`text-xs font-semibold ${cashLine.c}`}>{cashLine.t}</p>}
+                      <ul className="mt-0.5 space-y-0.5">
+                        {shiftRows.map((r) => (
+                          <li key={r.key} className="flex flex-wrap items-center gap-x-1.5 text-xs" title={r.who}>
+                            <span className="w-9 font-semibold text-neutral-600">{r.label}</span>
+                            <span className="font-semibold tabular-nums">{usd(r.cash)}</span>
+                            <span className={`font-semibold ${r.drawer.c}`}>{r.drawer.t}</span>
+                            <span className={`ml-auto inline-flex items-center gap-0.5 font-semibold ${r.dep.c}`}>
+                              {r.dep.ok ? <CheckCircle2 className="size-3.5" aria-hidden /> : <Lock className="size-3.5" aria-hidden />}{r.dep.t}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    {[
+                      { label: COPY.card, value: usd(s.card.total), line: cardLine, cls: 'border-blue-200 bg-blue-50/50' },
+                      { label: COPY.qr, value: usd(s.qr.total), line: qrLine, cls: 'border-emerald-200 bg-emerald-50/50' },
+                    ].map((b) => (
+                      <div key={b.label} className={`rounded-xl border px-3 py-2 ${b.cls}`}>
+                        <p className="text-xs font-semibold text-neutral-600">{b.label}</p>
+                        <p className="text-lg font-bold tabular-nums">{b.value}</p>
+                        <p className={`text-xs font-semibold ${b.line.c}`}>{b.line.t}</p>
+                      </div>
+                    ))}
+                  </section>
+                  <section className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div className={`rounded-xl border px-3 py-2 ${tone}`}>
+                      <p className="text-xs font-semibold opacity-80">{COPY.dayState[m.state]}</p>
+                      <p className="text-lg font-bold tabular-nums">{m.state === 'balanced' || m.state === 'mixup' ? usd(0) : signed(m.shortUsd)}</p>
+                      <p className="text-xs font-semibold opacity-80">
+                        {m.cashNotCounted > 0 || m.qrNotUploaded > 0 ? COPY.dayNotFinal : COPY.dayParts(signed(m.cashUsd + m.rungAsCashUsd), signed(m.qrUsd))}
+                      </p>
+                    </div>
+                    <button type="button" onClick={() => setOnlyProblems((v) => !v)}
+                      className={`rounded-xl border px-3 py-2 text-left ${s.problems ? (onlyProblems ? 'border-red-600 bg-red-600 text-white' : 'border-red-200 bg-red-50 text-red-800') : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
+                      <p className="text-xs font-semibold opacity-80">{onlyProblems ? COPY.showWholeDay : s.problems ? COPY.needsReview : COPY.checkedLabel}</p>
+                      <p className="text-lg font-bold">{COPY.problems(s.problems)}</p>
+                      <p className="text-xs font-semibold opacity-80">
+                        {[m.cardWaiting > 0 ? COPY.cardsWaiting(m.cardWaiting) : null, s.explained > 0 ? COPY.explainedCount(s.explained) : null].filter(Boolean).join(' · ')}
+                      </p>
+                    </button>
+                  </section>
+                </>
+              );
+            })()}
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-sm text-neutral-700">
               {people.map((p) => <Name key={p.who} who={p.who} color={p.color} />)}

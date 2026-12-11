@@ -551,6 +551,7 @@
     "importHelp": "Şu sütunları içeren bir CSV dosyası seçin: name, name_km, base_unit, pack_size, pack_label, pack_price. name_km (Kmerce ad) isteğe bağlıdır, bu yüzden eski beş sütunlu dosyalar çalışmaya devam eder. pack_price paketin tamamının fiyatıdır; birim maliyet buradan hesaplanır. Stok içe aktarılmaz ve listenizdeki malzemeler asla değiştirilmez.",
     "importVendor": "Tüm ürünler için tedarikçi (isteğe bağlı)",
     "importNew": "{count} yeni malzeme",
+    "importUpdate": "{count} ingredients will be updated (name, Khmer or category)",
     "importSkipped": "{count} zaten listenizde (atlandı)",
     "importErrors": "{count} satırda sorun var",
     "importConfirm": "{count} malzemeyi içe aktar",
@@ -585,6 +586,7 @@
     "reasonSimilar": "benzer ad",
     "inThisFile": "bu dosyada",
     "importAsNew": "Yeni olarak aktar",
+    "importTickAll": "Tümünü işaretle",
     "perUnitCost": "{unit} başına {cost}",
     "findIngredient": "Malzeme bul"
   },

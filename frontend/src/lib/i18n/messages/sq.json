@@ -551,6 +551,7 @@
     "importHelp": "Zgjidhni një skedar CSV me kolonat: name, name_km, base_unit, pack_size, pack_label, pack_price. name_km (emri në khmer) është opsional, prandaj skedarët e vjetër me pesë kolona funksionojnë ende. pack_price është çmimi i paketës së plotë; kostoja për njësi llogaritet prej tij. Stoku nuk importohet dhe përbërësit që janë tashmë në listë nuk ndryshohen kurrë.",
     "importVendor": "Furnizuesi për të gjitha artikujt (opsionale)",
     "importNew": "{count} përbërës të rinj",
+    "importUpdate": "{count} ingredients will be updated (name, Khmer or category)",
     "importSkipped": "{count} janë tashmë në listë (u anashkaluan)",
     "importErrors": "{count} rreshta kanë probleme",
     "importConfirm": "Importo {count} përbërës",
@@ -585,6 +586,7 @@
     "reasonSimilar": "emër i ngjashëm",
     "inThisFile": "në këtë skedar",
     "importAsNew": "Importo si të ri",
+    "importTickAll": "Shëno të gjitha",
     "perUnitCost": "{cost} për {unit}",
     "findIngredient": "Gjej përbërës"
   },
