@@ -34,6 +34,7 @@ export const REASONS: Record<ProblemKind, { code: string; label: string }[]> = {
   bank: [
     { code: 'tip', label: 'Tip' },
     { code: 'owner_money', label: 'Owner or partner money' },
+    { code: 'envelope_cash', label: 'Envelope cash sent by phone' },
     { code: 'card_payout', label: 'Card payout' },
     { code: 'other_day', label: 'Payment for another day' },
     { code: 'supplier_refund', label: 'Supplier refund' },
@@ -50,6 +51,8 @@ export interface OfficeExplanation {
   at: string;
   /** Other lines closed by the same explanation. */
   alsoKeys: string[];
+  /** Set by the Known payers list, not typed by the owner (nothing to undo). */
+  auto?: boolean;
 }
 
 interface Row {

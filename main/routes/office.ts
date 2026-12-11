@@ -15,6 +15,7 @@ import { OFFICE_ACCOUNTS } from '../../shared/office-accounts';
 import { MoneyError, moneyOutDay, owedBills, spending } from '../services/office-money';
 import { PurchasingError } from '../services/purchasing';
 import { payBill } from '../services/purchase-payments';
+import { PAYER_KINDS, PayerError, accounts, addPayer, listPayers, removePayer, setAccountName } from '../services/office-payers';
 import { DepositError, depositsPage, receiptPhoto, saveDeposit, setDepositsStart, undoDeposit } from '../services/office-deposits';
 
 /**
@@ -43,7 +44,7 @@ router.use((req: Request, res: Response, next) => {
 });
 
 function fail(res: Response, error: unknown): void {
-  if (error instanceof OfficeError || error instanceof DepositError || error instanceof CardError || error instanceof BankCheckError || error instanceof MoneyError || error instanceof BooksError || error instanceof DepositAppError) {
+  if (error instanceof OfficeError || error instanceof DepositError || error instanceof CardError || error instanceof BankCheckError || error instanceof MoneyError || error instanceof BooksError || error instanceof DepositAppError || error instanceof PayerError) {
     res.status(error.statusCode).json({ error: error.message, code: error.code });
     return;
   }
@@ -114,6 +115,48 @@ function sendReceipt(res: Response, photo: { mime: string; bytes: Buffer }): voi
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.send(photo.bytes);
 }
+
+// Known payers and money accounts (QR stands).
+function accountsPage() {
+  return { payers: listPayers(), kinds: PAYER_KINDS, ...accounts() };
+}
+
+router.get('/accounts', (_req: Request, res: Response) => {
+  try {
+    res.json(accountsPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/payers', (req: Request, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    addPayer({ bankName: body.bankName, who: body.who, kind: body.kind }, who(req).name);
+    res.json(accountsPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/payers/:id/remove', (req: Request, res: Response) => {
+  try {
+    removePayer(Number(req.params.id));
+    res.json(accountsPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/accounts/name', (req: Request, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    setAccountName(body.stand, body.name);
+    res.json(accountsPage());
+  } catch (error) {
+    fail(res, error);
+  }
+});
 
 router.get('/deposits', (_req: Request, res: Response) => {
   try {
