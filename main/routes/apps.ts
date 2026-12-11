@@ -18,6 +18,7 @@ export const INSTALL_APPS = [
   { key: 'phone', name: 'Phone POS', path: '/phone', signIn: 'Staff phone card + PIN', where: 'Shop Wi-Fi', ownerOnly: false },
   { key: 'kitchen', name: 'Kitchen', path: '/kds-standalone', signIn: 'Kitchen screen code', where: 'Shop Wi-Fi', ownerOnly: false },
   { key: 'purchasing', name: 'Purchasing', path: '/purchasing', signIn: 'Phone approved by the owner, then PIN', where: 'Anywhere', ownerOnly: false },
+  { key: 'payables', name: 'Payables', path: '/payables-app', signIn: 'Phone connected by the owner, then PIN', where: 'Anywhere', ownerOnly: false },
   { key: 'deposit', name: 'Bank deposit', path: '/deposit', signIn: 'Phone connected by the owner, then PIN', where: 'Anywhere', ownerOnly: true },
   { key: 'office', name: 'Office', path: '/office', signIn: 'Owner login on an approved computer', where: 'Anywhere', ownerOnly: true },
 ];

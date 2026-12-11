@@ -17,6 +17,7 @@ const has = (key: string) => { try { return !!window.localStorage.getItem(key); 
 const TILES: Tile[] = [
   { key: 'deposit', name: 'Deposit', path: '/deposit', icon: '/apps/deposit-192.png', connected: () => has('backstreet.depositPhone') },
   { key: 'purchasing', name: 'Purchasing', path: '/purchasing', icon: '/apps/purchasing-192.png', connected: () => has('backstreet.buyPhone') },
+  { key: 'payables', name: 'Payables', path: '/payables-app', icon: '/apps/payables-192.png', connected: () => has('backstreet.payPhone') },
   { key: 'phone', name: 'Phone POS', path: '/phone', icon: '/apps/phone-192.png', connected: () => { try { return window.localStorage.getItem('flo.phoneLinked') === '1' || has('flo.phoneCard'); } catch { return false; } } },
   { key: 'office', name: 'Office', path: '/office', icon: '/apps/office-192.png', connected: () => has('owner_device') },
 ];
@@ -56,12 +57,20 @@ export default function RiversideHome() {
       {tiles && tiles.length === 0 && (
         <section className="mt-8 rounded-2xl bg-white p-5">
           <h2 className="font-semibold">No apps on this phone yet</h2>
-          <p className="mt-1 text-sm text-neutral-600">Ask the owner to connect this phone to your apps (Deposit, Purchasing…). Each one then shows up here.</p>
+          <p className="mt-1 text-sm text-neutral-600">Ask the owner to connect this phone to your apps (Deposit, Purchasing, Payables). Each one then shows up here.</p>
         </section>
       )}
 
-      {tiles && tiles.length > 0 && (
-        <p className="mt-10 text-sm text-neutral-600">Need another app? Ask the owner to connect this phone to it. It then shows up here.</p>
+      {tiles && tiles.length < TILES.filter((t) => t.key !== 'office' && t.key !== 'phone').length && (
+        <section className="mt-10">
+          <h2 className="text-sm font-semibold text-neutral-700">Got a code from the owner?</h2>
+          <p className="text-sm text-neutral-600">Open the app here and type the code. It then stays in this folder.</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {TILES.filter((t) => t.key !== 'office' && t.key !== 'phone' && !tiles.some((x) => x.key === t.key)).map((t) => (
+              <a key={t.key} href={t.path} className="rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-medium">{t.name}</a>
+            ))}
+          </div>
+        </section>
       )}
 
       {!installed && (
