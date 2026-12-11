@@ -586,6 +586,7 @@
     "reasonSimilar": "मिलता-जुलता नाम",
     "inThisFile": "इस फ़ाइल में",
     "importAsNew": "नए के रूप में आयात करें",
+    "importTickAll": "सभी पर टिक करें",
     "perUnitCost": "प्रति {unit} {cost}",
     "findIngredient": "सामग्री खोजें"
   },

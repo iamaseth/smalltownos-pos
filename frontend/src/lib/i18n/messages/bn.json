@@ -586,6 +586,7 @@
     "reasonSimilar": "কাছাকাছি নাম",
     "inThisFile": "এই ফাইলে",
     "importAsNew": "নতুন হিসেবে আমদানি করুন",
+    "importTickAll": "সব টিক দিন",
     "perUnitCost": "প্রতি {unit} {cost}",
     "findIngredient": "উপকরণ খুঁজুন"
   },

@@ -586,6 +586,7 @@
     "reasonSimilar": "emër i ngjashëm",
     "inThisFile": "në këtë skedar",
     "importAsNew": "Importo si të ri",
+    "importTickAll": "Shëno të gjitha",
     "perUnitCost": "{cost} për {unit}",
     "findIngredient": "Gjej përbërës"
   },

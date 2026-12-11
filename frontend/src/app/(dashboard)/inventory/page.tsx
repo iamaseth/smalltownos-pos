@@ -1174,7 +1174,13 @@ export default function InventoryPage() {
                   )}
                   {(importPreview.possible_duplicates?.length ?? 0) > 0 && (
                     <div className="space-y-1">
-                      <p className="font-medium text-amber-600">{t('importReview', { count: importPreview.possible_duplicates?.length ?? 0 })}</p>
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="font-medium text-amber-600">{t('importReview', { count: importPreview.possible_duplicates?.length ?? 0 })}</p>
+                        <Button type="button" variant="outline" size="sm"
+                          onClick={() => setApprovedRows((importPreview.possible_duplicates ?? []).map((dup) => dup.row))}>
+                          {t('importTickAll')}
+                        </Button>
+                      </div>
                       <ul className="border rounded-lg divide-y">
                         {importPreview.possible_duplicates?.map((dup) => (
                           <li key={dup.row} className="px-3 py-2 flex items-start justify-between gap-3">

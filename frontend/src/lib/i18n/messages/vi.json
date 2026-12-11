@@ -586,6 +586,7 @@
     "reasonSimilar": "tên tương tự",
     "inThisFile": "trong tệp này",
     "importAsNew": "Nhập như mục mới",
+    "importTickAll": "Chọn tất cả",
     "perUnitCost": "{cost} mỗi {unit}",
     "findIngredient": "Tìm nguyên liệu"
   },

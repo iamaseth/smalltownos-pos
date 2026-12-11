@@ -586,6 +586,7 @@
     "reasonSimilar": "benzer ad",
     "inThisFile": "bu dosyada",
     "importAsNew": "Yeni olarak aktar",
+    "importTickAll": "Tümünü işaretle",
     "perUnitCost": "{unit} başına {cost}",
     "findIngredient": "Malzeme bul"
   },

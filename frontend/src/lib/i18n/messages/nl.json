@@ -586,6 +586,7 @@
     "reasonSimilar": "vergelijkbare naam",
     "inThisFile": "in dit bestand",
     "importAsNew": "Als nieuw importeren",
+    "importTickAll": "Alles aanvinken",
     "perUnitCost": "{cost} voor elke {unit}",
     "findIngredient": "Ingrediënt zoeken"
   },

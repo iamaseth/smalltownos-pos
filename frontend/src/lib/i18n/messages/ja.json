@@ -586,6 +586,7 @@
     "reasonSimilar": "名前が似ている",
     "inThisFile": "このファイル内",
     "importAsNew": "新規として取り込む",
+    "importTickAll": "すべてにチェック",
     "perUnitCost": "{unit}あたり{cost}",
     "findIngredient": "材料を検索"
   },

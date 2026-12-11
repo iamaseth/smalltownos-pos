@@ -586,6 +586,7 @@
     "reasonSimilar": "이름이 비슷함",
     "inThisFile": "이 파일 안",
     "importAsNew": "새 항목으로 가져오기",
+    "importTickAll": "모두 선택",
     "perUnitCost": "{unit}당 {cost}",
     "findIngredient": "재료 찾기"
   },

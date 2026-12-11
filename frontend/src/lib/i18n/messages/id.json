@@ -586,6 +586,7 @@
     "reasonSimilar": "nama mirip",
     "inThisFile": "di file ini",
     "importAsNew": "Impor sebagai baru",
+    "importTickAll": "Centang semua",
     "perUnitCost": "{cost} untuk setiap {unit}",
     "findIngredient": "Cari bahan"
   },

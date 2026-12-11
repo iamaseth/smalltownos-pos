@@ -586,6 +586,7 @@
     "reasonSimilar": "похожее название",
     "inThisFile": "в этом файле",
     "importAsNew": "Импортировать как новый",
+    "importTickAll": "Отметить все",
     "perUnitCost": "{cost} за {unit}",
     "findIngredient": "Найти ингредиент"
   },

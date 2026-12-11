@@ -586,6 +586,7 @@
     "reasonSimilar": "名称相似",
     "inThisFile": "在此文件中",
     "importAsNew": "作为新项导入",
+    "importTickAll": "全部勾选",
     "perUnitCost": "每 {unit} {cost}",
     "findIngredient": "查找食材"
   },
