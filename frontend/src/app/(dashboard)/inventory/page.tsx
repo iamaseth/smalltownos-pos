@@ -149,8 +149,8 @@ const movementTypeIcons: Record<string, typeof ArrowUpCircle> = {
 };
 
 interface ImportPreview {
-  to_update?: { row: number; supply_id: string; name: string; name_km: string | null; category: string | null; old_name: string; old_name_km: string | null; old_category: string | null }[];
-  to_create: { row: number; name: string; name_km: string | null; category?: string | null; base_unit: SupplyUnit; pack_size: number | null; pack_label: string | null; pack_price: number | null; unit_cost: number | null }[];
+  to_update?: { row: number; supply_id: string; name: string; name_km: string | null; category: string | null; product_number?: string | null; old_name: string; old_name_km: string | null; old_category: string | null; old_product_number?: string | null }[];
+  to_create: { row: number; name: string; name_km: string | null; category?: string | null; product_number?: string | null; base_unit: SupplyUnit; pack_size: number | null; pack_label: string | null; pack_price: number | null; unit_cost: number | null }[];
   already_exist: string[];
   existing?: { row: number; name: string; supply_name: string; matched_by: 'id' | 'name' | 'name_km' | 'file' }[];
   possible_duplicates?: { row: number; name: string; name_km: string | null; matches: { supply_id: string | null; name: string; reason: 'same_khmer_name' | 'similar_name' }[] }[];
@@ -1129,6 +1129,18 @@ export default function InventoryPage() {
               {importPreview && (
                 <div className="space-y-3 text-sm">
                   <p className="font-medium">{t('importNew', { count: importPreview.to_create.length })}</p>
+                  {importPreview.to_create.length > 0 && (
+                    <ul className="max-h-40 overflow-y-auto border rounded-lg divide-y">
+                      {importPreview.to_create.map((item) => (
+                        <li key={`c-${item.row}`} className="px-3 py-1 flex gap-2">
+                          {item.product_number && <span className="font-mono text-xs text-muted-foreground w-16 shrink-0">{item.product_number}</span>}
+                          <span className="font-medium">{item.name}</span>
+                          {item.name_km && <span lang="km" className="text-muted-foreground">{item.name_km}</span>}
+                          <span className="ml-auto text-muted-foreground">{item.base_unit}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   {(importPreview.to_update?.length ?? 0) > 0 && (
                     <div className="space-y-1">
                       <p className="font-medium text-blue-600">{t('importUpdate', { count: importPreview.to_update?.length ?? 0 })}</p>
@@ -1144,6 +1156,9 @@ export default function InventoryPage() {
                               </span>
                             )}
                             {item.old_category !== item.category && item.category && <span className="block text-muted-foreground">{item.category}</span>}
+                            {item.product_number && item.old_product_number !== item.product_number && (
+                              <span className="block font-mono text-xs text-muted-foreground">{item.old_product_number ? `${item.old_product_number} → ` : ''}{item.product_number}</span>
+                            )}
                           </li>
                         ))}
                       </ul>

@@ -133,6 +133,7 @@ router.post('/import', requirePermission('supplies.manage'), (req: Request, res:
         vendorNotes: row?.vendor_notes,
         category: row?.category,
         oldName: row?.old_name,
+        productNumber: row?.product_number,
       })),
       vendorName: body.vendor_name,
       dryRun: body.dry_run !== false,
