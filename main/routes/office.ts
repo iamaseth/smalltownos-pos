@@ -15,6 +15,7 @@ import { OFFICE_ACCOUNTS } from '../../shared/office-accounts';
 import { MoneyError, moneyOutDay, owedBills, spending } from '../services/office-money';
 import { PurchasingError } from '../services/purchasing';
 import { payBill } from '../services/purchase-payments';
+import { SalesReportError, salesReport } from '../services/sales-report';
 import { cashierPerformance } from '../services/office-performance';
 import { PAYER_KINDS, PayerError, accounts, addPayer, listPayers, removePayer, setAccountName } from '../services/office-payers';
 import { DepositError, depositsPage, receiptPhoto, saveDeposit, setDepositsStart, undoDeposit } from '../services/office-deposits';
@@ -79,6 +80,16 @@ function who(req: Request): { id: string | null; name: string } {
 }
 
 /** Office → Cashiers: each person's shifts, drawer over/short and QR not received for a month. */
+// Office → Reports → Sales: ?from=YYYY-MM-DD&to=YYYY-MM-DD&compare=previous|last_year|none
+router.get('/sales-report', (req: Request, res: Response) => {
+  try {
+    res.json(salesReport({ from: req.query.from, to: req.query.to, compare: req.query.compare }));
+  } catch (error) {
+    if (error instanceof SalesReportError) { res.status(error.statusCode).json({ error: error.message }); return; }
+    fail(res, error);
+  }
+});
+
 router.get('/cashiers', (req: Request, res: Response) => {
   try {
     const today = officeToday();
