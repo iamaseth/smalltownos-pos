@@ -133,6 +133,15 @@ async function main(): Promise<void> {
     assertEqualOrThrow((await api(baseUrl, '/api/payables-app/unlock', { method: 'POST', headers: dev(joined.tokens.payables), body: { pin: '2468' } })).status, 401, 'and the apps say it is not approved');
     db.prepare("UPDATE staff_setup_codes SET expires_ms = ? WHERE used_at IS NULL AND cancelled_at IS NULL").run(Date.now() - 1);
     assertEqualOrThrow((await api(baseUrl, '/api/staff-join/peek', { method: 'POST', body: { code: again2.code } })).data.code, 'bad_code', 'an expired code does not work');
+    console.log('\n─── hide a shared login ───');
+    const sh = (await api(baseUrl, `${P}/codes`, { method: 'POST', headers: O, body: { userIds: ['ly'], days: 1 } })).data.made[0];
+    page = (await api(baseUrl, `${P}/hide`, { method: 'POST', headers: O, body: { userId: 'ly', hide: true } })).data;
+    assertOrThrow(!page.staff.some((s: any) => s.id === 'ly') && page.hidden.some((h: any) => h.id === 'ly'), 'hidden: off the cards, on the hidden list');
+    assertEqualOrThrow((await api(baseUrl, '/api/staff-join/peek', { method: 'POST', body: { code: sh.code } })).data.code, 'bad_code', 'hiding cancels its setup code');
+    assertEqualOrThrow((await api(baseUrl, `${P}/codes`, { method: 'POST', headers: O, body: { userIds: ['ly'], days: 1 } })).data.skipped[0].reason, 'Hidden (shared login)', 'no new codes while hidden');
+    assertOrThrow(!!db.prepare("SELECT pin_hash FROM users WHERE id = 'ly'").get()?.pin_hash, 'the login itself is untouched (PIN kept)');
+    page = (await api(baseUrl, `${P}/hide`, { method: 'POST', headers: O, body: { userId: 'ly', hide: false } })).data;
+    assertOrThrow(page.staff.some((s: any) => s.id === 'ly') && page.hidden.length === 0, 'Show again brings it back');
     console.log('\n✅ Staff access checks passed');
   } finally {
     server.close();

@@ -3,7 +3,7 @@ import rateLimit from 'express-rate-limit';
 import QRCode from 'qrcode';
 import { getDatabase } from '../db';
 import { requirePermission } from '../services/authorization';
-import { StaffAccessError, cancelCode, makeCodes, myApps, peek, redeem, removePhones, setApp, staffAccessPage } from '../services/staff-access';
+import { StaffAccessError, cancelCode, makeCodes, myApps, peek, redeem, removePhones, setHidden, setApp, staffAccessPage } from '../services/staff-access';
 
 /**
  * BackStreet Riverside Office → Staff access (services/staff-access.ts).
@@ -39,6 +39,7 @@ owner.post('/codes', async (req, res) => {
   } catch (e) { fail(res, e); }
 });
 owner.post('/cancel-code', (req, res) => { try { cancelCode((req.body ?? {}).userId); res.json(staffAccessPage()); } catch (e) { fail(res, e); } });
+owner.post('/hide', (req, res) => { try { const b = req.body ?? {}; setHidden(b.userId, b.hide); res.json(staffAccessPage()); } catch (e) { fail(res, e); } });
 owner.post('/remove-phones', (req, res) => { try { removePhones((req.body ?? {}).userId); res.json(staffAccessPage()); } catch (e) { fail(res, e); } });
 export const staffAccessRoutes = owner;
 

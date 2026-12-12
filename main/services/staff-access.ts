@@ -13,10 +13,12 @@
  *   it from every app.
  * - Not here: the Office (owner only), the POS phone (shop card + open shift + shop Wi-Fi, on purpose),
  *   Events and Staff pay (no phone app yet). They show as "not available yet".
+ * - Shared logins that are not a person (e.g. a shared void-approval PIN) can be hidden here. Hidden
+ *   ones get no setup codes and no phones; they stay on the Staff page so their PIN can still change.
  */
 import { createHash, randomInt, randomUUID, timingSafeEqual } from 'crypto';
 import bcrypt from 'bcryptjs';
-import { getDatabase, now, withTxn } from '../db';
+import { getDatabase, getSettingValue, now, upsertSettings, withTxn } from '../db';
 import { hasPermission } from './authorization';
 import * as buy from './purchasing-phone';
 import * as pay from './payables-phone';
@@ -88,6 +90,10 @@ function person(userId: string): Person | undefined {
 function isStaff(p: Person | undefined): p is Person {
   return !!p && p.is_active === 1 && p.role !== 'owner' && !String(p.email || '').endsWith('@device.local') && p.id !== 'staff-phone';
 }
+const HIDDEN = 'staff_access_hidden';
+function hiddenIds(): Set<string> {
+  try { const v = JSON.parse(getSettingValue(HIDDEN) || '[]'); return new Set(Array.isArray(v) ? v.map(String) : []); } catch { return new Set(); }
+}
 function appOn(userId: string, app: AppDef): boolean {
   return !!app.any?.some((perm) => hasPermission(userId, perm as never));
 }
@@ -126,10 +132,11 @@ export interface StaffCard {
   phones: PhoneGroup[];
 }
 
-export function staffAccessPage(): { staff: StaffCard[]; days: { min: number; max: number } } {
+export function staffAccessPage(): { staff: StaffCard[]; hidden: { id: string; name: string; role: string }[]; days: { min: number; max: number } } {
   const db = table(getDatabase());
   const rows = db.prepare('SELECT id, name, role, is_active, pin_hash, email FROM users WHERE is_active = 1 ORDER BY name COLLATE NOCASE').all() as Person[];
-  const staff = rows.filter(isStaff).map((p) => {
+  const hidden = hiddenIds();
+  const staff = rows.filter(isStaff).filter((p) => !hidden.has(p.id)).map((p) => {
     const code = liveCodeOf(db, p.id);
     return {
       id: p.id, name: p.name, role: p.role, hasPin: !!p.pin_hash,
@@ -139,7 +146,8 @@ export function staffAccessPage(): { staff: StaffCard[]; days: { min: number; ma
       phones: phonesOf(p.id),
     };
   });
-  return { staff, days: { min: MIN_DAYS, max: MAX_DAYS } };
+  const hiddenList = rows.filter(isStaff).filter((p) => hidden.has(p.id)).map((p) => ({ id: p.id, name: p.name, role: p.role }));
+  return { staff, hidden: hiddenList, days: { min: MIN_DAYS, max: MAX_DAYS } };
 }
 
 function staffOrFail(userId: unknown): Person {
@@ -176,6 +184,16 @@ export function setApp(userId: unknown, appKey: unknown, on: unknown, actorId: s
   });
 }
 
+/** Hide a shared login (not a person) from this page: cancels its setup code and removes its phones.
+ *  Nothing else changes: it stays on the Staff page with its PIN and till permissions. */
+export function setHidden(userId: unknown, hide: unknown): void {
+  const p = staffOrFail(userId);
+  if (typeof hide !== 'boolean') throw new StaffAccessError(400, 'bad_switch', 'Hide or show?');
+  const ids = hiddenIds();
+  if (hide) { ids.add(p.id); removePhones(p.id); } else ids.delete(p.id);
+  upsertSettings({ [HIDDEN]: JSON.stringify([...ids]) });
+}
+
 export interface MadeCode { userId: string; name: string; apps: string[]; code: string; link: string; expiresMs: number }
 
 /** One code per chosen person (cancels their older unused code). Skips people who can't join yet. */
@@ -191,6 +209,7 @@ export function makeCodes(userIds: unknown, rawDays: unknown, actor: { id: strin
     for (const id of [...new Set(userIds)]) {
       const p = typeof id === 'string' ? person(id) : undefined;
       if (!isStaff(p)) { skipped.push({ userId: String(id), name: '—', reason: 'Not on the staff list' }); continue; }
+      if (hiddenIds().has(p.id)) { skipped.push({ userId: p.id, name: p.name, reason: 'Hidden (shared login)' }); continue; }
       if (!p.pin_hash) { skipped.push({ userId: p.id, name: p.name, reason: 'Needs a till PIN first' }); continue; }
       const apps = AVAILABLE.filter((a) => appOn(p.id, a)).map((a) => a.name);
       if (apps.length === 0) { skipped.push({ userId: p.id, name: p.name, reason: 'Switch on an app first' }); continue; }
@@ -234,7 +253,7 @@ function findLive(rawCode: unknown): CodeRow {
 export function peek(rawCode: unknown): { name: string; apps: string[]; expiresMs: number } {
   const row = findLive(rawCode);
   const p = person(row.user_id);
-  if (!isStaff(p) || !p.pin_hash) throw new StaffAccessError(400, 'bad_code', 'This code cannot be used. Ask the owner for a new one.');
+  if (!isStaff(p) || !p.pin_hash || hiddenIds().has(p.id)) throw new StaffAccessError(400, 'bad_code', 'This code cannot be used. Ask the owner for a new one.');
   return { name: p.name, apps: AVAILABLE.filter((a) => appOn(p.id, a)).map((a) => a.name), expiresMs: row.expires_ms };
 }
 
@@ -242,7 +261,7 @@ export function peek(rawCode: unknown): { name: string; apps: string[]; expiresM
 export async function redeem(rawCode: unknown, pin: unknown, rawLabel: unknown): Promise<{ name: string; tokens: Partial<Record<AppKey, string>>; apps: AppKey[] }> {
   const row = findLive(rawCode);
   const p = person(row.user_id);
-  if (!isStaff(p) || !p.pin_hash) throw new StaffAccessError(400, 'bad_code', 'This code cannot be used. Ask the owner for a new one.');
+  if (!isStaff(p) || !p.pin_hash || hiddenIds().has(p.id)) throw new StaffAccessError(400, 'bad_code', 'This code cannot be used. Ask the owner for a new one.');
   if (typeof pin !== 'string' || !/^\d{4,6}$/.test(pin)) throw new StaffAccessError(400, 'bad_pin', 'Type your PIN.');
   const db = table(getDatabase());
   if (!(await bcrypt.compare(pin, p.pin_hash))) {
