@@ -45,6 +45,7 @@ import { depositAppRoutes } from './deposit-app';
 import { purchasingAppRoutes } from './purchasing-app';
 import { payablesAppRoutes } from './payables-app';
 import { staffAccessRoutes, staffJoinRoutes } from './staff-access';
+import { eventsRoutes } from './events';
 import { settingsRoutes } from './settings';
 import { paymentMethodRoutes } from './payment-methods';
 import { reportRoutes } from './reports';
@@ -124,6 +125,7 @@ export function registerRoutes(app: Express): void {
   app.use('/api/phone-access', phoneAccessRoutes);
   app.use('/api/bank-check', bankCheckRoutes);
   app.use('/api/office/staff-access', staffAccessRoutes);
+  app.use('/api/office/events', eventsRoutes);
   app.use('/api/office', officeRoutes);
   app.use('/api/owner-device', ownerDeviceRoutes);
   app.use('/api/payees', payeeRoutes);
