@@ -97,7 +97,6 @@ export default function ProductsPage() {
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [supplies, setSupplies] = useState<MenuSupply[]>([]);
   const [editor, setEditor] = useState<{ productId: string } | null>(null);
-  const [showGarnish, setShowGarnish] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [draggedCategoryId, setDraggedCategoryId] = useState<string | null>(null);
   const [categoryOrderSaving, setCategoryOrderSaving] = useState(false);
@@ -145,6 +144,8 @@ export default function ProductsPage() {
   // position (tests/payment-modal-currency-adapter.test.ts) still line up.
   const [addonSearch, setAddonSearch] = useState('');
   const [pickerSearch, setPickerSearch] = useState('');
+  // Kept last so the hook order the menu-page tests rely on doesn't shift.
+  const [showGarnish, setShowGarnish] = useState(false);
 
   const currency = getCurrencySymbol(currentTenant?.currency || '', getCountryByCode(currentTenant?.country ?? '')?.locale);
   const unitAdapter = getCurrencyUnitAdapter(currentTenant?.currency || '', currentTenant?.country);
