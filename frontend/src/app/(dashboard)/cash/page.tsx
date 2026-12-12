@@ -15,6 +15,7 @@ import { ShiftOrders } from '@/components/reports/OrderList';
 import { printReportReceipt } from '@/lib/printer/shift-report-print';
 import { PrintSkippedError } from '@/lib/printer/print-jobs';
 import { requestRegisterLock } from '@/hooks/useRegisterAccess';
+import { QrCheckSection } from '@/components/pos/ChangePayment';
 import type { ShiftReportData } from '@print/shift-report-text';
 
 interface Status {
@@ -886,6 +887,10 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
     setPreview(res.data);
   };
 
+  const reloadReport = () => {
+    api.get('/reports/shift-report', { params: { session_id: sessionId } }).then(({ data }) => setReport(data)).catch(() => {});
+  };
+
   useEffect(() => {
     let active = true;
     api.get('/reports/shift-report', { params: { session_id: sessionId } })
@@ -1173,6 +1178,7 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
               </div>
             )}
           </section>
+          <QrCheckSection onChanged={() => { void loadPreview().catch(() => {}); reloadReport(); }} />
 
           <section className={'overflow-hidden rounded-xl border bg-card ' + (ticketsBlock ? 'pointer-events-none opacity-50' : '')}>
             <h2 className="bg-emerald-50 px-4 py-3 text-lg font-bold">Step 2 · Count the cash{ticketsBlock ? ' (finish Step 1 first)' : ''}</h2>

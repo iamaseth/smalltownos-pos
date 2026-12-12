@@ -175,6 +175,19 @@ function bankRowsFor(date: string): { rows: BankCheckRow[]; first: string | null
   }
 }
 
+/**
+ * Explanations that say money was really lost. They record why, but the money still counts as short
+ * (owner: "no money arrived can't be a sale, it's a loss") and in Office → Cashiers.
+ */
+export const LOSS_REASONS = new Set(['not_received', 'money_missing', 'wrong_change']);
+
+/** The day's start and end (UTC, database format) and the shop's time zone. */
+export function officeDayBounds(date: string, db: Db = getDatabase()): { startUtc: string; endUtc: string; tz: string } {
+  const tz = tenantTimezone();
+  const [startUtc, endUtc] = dayBoundsInTimezone(date, tz, tenantBusinessDayStartTime(db));
+  return { startUtc, endUtc, tz };
+}
+
 export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
   if (!isIsoDate(date)) throw new OfficeError(400, 'bad_date', 'Choose a date.');
   const tz = tenantTimezone();
@@ -406,7 +419,7 @@ function dayMoney(shifts: OfficeShift[], all: OfficeTicket[], bankOnly: OfficeBa
   let cash = 0;
   let rungAsCash = 0;
   for (const sh of shifts) {
-    if (sh.cash.differenceUsd === null || sh.explanation) continue;
+    if (sh.cash.differenceUsd === null || (sh.explanation && !LOSS_REASONS.has(sh.explanation.reason))) continue;
     cash += sh.cash.differenceUsd;
     rungAsCash += sh.tickets.filter((t) => t.method === 'cash' && t.status === 'bank_got_it').reduce((a, t) => a + t.amount, 0);
   }
@@ -414,7 +427,7 @@ function dayMoney(shifts: OfficeShift[], all: OfficeTicket[], bankOnly: OfficeBa
   // and explained lines (owner money, a known payer) are left out.
   const noTicket = bankOnly.filter((l) => l.status === 'bank_only' && !l.explanation)
     .reduce((a, l) => a + (l.currency === 'KHR' ? l.amount / rate : l.amount), 0);
-  const qr = noTicket - all.filter((t) => t.status === 'no_money' && !t.explanation).reduce((a, t) => a + t.amount, 0);
+  const qr = noTicket - all.filter((t) => t.status === 'no_money' && (!t.explanation || LOSS_REASONS.has(t.explanation.reason))).reduce((a, t) => a + t.amount, 0);
   const short = round2(cash + qr + rungAsCash);
   const off = Math.abs(cash) * 100 >= MATCH_CENTS || Math.abs(qr) * 100 >= MATCH_CENTS;
   const state = Math.abs(short) * 100 < MATCH_CENTS ? (off ? 'mixup' : 'balanced') : short < 0 ? 'short' : 'over';
