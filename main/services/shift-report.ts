@@ -413,7 +413,9 @@ export function buildOrderDetail(orderId: number): OrderDetail {
     .map((h) => {
       let d: Record<string, string> = {};
       try { d = JSON.parse(h.details_json || '{}'); } catch { d = {}; }
-      const what = h.product_name ? ` ${h.product_name}` : '';
+      const payKind: Record<string, string> = { qr: 'QR', cash: 'Cash', card: 'Card' };
+      const what = h.product_name ? ` ${h.product_name}` : h.action === 'payment_method_changed'
+        ? ` ${payKind[d.from] ?? d.from} → ${payKind[d.to] ?? d.to}${(d as Record<string, unknown>).riel === true ? ' (riel)' : ''} $${Number(d.amount || 0).toFixed(2)}` : '';
       const why = d.reason ? ` (${REASON_LABELS[d.reason] ?? d.reason})` : '';
       const ok = h.approver && d.approval_channel !== 'allowance' ? ` · ok ${h.approver}${d.approval_channel ? ` by ${viaLabel[d.approval_channel] ?? d.approval_channel}` : ''}` : d.approval_channel === 'allowance' ? ' · nightly allowance' : '';
       const action = h.action === 'status_changed' && (d as Record<string, unknown>).void_ticket === true ? 'whole ticket voided' : h.action.replace(/[_.]/g, ' ');

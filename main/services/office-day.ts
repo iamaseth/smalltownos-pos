@@ -181,6 +181,13 @@ function bankRowsFor(date: string): { rows: BankCheckRow[]; first: string | null
  */
 export const LOSS_REASONS = new Set(['not_received', 'money_missing', 'wrong_change']);
 
+/** The day's start and end (UTC, database format) and the shop's time zone. */
+export function officeDayBounds(date: string, db: Db = getDatabase()): { startUtc: string; endUtc: string; tz: string } {
+  const tz = tenantTimezone();
+  const [startUtc, endUtc] = dayBoundsInTimezone(date, tz, tenantBusinessDayStartTime(db));
+  return { startUtc, endUtc, tz };
+}
+
 export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
   if (!isIsoDate(date)) throw new OfficeError(400, 'bad_date', 'Choose a date.');
   const tz = tenantTimezone();

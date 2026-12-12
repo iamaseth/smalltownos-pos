@@ -1707,10 +1707,10 @@ function describeAgent(ua: string): string {
   return os ? `${browser} on ${os}` : browser;
 }
 
-interface CashierIncident { date: string; time: string; kind: 'drawer_short' | 'drawer_over' | 'qr_not_received'; amount: number; note: string | null; counted: boolean }
-interface CashierRow { name: string; shifts: number; salesUsd: number; drawerOverUsd: number; drawerShortUsd: number; qrNotReceived: number; qrNotReceivedUsd: number; lossUsd: number; incidents: CashierIncident[] }
+interface CashierIncident { date: string; time: string; kind: 'drawer_short' | 'drawer_over' | 'qr_not_received' | 'payment_changed'; amount: number; note: string | null; counted: boolean }
+interface CashierRow { name: string; shifts: number; salesUsd: number; drawerOverUsd: number; drawerShortUsd: number; qrNotReceived: number; qrNotReceivedUsd: number; paymentChanges?: number; lossUsd: number; incidents: CashierIncident[] }
 interface CashiersData { month: string; days: number; daysWithoutBank: number; people: CashierRow[] }
-const INCIDENT_LABEL: Record<CashierIncident['kind'], string> = { drawer_short: 'Drawer short', drawer_over: 'Drawer over', qr_not_received: 'QR not received' };
+const INCIDENT_LABEL: Record<CashierIncident['kind'], string> = { drawer_short: 'Drawer short', drawer_over: 'Drawer over', qr_not_received: 'QR not received', payment_changed: 'Payment changed' };
 
 /** Office → Cashiers: per person for a month (losses still count after they are explained). */
 function CashiersView() {
@@ -1731,16 +1731,16 @@ function CashiersView() {
         <input type="month" aria-label="Month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="rounded-lg border border-neutral-200 bg-white px-2 py-1 text-sm" />
         {data && <span className="text-sm text-neutral-500">{data.days} days{data.daysWithoutBank ? ` · ${data.daysWithoutBank} without bank messages (QR losses not known yet)` : ''}</span>}
       </div>
-      <p className="text-sm text-neutral-600">Money lost = drawer short + QR not received. A loss still counts after it is explained; a drawer over is shown but never makes up for a loss.</p>
+      <p className="text-sm text-neutral-600">Money lost = drawer short + QR not received. A loss still counts after it is explained; a drawer over is shown but never makes up for a loss. Payment changed = tickets they rang the wrong way and fixed before closing (not a loss).</p>
       {err && <p className="rounded-xl bg-red-100 p-3 font-semibold text-red-800">{err}</p>}
       {data && (
         <div className="overflow-x-auto rounded-2xl border border-neutral-200 bg-white">
           <table className="w-full text-sm">
             <thead className="bg-neutral-50 text-left text-xs text-neutral-500">
-              <tr><th className="px-3 py-2">Who</th><th className="px-3 py-2 text-right">Shifts</th><th className="px-3 py-2 text-right">Sales</th><th className="px-3 py-2 text-right">Drawer over</th><th className="px-3 py-2 text-right">Drawer short</th><th className="px-3 py-2 text-right">QR not received</th><th className="px-3 py-2 text-right">Money lost</th></tr>
+              <tr><th className="px-3 py-2">Who</th><th className="px-3 py-2 text-right">Shifts</th><th className="px-3 py-2 text-right">Sales</th><th className="px-3 py-2 text-right">Drawer over</th><th className="px-3 py-2 text-right">Drawer short</th><th className="px-3 py-2 text-right">QR not received</th><th className="px-3 py-2 text-right" title="Paid tickets they rang whose payment was changed later (rung QR, paid cash…). Not money lost.">Payment changed</th><th className="px-3 py-2 text-right">Money lost</th></tr>
             </thead>
             <tbody>
-              {data.people.length === 0 && <tr><td colSpan={7} className="px-3 py-6 text-center text-neutral-500">No shifts this month.</td></tr>}
+              {data.people.length === 0 && <tr><td colSpan={8} className="px-3 py-6 text-center text-neutral-500">No shifts this month.</td></tr>}
               {data.people.map((p) => (
                 <Fragment key={p.name}>
                   <tr className="cursor-pointer border-t border-neutral-100 hover:bg-neutral-50" onClick={() => setOpen(open === p.name ? null : p.name)}>
@@ -1750,13 +1750,14 @@ function CashiersView() {
                     <td className="px-3 py-2 text-right tabular-nums text-neutral-600">{p.drawerOverUsd ? `+${usd(p.drawerOverUsd)}` : '—'}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{p.drawerShortUsd ? `−${usd(p.drawerShortUsd)}` : '—'}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{p.qrNotReceived ? `${p.qrNotReceived} · −${usd(p.qrNotReceivedUsd)}` : '—'}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-neutral-600">{p.paymentChanges || '—'}</td>
                     <td className={`px-3 py-2 text-right font-bold tabular-nums ${p.lossUsd > 0 ? 'text-red-700' : 'text-emerald-700'}`}>{p.lossUsd > 0 ? `−${usd(p.lossUsd)}` : '$0.00'}</td>
                   </tr>
                   {open === p.name && p.incidents.map((i, n) => (
                     <tr key={`${p.name}-${n}`} className="bg-neutral-50 text-xs">
                       <td className="px-3 py-1.5 pl-6 text-neutral-500">{i.date.slice(8)} {i.time}</td>
-                      <td colSpan={4} className="px-3 py-1.5">{INCIDENT_LABEL[i.kind]}{i.note ? ` · ${i.note}` : ''}{!i.counted ? ' · not counted (explained)' : ''}</td>
-                      <td colSpan={2} className={`px-3 py-1.5 text-right font-semibold tabular-nums ${i.kind === 'drawer_over' ? 'text-neutral-600' : i.counted ? 'text-red-700' : 'text-neutral-400 line-through'}`}>{i.kind === 'drawer_over' ? '+' : '−'}{usd(i.amount)}</td>
+                      <td colSpan={5} className="px-3 py-1.5">{INCIDENT_LABEL[i.kind]}{i.note ? ` · ${i.note}` : ''}{!i.counted && i.kind !== 'payment_changed' ? ' · not counted (explained)' : ''}</td>
+                      <td colSpan={2} className={`px-3 py-1.5 text-right font-semibold tabular-nums ${i.kind === 'payment_changed' || i.kind === 'drawer_over' ? 'text-neutral-600' : i.counted ? 'text-red-700' : 'text-neutral-400 line-through'}`}>{i.kind === 'payment_changed' ? usd(i.amount) : `${i.kind === 'drawer_over' ? '+' : '−'}${usd(i.amount)}`}</td>
                     </tr>
                   ))}
                 </Fragment>
