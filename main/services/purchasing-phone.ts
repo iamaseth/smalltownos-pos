@@ -241,3 +241,40 @@ export function purchasingPhoneProblem(deviceId: unknown, userId: unknown, metho
   void method;
   return null;
 }
+
+/* ── Staff access (Office): long one-time codes are kept in services/staff-access.ts. After the code and
+ * the person's PIN are checked there, the phone is enrolled here for that person, so the per-request
+ * checks below (still approved, still this person, still allowed) apply unchanged. ── */
+
+/** Enroll a phone for one person (no code here: staff-access checked the code and the PIN). */
+export function enrollForPerson(userId: string, rawLabel: unknown, byName: string): { id: string; token: string } {
+  const label = String(rawLabel ?? '').replace(/\s+/g, ' ').trim().slice(0, 40) || 'Phone';
+  return withTxn(() => {
+    const devices = readDevices();
+    if (devices.length >= MAX_DEVICES) throw new PurchasingPhoneError(400, 'too_many_phones', 'Too many phones. Remove one first.');
+    const token = randomBytes(32).toString('base64url');
+    const id = randomUUID();
+    writeDevices([...devices, { id, user_id: userId, label, token_hash: sha(token), created_at: now(), created_by_name: byName, last_used_at: null, wrong_pins: 0 }]);
+    return { id, token };
+  });
+}
+
+/** This person's own phones (not shared ones). */
+export function phonesOf(userId: string): { id: string; label: string; createdAt: string; lastUsedAt: string | null }[] {
+  return readDevices().filter((d) => d.user_id === userId).map((d) => ({ id: d.id, label: d.label, createdAt: d.created_at, lastUsedAt: d.last_used_at }));
+}
+
+/** Removes this person's own phones; their open PIN sessions stop at the next request (server.ts). */
+export function removePhonesOf(userId: string, ids?: string[]): number {
+  return withTxn(() => {
+    const devices = readDevices();
+    const next = devices.filter((d) => !(d.user_id === userId && (!ids || ids.includes(d.id))));
+    if (next.length !== devices.length) writeDevices(next);
+    return devices.length - next.length;
+  });
+}
+
+/** True when this device token may open the app right now (approved, and the person still allowed). */
+export function deviceCanOpen(token: unknown): boolean {
+  try { phonePeople(token); return true; } catch { return false; }
+}

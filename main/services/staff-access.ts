@@ -1,0 +1,280 @@
+/**
+ * BackStreet Riverside: Office → Staff access (owner only).
+ *
+ * - One card per staff member with a till login. The owner switches on which phone apps each person
+ *   may use. The switches ARE the till permissions (Purchasing = purchasing.*, Payables =
+ *   payables.manage), so a switch and the server's own checks can never disagree.
+ * - "Make setup code": one code per person, works ONCE, for that person only, and expires after a
+ *   few days (the owner chooses 1–7). Making a new one cancels the old one. Only its hash is kept.
+ * - The person opens the link (or scans the QR), types THEIR OWN PIN, and the phone is joined to the
+ *   phone apps (Purchasing and Payables) for them. 5 wrong PINs cancel the code.
+ * - After that the existing phone checks apply on every request (services/purchasing-phone.ts,
+ *   payables-phone.ts, server.ts): switching an app off takes effect at once; "Remove phone" removes
+ *   it from every app.
+ * - Not here: the Office (owner only), the POS phone (shop card + open shift + shop Wi-Fi, on purpose),
+ *   Events and Staff pay (no phone app yet). They show as "not available yet".
+ */
+import { createHash, randomInt, randomUUID, timingSafeEqual } from 'crypto';
+import bcrypt from 'bcryptjs';
+import { getDatabase, now, withTxn } from '../db';
+import { hasPermission } from './authorization';
+import * as buy from './purchasing-phone';
+import * as pay from './payables-phone';
+
+type Db = ReturnType<typeof getDatabase>;
+
+export class StaffAccessError extends Error {
+  constructor(public statusCode: number, public code: string, message: string) { super(message); }
+}
+
+export type AppKey = 'purchasing' | 'payables' | 'phone' | 'events' | 'staffpay';
+interface AppDef { key: AppKey; name: string; available: boolean; note?: string; path?: string; tokenKey?: string; on?: string[]; any?: string[] }
+
+/** In card order. Only "available" ones can be switched and joined with a setup code. */
+export const APPS: AppDef[] = [
+  { key: 'purchasing', name: 'Purchasing', available: true, path: '/purchasing', tokenKey: 'backstreet.buyPhone', on: ['purchasing.order'], any: ['purchasing.order', 'purchasing.receive', 'purchasing.vendors.manage'] },
+  { key: 'payables', name: 'Payables', available: true, path: '/payables-app', tokenKey: 'backstreet.payPhone', on: ['payables.manage'], any: ['payables.manage'] },
+  { key: 'events', name: 'Events', available: false, note: 'Comes when Events is built' },
+  { key: 'staffpay', name: 'Staff pay', available: false, note: 'No phone app yet' },
+  { key: 'phone', name: 'POS on phone', available: false, note: 'Uses the shop phone card on the shop Wi-Fi' },
+];
+const AVAILABLE = APPS.filter((a) => a.available);
+
+export const MIN_DAYS = 1;
+export const MAX_DAYS = 7;
+export const MAX_WRONG_PINS = 5;
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+const ready = new WeakSet<object>();
+function table(db: Db): Db {
+  if (!ready.has(db)) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS staff_setup_codes (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        code_hash TEXT NOT NULL UNIQUE,
+        expires_ms INTEGER NOT NULL,
+        created_by TEXT NOT NULL,
+        created_by_name TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        used_at TEXT,
+        cancelled_at TEXT,
+        wrong_pins INTEGER NOT NULL DEFAULT 0,
+        phone_label TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_staff_setup_codes_user ON staff_setup_codes(user_id);
+    `);
+    ready.add(db);
+  }
+  return db;
+}
+
+const sha = (value: string) => createHash('sha256').update(value).digest('hex');
+function sameHash(a: string, b: string): boolean {
+  const x = Buffer.from(a, 'hex');
+  const y = Buffer.from(b, 'hex');
+  return x.length === y.length && x.length > 0 && timingSafeEqual(x, y);
+}
+export function normaliseCode(raw: unknown): string {
+  return String(raw ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
+}
+const pretty = (code: string) => `${code.slice(0, 4)}-${code.slice(4)}`;
+
+interface Person { id: string; name: string; role: string; is_active: number; pin_hash: string | null; email: string | null }
+function person(userId: string): Person | undefined {
+  return getDatabase().prepare('SELECT id, name, role, is_active, pin_hash, email FROM users WHERE id = ?').get(userId) as Person | undefined;
+}
+/** Real staff: not the owner (the Office has its own login), not device accounts. */
+function isStaff(p: Person | undefined): p is Person {
+  return !!p && p.is_active === 1 && p.role !== 'owner' && !String(p.email || '').endsWith('@device.local') && p.id !== 'staff-phone';
+}
+function appOn(userId: string, app: AppDef): boolean {
+  return !!app.any?.some((perm) => hasPermission(userId, perm as never));
+}
+
+interface CodeRow { id: string; user_id: string; code_hash: string; expires_ms: number; created_by_name: string; created_at: string; used_at: string | null; cancelled_at: string | null; wrong_pins: number }
+function liveCodeOf(db: Db, userId: string): CodeRow | undefined {
+  return db.prepare('SELECT * FROM staff_setup_codes WHERE user_id = ? AND used_at IS NULL AND cancelled_at IS NULL AND expires_ms > ? ORDER BY created_at DESC LIMIT 1').get(userId, Date.now()) as CodeRow | undefined;
+}
+function lastUsedCodeOf(db: Db, userId: string): CodeRow | undefined {
+  return db.prepare('SELECT * FROM staff_setup_codes WHERE user_id = ? AND used_at IS NOT NULL ORDER BY used_at DESC LIMIT 1').get(userId) as CodeRow | undefined;
+}
+
+export interface PhoneGroup { label: string; joinedAt: string; lastUsedAt: string | null; apps: string[] }
+/** This person's own phones, one line per phone (a phone joined with a setup code is in several apps). */
+function phonesOf(userId: string): PhoneGroup[] {
+  const groups = new Map<string, PhoneGroup>();
+  const add = (app: string, rows: { label: string; createdAt: string; lastUsedAt: string | null }[]) => {
+    for (const r of rows) {
+      const key = `${r.label}|${String(r.createdAt).slice(0, 16)}`;
+      const g = groups.get(key) ?? { label: r.label, joinedAt: r.createdAt, lastUsedAt: null, apps: [] };
+      g.apps.push(app);
+      if (r.lastUsedAt && (!g.lastUsedAt || r.lastUsedAt > g.lastUsedAt)) g.lastUsedAt = r.lastUsedAt;
+      groups.set(key, g);
+    }
+  };
+  add('Purchasing', buy.phonesOf(userId));
+  add('Payables', pay.phonesOf(userId));
+  return [...groups.values()].sort((a, b) => String(b.joinedAt).localeCompare(String(a.joinedAt)));
+}
+
+export interface StaffCard {
+  id: string; name: string; role: string; hasPin: boolean;
+  apps: { key: AppKey; name: string; available: boolean; on: boolean; note: string | null }[];
+  code: { createdAt: string; expiresMs: number; createdBy: string } | null;
+  lastJoinedAt: string | null;
+  phones: PhoneGroup[];
+}
+
+export function staffAccessPage(): { staff: StaffCard[]; days: { min: number; max: number } } {
+  const db = table(getDatabase());
+  const rows = db.prepare('SELECT id, name, role, is_active, pin_hash, email FROM users WHERE is_active = 1 ORDER BY name COLLATE NOCASE').all() as Person[];
+  const staff = rows.filter(isStaff).map((p) => {
+    const code = liveCodeOf(db, p.id);
+    return {
+      id: p.id, name: p.name, role: p.role, hasPin: !!p.pin_hash,
+      apps: APPS.map((a) => ({ key: a.key, name: a.name, available: a.available, on: a.available ? appOn(p.id, a) : false, note: a.note ?? null })),
+      code: code ? { createdAt: code.created_at, expiresMs: code.expires_ms, createdBy: code.created_by_name } : null,
+      lastJoinedAt: lastUsedCodeOf(db, p.id)?.used_at ?? null,
+      phones: phonesOf(p.id),
+    };
+  });
+  return { staff, days: { min: MIN_DAYS, max: MAX_DAYS } };
+}
+
+function staffOrFail(userId: unknown): Person {
+  const p = typeof userId === 'string' ? person(userId) : undefined;
+  if (!isStaff(p)) throw new StaffAccessError(404, 'not_staff', 'That person is not on the staff list.');
+  return p;
+}
+
+/** Turn one app on or off for one person (writes their till permissions). */
+export function setApp(userId: unknown, appKey: unknown, on: unknown, actorId: string): void {
+  const p = staffOrFail(userId);
+  const app = AVAILABLE.find((a) => a.key === appKey);
+  if (!app) throw new StaffAccessError(400, 'bad_app', 'That app cannot be switched here yet.');
+  if (typeof on !== 'boolean') throw new StaffAccessError(400, 'bad_switch', 'On or off?');
+  const db = getDatabase();
+  const t = now();
+  withTxn(() => {
+    if (on) {
+      // Clear any "off" left from before, then allow what the app needs.
+      const del = db.prepare('DELETE FROM user_permission_overrides WHERE user_id = ? AND permission_id = ?');
+      for (const perm of app.any ?? []) del.run(p.id, perm);
+      for (const perm of app.on ?? []) {
+        db.prepare(`INSERT INTO user_permission_overrides (user_id, permission_id, effect, updated_by, created_at, updated_at)
+          VALUES (?, ?, 'allow', ?, ?, ?) ON CONFLICT(user_id, permission_id) DO UPDATE SET effect = 'allow', updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
+          .run(p.id, perm, actorId, t, t);
+      }
+    } else {
+      for (const perm of app.any ?? []) {
+        db.prepare(`INSERT INTO user_permission_overrides (user_id, permission_id, effect, updated_by, created_at, updated_at)
+          VALUES (?, ?, 'deny', ?, ?, ?) ON CONFLICT(user_id, permission_id) DO UPDATE SET effect = 'deny', updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
+          .run(p.id, perm, actorId, t, t);
+      }
+    }
+  });
+}
+
+export interface MadeCode { userId: string; name: string; apps: string[]; code: string; link: string; expiresMs: number }
+
+/** One code per chosen person (cancels their older unused code). Skips people who can't join yet. */
+export function makeCodes(userIds: unknown, rawDays: unknown, actor: { id: string; name: string }, origin: string): { made: MadeCode[]; skipped: { userId: string; name: string; reason: string }[] } {
+  if (!Array.isArray(userIds) || userIds.length === 0 || userIds.length > 60) throw new StaffAccessError(400, 'bad_people', 'Choose who needs a code.');
+  const days = Number(rawDays);
+  if (!Number.isInteger(days) || days < MIN_DAYS || days > MAX_DAYS) throw new StaffAccessError(400, 'bad_days', `Codes last ${MIN_DAYS} to ${MAX_DAYS} days.`);
+  const db = table(getDatabase());
+  const made: MadeCode[] = [];
+  const skipped: { userId: string; name: string; reason: string }[] = [];
+  const expiresMs = Date.now() + days * 24 * 60 * 60 * 1000;
+  withTxn(() => {
+    for (const id of [...new Set(userIds)]) {
+      const p = typeof id === 'string' ? person(id) : undefined;
+      if (!isStaff(p)) { skipped.push({ userId: String(id), name: '—', reason: 'Not on the staff list' }); continue; }
+      if (!p.pin_hash) { skipped.push({ userId: p.id, name: p.name, reason: 'Needs a till PIN first' }); continue; }
+      const apps = AVAILABLE.filter((a) => appOn(p.id, a)).map((a) => a.name);
+      if (apps.length === 0) { skipped.push({ userId: p.id, name: p.name, reason: 'Switch on an app first' }); continue; }
+      let code = '';
+      for (let i = 0; i < 8; i += 1) code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+      db.prepare('UPDATE staff_setup_codes SET cancelled_at = ? WHERE user_id = ? AND used_at IS NULL AND cancelled_at IS NULL').run(now(), p.id);
+      db.prepare(`INSERT INTO staff_setup_codes (id, user_id, code_hash, expires_ms, created_by, created_by_name, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(randomUUID(), p.id, sha(code), expiresMs, actor.id, actor.name, now());
+      made.push({ userId: p.id, name: p.name, apps, code: pretty(code), link: `${origin}/join#join=${code}`, expiresMs });
+    }
+  });
+  return { made, skipped };
+}
+
+export function cancelCode(userId: unknown): void {
+  const p = staffOrFail(userId);
+  table(getDatabase()).prepare('UPDATE staff_setup_codes SET cancelled_at = ? WHERE user_id = ? AND used_at IS NULL AND cancelled_at IS NULL').run(now(), p.id);
+}
+
+/** Removes all of this person's own phones from every app, and cancels their unused code. */
+export function removePhones(userId: unknown): number {
+  const p = staffOrFail(userId);
+  cancelCode(p.id);
+  return buy.removePhonesOf(p.id) + pay.removePhonesOf(p.id);
+}
+
+/* ── The phone side (no login: the code and the person's PIN are the check) ── */
+
+function findLive(rawCode: unknown): CodeRow {
+  const code = normaliseCode(rawCode);
+  const bad = new StaffAccessError(400, 'bad_code', 'That code is not right, was already used or has expired. Ask the owner for a new one.');
+  if (code.length !== 8) throw bad;
+  const hash = sha(code);
+  const db = table(getDatabase());
+  const row = db.prepare('SELECT * FROM staff_setup_codes WHERE code_hash = ?').get(hash) as CodeRow | undefined;
+  if (!row || !sameHash(row.code_hash, hash) || row.used_at || row.cancelled_at || row.expires_ms <= Date.now()) throw bad;
+  return row;
+}
+
+/** Before the PIN: whose code this is, so the phone can say "Hi Bobo". */
+export function peek(rawCode: unknown): { name: string; apps: string[]; expiresMs: number } {
+  const row = findLive(rawCode);
+  const p = person(row.user_id);
+  if (!isStaff(p) || !p.pin_hash) throw new StaffAccessError(400, 'bad_code', 'This code cannot be used. Ask the owner for a new one.');
+  return { name: p.name, apps: AVAILABLE.filter((a) => appOn(p.id, a)).map((a) => a.name), expiresMs: row.expires_ms };
+}
+
+/** The code + that person's own PIN → the phone joins the phone apps for them. The code is then used up. */
+export async function redeem(rawCode: unknown, pin: unknown, rawLabel: unknown): Promise<{ name: string; tokens: Partial<Record<AppKey, string>>; apps: AppKey[] }> {
+  const row = findLive(rawCode);
+  const p = person(row.user_id);
+  if (!isStaff(p) || !p.pin_hash) throw new StaffAccessError(400, 'bad_code', 'This code cannot be used. Ask the owner for a new one.');
+  if (typeof pin !== 'string' || !/^\d{4,6}$/.test(pin)) throw new StaffAccessError(400, 'bad_pin', 'Type your PIN.');
+  const db = table(getDatabase());
+  if (!(await bcrypt.compare(pin, p.pin_hash))) {
+    const tries = withTxn(() => {
+      db.prepare('UPDATE staff_setup_codes SET wrong_pins = wrong_pins + 1 WHERE id = ?').run(row.id);
+      const n = (db.prepare('SELECT wrong_pins FROM staff_setup_codes WHERE id = ?').get(row.id) as { wrong_pins: number }).wrong_pins;
+      if (n >= MAX_WRONG_PINS) db.prepare('UPDATE staff_setup_codes SET cancelled_at = ? WHERE id = ?').run(now(), row.id);
+      return n;
+    });
+    if (tries >= MAX_WRONG_PINS) throw new StaffAccessError(401, 'code_cancelled', 'Too many wrong PINs. This code no longer works; ask the owner for a new one.');
+    throw new StaffAccessError(401, 'wrong_pin', `Wrong PIN. ${MAX_WRONG_PINS - tries} tries left.`);
+  }
+  const label = String(rawLabel ?? '').replace(/\s+/g, ' ').trim().slice(0, 40) || `${p.name}'s phone`;
+  // Use the code up first (only one phone can win it), then join the apps.
+  const won = db.prepare('UPDATE staff_setup_codes SET used_at = ?, phone_label = ? WHERE id = ? AND used_at IS NULL AND cancelled_at IS NULL')
+    .run(now(), label, row.id).changes === 1;
+  if (!won) throw new StaffAccessError(400, 'bad_code', 'That code was just used. Ask the owner for a new one.');
+  const by = `Setup code (${row.created_by_name || 'owner'})`;
+  // Joined to every phone app; what opens is decided by the switches on every request, so switching
+  // an app on later needs no new code.
+  const tokens: Partial<Record<AppKey, string>> = {
+    purchasing: buy.enrollForPerson(p.id, label, by).token,
+    payables: pay.enrollForPerson(p.id, label, by).token,
+  };
+  return { name: p.name, tokens, apps: AVAILABLE.filter((a) => appOn(p.id, a)).map((a) => a.key) };
+}
+
+/** Which phone apps this phone may open right now (for the BackStreet Riverside folder). */
+export function myApps(rawTokens: unknown): AppKey[] {
+  const tokens = (rawTokens && typeof rawTokens === 'object' ? rawTokens : {}) as Record<string, unknown>;
+  const out: AppKey[] = [];
+  if (typeof tokens.purchasing === 'string' && buy.deviceCanOpen(tokens.purchasing)) out.push('purchasing');
+  if (typeof tokens.payables === 'string' && pay.deviceCanOpen(tokens.payables)) out.push('payables');
+  return out;
+}
