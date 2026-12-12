@@ -18,9 +18,18 @@ export function OfficePinGate() {
   const router = useRouter();
 
   useEffect(() => {
-    const onPin = () => { setOpen(true); setPin(''); setErr(null); };
+    // Behind the till's own PIN lock: no second PIN pad. After the staff PIN, reload so the page
+    // asks again with that PIN session (an owner PIN opens it; staff see their normal limits).
+    let waiting = false;
+    const tillLocked = () => !!document.querySelector('[role="dialog"][aria-label="Register locked"]');
+    const onPin = () => {
+      if (tillLocked()) { waiting = true; return; }
+      setOpen(true); setPin(''); setErr(null);
+    };
+    const onUnlocked = () => { if (waiting) window.location.reload(); };
     window.addEventListener('flo:office-pin', onPin);
-    return () => window.removeEventListener('flo:office-pin', onPin);
+    window.addEventListener('flo:register-unlocked', onUnlocked);
+    return () => { window.removeEventListener('flo:office-pin', onPin); window.removeEventListener('flo:register-unlocked', onUnlocked); };
   }, []);
 
   const check = async (value: string) => {
