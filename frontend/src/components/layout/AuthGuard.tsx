@@ -41,6 +41,9 @@ const PAGE_PERMISSIONS = [
   ['/support', 'support.use'],
   ['/cash', 'cash.shifts.view'],
   ['/schedule', 'schedule.view'],
+  // BackStreet Riverside: same permission as their menu item, so a typed address doesn't open an empty page.
+  ['/payables', 'payables.manage'],
+  ['/purchase-orders', 'purchasing.order'],
 ] as const;
 
 export default function AuthGuard({ children }: { children: React.ReactNode }) {
