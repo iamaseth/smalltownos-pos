@@ -54,10 +54,7 @@ export function cashierPerformance(month: string, today: string, db: Db = getDat
     const date = `${month}-${String(d).padStart(2, '0')}`;
     if (date > today) break;
     const day = officeDay(date, db);
-    if (!day.shifts.length) continue;
-    days += 1;
-    const qrRung = day.shifts.some((sh) => sh.tickets.some((t) => t.method === 'qr'));
-    if (qrRung && day.shifts.some((sh) => sh.tickets.some((t) => t.status === 'not_uploaded'))) daysWithoutBank += 1;
+    // Payment changes count on the day they were made, even if that day's shift opened the day before.
     const { startUtc, endUtc, tz } = officeDayBounds(date, db);
     const hm = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
     for (const c of paymentChangesBetween(db, startUtc, endUtc)) {
@@ -67,6 +64,10 @@ export function cashierPerformance(month: string, today: string, db: Db = getDat
       const by = c.changedBy && c.changedBy !== who.name ? ` (changed by ${c.changedBy})` : '';
       who.incidents.push({ date, time: hm.format(new Date(c.at.replace(' ', 'T') + 'Z')), kind: 'payment_changed', amount: round2(c.amount), note: `${label(c.from)} → ${label(c.to)}${by}`, counted: false });
     }
+    if (!day.shifts.length) continue;
+    days += 1;
+    const qrRung = day.shifts.some((sh) => sh.tickets.some((t) => t.method === 'qr'));
+    if (qrRung && day.shifts.some((sh) => sh.tickets.some((t) => t.status === 'not_uploaded'))) daysWithoutBank += 1;
     for (const sh of day.shifts) {
       if (sh.sessionId === null) continue;
       const r = row(sh.cashier);
