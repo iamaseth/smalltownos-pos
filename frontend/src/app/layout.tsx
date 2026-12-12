@@ -12,6 +12,7 @@ import { DirectionalToaster } from "@/components/layout/DirectionalToaster";
 import DesktopDragSurface from "@/components/layout/DesktopDragSurface";
 import { I18nProvider } from "@/components/providers/I18nProvider";
 import { OwnerDeviceGate } from '@/components/layout/OwnerDeviceGate';
+import { OfficePinGate } from '@/components/layout/OfficePinGate';
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -93,6 +94,7 @@ export default function RootLayout({
           <SentryReporter />
           <AuthGuard>{children}</AuthGuard>
           <OwnerDeviceGate />
+          <OfficePinGate />
           <DirectionalToaster />
         </I18nProvider>
         <script

@@ -30,6 +30,7 @@ import { setServerPort } from './server-state';
 import { consumeExpiredRegisterSession, touchRegisterSession } from './services/register-session';
 import { noteTillAddress, phoneLinkProblem, phoneRequestProblem } from './services/phone-access';
 import { ownerDeviceProblem } from './services/owner-devices';
+import { officePinProblem } from './services/office-pin';
 export { getServerPort, getLocalIP, getAllLocalIPs } from './server-state';
 
 let server: http.Server | null = null;
@@ -176,6 +177,14 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     const deviceProblem = ownerDeviceProblem({ ...decoded, role: status.role }, req.get('x-owner-device'), req.path);
     if (deviceProblem) {
       res.status(deviceProblem.statusCode).json({ error: deviceProblem.message, code: deviceProblem.code });
+      return;
+    }
+
+    // BackStreet Riverside: Office, salaries, who we pay and computers need the owner PIN (or an
+    // approved owner computer), so a locked till can't open them.
+    const pinProblem = officePinProblem(decoded, req.get('x-owner-device'), req.path);
+    if (pinProblem) {
+      res.status(pinProblem.statusCode).json({ error: pinProblem.message, code: pinProblem.code });
       return;
     }
 
