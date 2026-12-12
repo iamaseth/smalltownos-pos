@@ -14,7 +14,7 @@ type AppKey = 'purchasing' | 'payables' | 'events' | 'staffpay' | 'phone';
 interface AppRow { key: AppKey; name: string; available: boolean; on: boolean; note: string | null }
 interface Phone { label: string; joinedAt: string; lastUsedAt: string | null; apps: string[] }
 interface Card { id: string; name: string; role: string; hasPin: boolean; apps: AppRow[]; code: { createdAt: string; expiresMs: number; createdBy: string } | null; lastJoinedAt: string | null; phones: Phone[] }
-interface Page { staff: Card[]; days: { min: number; max: number } }
+interface Page { staff: Card[]; hidden: { id: string; name: string; role: string }[]; days: { min: number; max: number } }
 interface Made { userId: string; name: string; apps: string[]; code: string; link: string; expiresMs: number; qr: string }
 
 const errText = (x: unknown) => String((x as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not save. Try again.');
@@ -60,6 +60,10 @@ export function StaffAccessView() {
   const removePhones = (c: Card) => {
     if (!window.confirm(`Remove ${c.name}'s phone from every app? They will need a new setup code.`)) return;
     post('/remove-phones', { userId: c.id }).then((d) => { if (d) setData(d); });
+  };
+  const hide = (c: { id: string; name: string }, h: boolean) => {
+    if (h && !window.confirm(`Hide ${c.name} from Staff access? Use this for a shared login that is not a person. Its setup code and phones are removed. It stays on the Staff page, so you can still change its PIN there.`)) return;
+    post('/hide', { userId: c.id, hide: h }).then((d) => { if (d) setData(d); });
   };
   const cancel = (c: Card) => post('/cancel-code', { userId: c.id }).then((d) => { if (d) setData(d); });
   const makeFor = (ids: string[]) => post('/codes', { userIds: ids, days }).then((d) => {
@@ -161,11 +165,26 @@ export function StaffAccessView() {
                   {c.code && <button type="button" disabled={busy} onClick={() => cancel(c)} className="h-9 rounded-lg border border-neutral-300 px-3 font-semibold">Cancel code</button>}
                   {c.phones.length > 0 && <button type="button" disabled={busy} onClick={() => removePhones(c)} className="h-9 rounded-lg border border-red-200 px-3 font-semibold text-red-700">Remove phone</button>}
                 </div>
+                <button type="button" disabled={busy} onClick={() => hide(c, true)} className="pt-1 text-xs text-neutral-500 underline">Hide (shared login, not a person)</button>
               </div>
             </article>
           );
         })}
       </div>
+      {data.hidden.length > 0 && (
+        <div className="rounded-2xl border border-neutral-200 bg-white p-4 text-sm">
+          <p className="font-semibold">Hidden shared logins</p>
+          <p className="text-xs text-neutral-600">No setup codes or phones. Change their PIN on the Staff page.</p>
+          <ul className="mt-2 space-y-1">
+            {data.hidden.map((h) => (
+              <li key={h.id} className="flex items-center justify-between gap-2">
+                <span>{h.name} <span className="text-xs capitalize text-neutral-500">· {h.role}</span></span>
+                <button type="button" disabled={busy} onClick={() => hide(h, false)} className="h-8 rounded-lg border border-neutral-300 px-3 text-xs font-semibold">Show again</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <p className="text-xs text-neutral-600">The Office is never on this list: owner only, with the owner PIN. A setup code works once, for that person only, and still needs their own PIN. Switching Purchasing or Payables on or off also changes what they can do on the main till, and takes effect on their phone straight away. Events, Staff pay and POS on phone come later.</p>
     </section>
   );
