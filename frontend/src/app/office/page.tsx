@@ -194,6 +194,8 @@ const COPY = {
     noCost: 'No purchases are recorded yet, so food and drink costs are missing and profit looks too high. Record purchases in the POS (Order & Receive) to fill it in.',
     uncategorized: 'Some money is still uncategorized. Choose accounts under Accounting → Which account.',
     loading: 'Adding up the month…',
+    day: 'Breakfast / lunch', night: 'Dinner', dayNote: 'morning shifts', nightNote: 'night shifts',
+    kinds: { food: 'Food', beer: 'Beer', bar: 'Bar', soft: 'Coffee & soft drinks', other: 'Cigarettes & other' } as Record<string, string>,
   },
   br: {
     atBank: 'Money that arrived at the bank',
@@ -1445,6 +1447,7 @@ interface PlData {
   from: string; to: string; days: number; rate: number; balanced: boolean;
   sections: { key: 'sales' | 'cost' | 'expenses' | 'other'; lines: { code: string; name: string; toi: string | null; usd: number; khr: number }[]; usd: number; khr: number }[];
   grossProfitUsd: number; grossMarginPct: number | null; netUsd: number; netKhr: number; netAsUsd: number;
+  salesSplit?: { day: Record<string, number>; night: Record<string, number>; codes: string[] } | null;
 }
 
 function money2(usdV: number, khr = 0): string {
@@ -1458,6 +1461,7 @@ function PlView({ data }: { data: PlData }) {
   const sales = sec('sales');
   const cost = sec('cost');
   const uncategorized = data.sections.some((x) => x.lines.some((l) => l.code === '49999' || l.code === '69999'));
+  const split = data.salesSplit ?? null;
   const row = 'grid grid-cols-[4rem_1fr_3.5rem_13rem] gap-x-3 px-3 py-0.5';
   const block = (k: PlData['sections'][number]['key'], title: string) => {
     const x = sec(k);
@@ -1466,7 +1470,21 @@ function PlView({ data }: { data: PlData }) {
       <div className="border-b border-neutral-100 py-1.5">
         <p className="px-3 text-sm font-bold">{title}</p>
         <ul className="text-sm">
-          {x.lines.map((l) => (
+          {k === 'sales' && split && (['day', 'night'] as const).map((part) => {
+            // Breakfast/lunch always shows Food and Beer; dinner Food, Beer and Bar; other lines only when sold.
+            const always = part === 'day' ? ['food', 'beer'] : ['food', 'beer', 'bar'];
+            const kinds = ['food', 'beer', 'bar', 'soft', 'other'].filter((kind) => always.includes(kind) || split[part][kind]);
+            const sum = kinds.reduce((a, kind) => a + (split[part][kind] || 0), 0);
+            return (
+              <Fragment key={part}>
+                <li className={`${row} pt-1`}><span /><span className="font-semibold">{part === 'day' ? COPY.pl.day : COPY.pl.night} <span className="text-xs font-normal text-neutral-500">{part === 'day' ? COPY.pl.dayNote : COPY.pl.nightNote}</span></span><span /><span className="text-right tabular-nums font-semibold">{money2(Math.round(sum * 100) / 100)}</span></li>
+                {kinds.map((kind) => (
+                  <li key={kind} className={row}><span /><span className="pl-4">{COPY.pl.kinds[kind]}</span><span /><span className="text-right tabular-nums">{money2(split[part][kind] || 0)}</span></li>
+                ))}
+              </Fragment>
+            );
+          })}
+          {x.lines.filter((l) => !(k === 'sales' && split?.codes.includes(l.code))).map((l) => (
             <li key={l.code} className={row}>
               <span className="tabular-nums text-neutral-500">{l.code}</span>
               <span className={l.code === '49999' || l.code === '69999' ? 'font-semibold text-amber-800' : ''}>{l.name}</span>
