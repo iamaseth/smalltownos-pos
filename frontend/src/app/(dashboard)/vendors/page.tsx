@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
-import { Edit, Mail, MapPin, Phone, Plus, Search, Send } from 'lucide-react';
+import { Edit, Mail, MapPin, Phone, Plus, Search, Send, Upload } from 'lucide-react';
+import { VendorImport } from '@/components/purchasing/VendorImport';
 import api from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -131,6 +132,7 @@ export default function VendorsPage() {
   const profileFor = openId ? `${openId}:${profileKey}` : '';
   const profile = loadedProfile && loadedProfile.key === profileFor ? loadedProfile.data : null;
   const load = useCallback(() => setListKey((k) => k + 1), []);
+  const [importing, setImporting] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -191,10 +193,16 @@ export default function VendorsPage() {
           <h1 className="text-2xl font-bold text-foreground">Vendors</h1>
           <p className="text-sm text-muted-foreground">Who we buy from, what they sell, and what we owe them.</p>
         </div>
-        <Button onClick={() => setEditing({ id: null, form: { ...emptyVendor, payment_terms_days: '', price_tier: '' }, active: true, notes: '' })}>
-          <Plus size={16} className="me-1" /> Add vendor
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={() => setImporting(true)}>
+            <Upload size={16} className="me-1" /> Import vendors
+          </Button>
+          <Button onClick={() => setEditing({ id: null, form: { ...emptyVendor, payment_terms_days: '', price_tier: '' }, active: true, notes: '' })}>
+            <Plus size={16} className="me-1" /> Add vendor
+          </Button>
+        </div>
       </div>
+      <VendorImport open={importing} onClose={() => setImporting(false)} onDone={load} />
 
       <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-xl border border-border bg-card p-3">

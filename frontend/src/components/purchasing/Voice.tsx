@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Mic, MicOff } from 'lucide-react';
 import api from '@/lib/api';
 import { parseSpokenLine, splitSpoken, type ParsedLine } from '@shared/purchasing';
-import { Card, MoneyInput, emptyMoney, fitUnit, type Item, type MoneyValue } from './common';
+import { Card, MoneyInput, emptyMoney, fitUnit, type Item, type MoneyValue, T } from './common';
 
 /* ── the phone's own speech recognition (free, in the browser) ───────── */
 
@@ -35,8 +35,10 @@ interface Piece { id: number; text: string; on: boolean }
  * Voice capture: each sentence you say (or type) becomes its own line first. Tick, fix or delete lines,
  * then Add sends only the ticked ones on. English or Khmer.
  */
-export function MicCard({ prompt, example, onText, single, onAdded }: { prompt: string; example: string; onText: (text: string) => void; single?: boolean; onAdded?: () => void }) {
-  const [lang, setLang] = useState<Lang>(savedLang);
+export function MicCard({ prompt, example, onText, single, onAdded, compact, speak }: { prompt: string; example: string; onText: (text: string) => void; single?: boolean; onAdded?: () => void; compact?: boolean; speak?: Lang }) {
+  // speak: listen in the person's language (no switch on the card), for the kitchen.
+  const [chosen, setLang] = useState<Lang>(savedLang);
+  const lang = speak ?? chosen;
   const [listening, setListening] = useState(false);
   const [interim, setInterim] = useState('');
   const [typed, setTyped] = useState('');
@@ -82,7 +84,7 @@ export function MicCard({ prompt, example, onText, single, onAdded }: { prompt: 
   const toggle = () => {
     if (listening) { rec.current?.stop(); return; }
     const Ctor = recognizerCtor();
-    if (!Ctor) { setProblem('Voice does not work in this browser. Type below instead.'); return; }
+    if (!Ctor) { setProblem(T('សំឡេងមិនដំណើរការក្នុងកម្មវិធីនេះ វាយខាងក្រោម', 'Voice does not work in this browser. Type below instead.')); return; }
     const r = new Ctor();
     r.lang = lang === 'km' ? 'km-KH' : 'en-US';
     r.continuous = true;
@@ -96,13 +98,13 @@ export function MicCard({ prompt, example, onText, single, onAdded }: { prompt: 
       }
       setInterim(live);
     };
-    r.onerror = (e) => setProblem(e.error === 'not-allowed' ? 'Allow the microphone for this site, or type below.'
-      : e.error === 'language-not-supported' ? 'This phone cannot listen in Khmer. Switch to English or type.'
-        : 'Voice stopped. Tap the mic again, or type below.');
+    r.onerror = (e) => setProblem(e.error === 'not-allowed' ? T('អនុញ្ញាតមីក្រូហ្វូន ឬវាយខាងក្រោម', 'Allow the microphone for this site, or type below.')
+      : e.error === 'language-not-supported' ? T('ទូរស័ព្ទនេះស្តាប់ខ្មែរមិនបាន ប្តូរ EN ឬវាយ', 'This phone cannot listen in Khmer. Switch to English or type.')
+        : T('សំឡេងឈប់ ចុចមីក្រូហ្វូនម្តងទៀត ឬវាយ', 'Voice stopped. Tap the mic again, or type below.'));
     r.onend = () => { setListening(false); setInterim(''); };
     rec.current = r;
     setProblem(null);
-    try { r.start(); setListening(true); } catch { setProblem('Voice could not start. Type below instead.'); }
+    try { r.start(); setListening(true); } catch { setProblem(T('សំឡេងចាប់ផ្តើមមិនបាន វាយខាងក្រោម', 'Voice could not start. Type below instead.')); }
   };
 
   const addTyped = () => { if (typed.trim()) { capture(typed); setTyped(''); } };
@@ -117,27 +119,27 @@ export function MicCard({ prompt, example, onText, single, onAdded }: { prompt: 
 
   return (
     <Card className="space-y-3">
-      <div className="flex justify-end gap-1">
+      {!speak && <div className="flex justify-end gap-1">
         {(['en', 'km'] as const).map((l) => (
           <button key={l} type="button" onClick={() => chooseLang(l)}
-            className={`min-h-8 rounded-full px-3 text-xs font-bold ${lang === l ? 'bg-neutral-900 text-white' : 'border bg-white'}`}>
+            className={`min-h-8 rounded-full px-3 text-xs font-bold ${lang === l ? 'bg-[#1B4332] text-white' : 'border bg-white'}`}>
             {l === 'en' ? 'EN' : 'ខ្មែរ'}
           </button>
         ))}
-      </div>
+      </div>}
       <button type="button" onClick={toggle} aria-label={listening ? 'Stop listening' : 'Start listening'}
-        className={`mx-auto flex h-24 w-24 items-center justify-center rounded-full text-white shadow-lg ring-8 ${listening ? 'animate-pulse bg-red-600 ring-red-200' : 'bg-red-700 ring-red-100'} ${supported ? '' : 'opacity-60'}`}>
-        {supported ? <Mic className="size-10" /> : <MicOff className="size-10" />}
+        className={`mx-auto flex ${compact ? 'h-16 w-16 ring-4' : 'h-24 w-24 ring-8'} items-center justify-center rounded-full text-white shadow-lg ${listening ? 'animate-pulse bg-red-600 ring-red-200' : 'bg-red-700 ring-red-100'} ${supported ? '' : 'opacity-60'}`}>
+        {supported ? <Mic className={compact ? 'size-7' : 'size-10'} /> : <MicOff className={compact ? 'size-7' : 'size-10'} />}
       </button>
       <div className="text-center">
         <p className="text-base font-bold">{listening ? (lang === 'km' ? 'កំពុងស្តាប់… Listening, tap to stop' : 'Listening… tap to stop') : prompt}</p>
-        <p className="text-sm italic text-neutral-500">{interim ? `“${interim}”` : lang === 'km' ? '“សាច់គោ ពីរ គីឡូ បួនម៉ឺនរៀល … ក្រូចឆ្មា ៥០ ដុំ”' : example}</p>
+        {(interim || !compact) && <p className="text-sm italic text-neutral-500">{interim ? `“${interim}”` : lang === 'km' ? '“សាច់គោ ពីរ គីឡូ បួនម៉ឺនរៀល … ក្រូចឆ្មា ៥០ ដុំ”' : example}</p>}
         {problem && <p className="text-sm text-rose-700">{problem}</p>}
       </div>
 
       {pieces.length > 0 && (
         <div className="space-y-1 rounded-xl border border-dashed border-neutral-300 p-2 text-left">
-          <p className="px-1 text-xs font-bold uppercase tracking-wide text-neutral-500">Check, then add</p>
+          <p className="px-1 text-xs font-bold uppercase tracking-wide text-neutral-500">{T('ពិនិត្យ រួចបន្ថែម', 'Check, then add')}</p>
           {pieces.map((p, i) => (
             <div key={p.id} className={`flex items-center gap-2 rounded-lg px-1 ${p.on ? '' : 'opacity-50'}`}>
               <input type="checkbox" className="size-6 shrink-0" checked={p.on} aria-label="Use this line"
@@ -151,27 +153,27 @@ export function MicCard({ prompt, example, onText, single, onAdded }: { prompt: 
               )}
               {i > 0 && (
                 <button type="button" onClick={() => joinUp(p.id)} aria-label="Join with the line above"
-                  className="h-10 shrink-0 rounded-lg border bg-white px-2 text-xs font-semibold">↑ Join</button>
+                  className="h-10 shrink-0 rounded-lg border bg-white px-2 text-xs font-semibold">↑ {T('ភ្ជាប់', 'Join')}</button>
               )}
               <button type="button" aria-label="Delete line" onClick={() => setPieces((list) => list.filter((x) => x.id !== p.id))}
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-xl text-neutral-500">×</button>
             </div>
           ))}
           <div className="grid grid-cols-[1fr_2fr] gap-2 pt-1">
-            <button type="button" onClick={() => setPieces([])} className="min-h-11 rounded-xl border bg-white text-sm font-semibold">Clear</button>
+            <button type="button" onClick={() => setPieces([])} className="min-h-11 rounded-xl border bg-white text-sm font-semibold">{T('លុប', 'Clear')}</button>
             <button type="button" disabled={ticked.length === 0} onClick={sendTicked}
               className="min-h-11 rounded-xl bg-emerald-700 text-base font-semibold text-white disabled:opacity-40">
-              Add {ticked.length} line{ticked.length === 1 ? '' : 's'}
+              {T(`បន្ថែម ${ticked.length}`, `Add ${ticked.length} line${ticked.length === 1 ? '' : 's'}`)}
             </button>
           </div>
         </div>
       )}
 
-      <div className="flex gap-2">
+      {!compact && <div className="flex gap-2">
         <input value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') addTyped(); }}
           placeholder={lang === 'km' ? 'ឬវាយ: សាច់គោ ២ គីឡូ ៤០០០០' : 'Or type: beef 2 kg 40000'} className="h-12 w-full rounded-xl border bg-white px-3 text-base" />
-        <button type="button" onClick={addTyped} className="h-12 shrink-0 rounded-xl bg-neutral-900 px-4 font-semibold text-white">Add</button>
-      </div>
+        <button type="button" onClick={addTyped} className="h-12 shrink-0 rounded-xl bg-[#1B4332] px-4 font-semibold text-white">{T('បន្ថែម', 'Add')}</button>
+      </div>}
     </Card>
   );
 }
@@ -328,16 +330,16 @@ function useListenOnce() {
   const listen = (onAnswer: (text: string) => void, onProblem: (text: string) => void) => {
     if (listening) { rec.current?.stop(); return; }
     const Ctor = recognizerCtor();
-    if (!Ctor) { onProblem('Voice does not work in this browser. Type the answer.'); return; }
+    if (!Ctor) { onProblem(T('សំឡេងមិនដំណើរការ វាយចម្លើយ', 'Voice does not work in this browser. Type the answer.')); return; }
     const r = new Ctor();
     r.lang = savedLang() === 'km' ? 'km-KH' : 'en-US';
     r.continuous = false;
     r.interimResults = false;
     r.onresult = (e) => { const res = e.results[e.results.length - 1]; if (res) onAnswer(res[0].transcript); };
-    r.onerror = () => onProblem('Did not catch that. Press Record again, or type.');
+    r.onerror = () => onProblem(T('ស្តាប់មិនបាន ចុចថតម្តងទៀត ឬវាយ', 'Did not catch that. Press Record again, or type.'));
     r.onend = () => setListening(false);
     rec.current = r;
-    try { r.start(); setListening(true); } catch { onProblem('Voice could not start. Type the answer.'); }
+    try { r.start(); setListening(true); } catch { onProblem(T('សំឡេងចាប់ផ្តើមមិនបាន វាយចម្លើយ', 'Voice could not start. Type the answer.')); }
   };
   return { listening, listen };
 }
@@ -385,11 +387,11 @@ export function AskSheet({ question, onAnswer, units }: {
       if (best && score(best) > 0) setPicked(best); else setProblem(`No ${word} called “${text}”. Tap one.`);
     } else if (ask === 'amount') {
       const n = p.quantity ?? (p.priceMinor !== null ? null : Number(text.replace(/[^\d.]/g, '')) || null);
-      if (n) { setAmount(String(n)); if (p.unit && units.includes(p.unit)) setUnit(p.unit); } else setProblem('Say a number, like “two kilo”.');
+      if (n) { setAmount(String(n)); if (p.unit && units.includes(p.unit)) setUnit(p.unit); } else setProblem(T('និយាយលេខ ឧ. “ពីរ គីឡូ”', 'Say a number, like “two kilo”.'));
     } else {
       if (p.priceMinor !== null && p.currency) setPrice({ text: p.currency === 'USD' ? (p.priceMinor / 100).toFixed(2) : String(p.priceMinor), currency: p.currency, manual: true });
       else if (p.quantity !== null) setPrice({ text: String(p.quantity), currency: p.quantity >= 1000 ? 'KHR' : 'USD', manual: false });
-      else setProblem('Say the price, like “twenty dollars” or “40,000 riel”.');
+      else setProblem(T('និយាយតម្លៃ ឧ. “បួនម៉ឺនរៀល”', 'Say the price, like “twenty dollars” or “40,000 riel”.'));
     }
   };
 
@@ -412,9 +414,9 @@ export function AskSheet({ question, onAnswer, units }: {
     else if (ask === 'price') onAnswer(price.text.trim() ? { price, noPrice: false } : { noPrice: true });
   };
 
-  const title = ask === 'kind' ? `What kind of ${word}?`
-    : ask === 'amount' ? (unit === 'each' ? `How many ${name}?` : `How many ${unit} of ${name}?`)
-      : `How much was the ${name}?`;
+  const title = ask === 'kind' ? `${word}: ${T('មួយណា?', 'what kind?')}`
+    : ask === 'amount' ? `${name}: ${T('ប៉ុន្មាន?', unit === 'each' ? 'how many?' : `how many ${unit}?`)}`
+      : `${name}: ${T('តម្លៃប៉ុន្មាន?', 'how much was it?')}`;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40" role="dialog" aria-modal="true" aria-label={title}>
@@ -432,7 +434,7 @@ export function AskSheet({ question, onAnswer, units }: {
                 </button>
               ))}
             </div>
-            <button type="button" className="text-sm underline" onClick={() => onAnswer({ state: 'new', choices: [] })}>None of these: add “{titleCase(word)}” as a new item</button>
+            <button type="button" className="text-sm underline" onClick={() => onAnswer({ state: 'new', choices: [] })}>{T('មិនមែនទាំងនេះ បន្ថែមថ្មី', 'None of these: add as a new item')}: “{titleCase(word)}”</button>
           </>
         )}
         {ask === 'amount' && (
@@ -450,25 +452,25 @@ export function AskSheet({ question, onAnswer, units }: {
               <div className="flex flex-wrap gap-2">
                 {units.map((u) => (
                   <button key={u} type="button" onClick={() => setUnit(u)}
-                    className={`min-h-10 rounded-full px-4 text-sm font-semibold ${unit === u ? 'bg-neutral-900 text-white' : 'border'}`}>{u}</button>
+                    className={`min-h-10 rounded-full px-4 text-sm font-semibold ${unit === u ? 'bg-[#1B4332] text-white' : 'border'}`}>{u}</button>
                 ))}
               </div>
             )}
           </div>
         )}
-        {ask === 'price' && <MoneyInput big value={price} onChange={setPrice} placeholder="No price? Leave empty" />}
+        {ask === 'price' && <MoneyInput big value={price} onChange={setPrice} placeholder={T('គ្មានតម្លៃ? ទុកទទេ', 'No price? Leave empty')} />}
 
-        {heardText && <p className="text-sm text-neutral-500">Heard: “{heardText}”</p>}
+        {heardText && <p className="text-sm text-neutral-500">{T('បានឮ', 'Heard')}: “{heardText}”</p>}
         {problem && <p className="text-sm text-rose-700">{problem}</p>}
 
         <div className="grid grid-cols-2 gap-2">
           <button type="button" onClick={() => listen(onSpoken, setProblem)}
             className={`flex min-h-14 items-center justify-center gap-2 rounded-xl text-lg font-bold text-white ${listening ? 'animate-pulse bg-red-600' : 'bg-red-700'}`}>
-            <Mic className="size-6" /> {listening ? 'Listening…' : 'Record'}
+            <Mic className="size-6" /> {listening ? T('កំពុងស្តាប់…', 'Listening…') : T('ថត', 'Record')}
           </button>
           <button type="button" disabled={!ready} onClick={accept}
             className="flex min-h-14 items-center justify-center gap-2 rounded-xl bg-emerald-700 text-lg font-bold text-white disabled:opacity-40">
-            <Check className="size-6" /> Accept
+            <Check className="size-6" /> {T('យល់ព្រម', 'Accept')}
           </button>
         </div>
       </div>

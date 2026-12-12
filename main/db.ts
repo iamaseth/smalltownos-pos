@@ -6448,6 +6448,131 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       `);
     },
   },
+  {
+    // BackStreet purchase list: one shared list per business day. The register fills it from sales, the kitchen
+    // and bar change amounts or add by voice, the manager tidies new words and sends it (one order per vendor).
+    // Added only: a spoken word with no ingredient yet is kept as words (supply_id NULL) until a manager decides.
+    version: 123,
+    name: 'add_purchase_lists',
+    up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS purchase_lists (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          list_date TEXT NOT NULL UNIQUE,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS purchase_list_areas (
+          list_id INTEGER NOT NULL REFERENCES purchase_lists(id),
+          area TEXT NOT NULL CHECK (area IN ('kitchen', 'bar')),
+          seeded_at TEXT,
+          done_at TEXT,
+          done_by TEXT,
+          PRIMARY KEY (list_id, area)
+        );
+        CREATE TABLE IF NOT EXISTS purchase_list_lines (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          list_id INTEGER NOT NULL REFERENCES purchase_lists(id),
+          area TEXT NOT NULL CHECK (area IN ('kitchen', 'bar')),
+          supply_id TEXT REFERENCES supplies(id),
+          said TEXT,
+          quantity REAL NOT NULL CHECK (quantity >= 0),
+          unit TEXT NOT NULL,
+          source TEXT NOT NULL CHECK (source IN ('pos', 'staff')),
+          vendor_choice TEXT,
+          order_id INTEGER REFERENCES purchase_orders(id),
+          added_by TEXT,
+          updated_by TEXT,
+          removed_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          CHECK (supply_id IS NOT NULL OR said IS NOT NULL)
+        );
+        CREATE INDEX IF NOT EXISTS idx_purchase_list_lines_list ON purchase_list_lines(list_id, area);
+      `);
+    },
+  },
+  {
+    // BackStreet deliveries: the supplier (or the kitchen at the door) adds a photo of the invoice or a
+    // link to it; the kitchen checks what arrived (door_quantity) before the manager receives it.
+    // Added only: new table and new empty columns; nothing existing changes.
+    version: 124,
+    name: 'add_purchase_door_check_and_invoices',
+    up: () => {
+      const lineCols = (db.prepare('PRAGMA table_info(purchase_order_lines)').all() as Array<{ name: string }>).map((c) => c.name);
+      if (!lineCols.includes('door_quantity')) db.exec('ALTER TABLE purchase_order_lines ADD COLUMN door_quantity REAL');
+      const orderCols = (db.prepare('PRAGMA table_info(purchase_orders)').all() as Array<{ name: string }>).map((c) => c.name);
+      if (!orderCols.includes('door_checked_at')) db.exec('ALTER TABLE purchase_orders ADD COLUMN door_checked_at TEXT');
+      if (!orderCols.includes('door_checked_by')) db.exec('ALTER TABLE purchase_orders ADD COLUMN door_checked_by TEXT');
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS purchase_order_invoices (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
+          source TEXT NOT NULL CHECK (source IN ('vendor', 'door')),
+          photo TEXT,
+          url TEXT,
+          created_by TEXT,
+          created_at TEXT NOT NULL,
+          CHECK (photo IS NOT NULL OR url IS NOT NULL)
+        );
+        CREATE INDEX IF NOT EXISTS idx_purchase_order_invoices_order ON purchase_order_invoices(order_id);
+      `);
+    },
+  },
+  {
+    // BackStreet deliveries: besides the invoice, a photo of what arrived (e.g. the crate of vegetables)
+    // as proof. Added only: one new column, existing rows are invoices.
+    version: 125,
+    name: 'add_purchase_delivery_photo_kind',
+    up: () => {
+      const cols = (db.prepare('PRAGMA table_info(purchase_order_invoices)').all() as Array<{ name: string }>).map((c) => c.name);
+      if (!cols.includes('kind')) db.exec("ALTER TABLE purchase_order_invoices ADD COLUMN kind TEXT NOT NULL DEFAULT 'invoice'");
+    },
+  },
+  {
+    // Supplier bill payments: one record per payment (QR from the bank app, or cash from the till), with its
+    // proof, kept 'recorded' until a bank statement or a bank connection confirms it. Each supplier's QR
+    // code to pay them. Added only: two new tables; nothing existing changes.
+    version: 126,
+    name: 'add_purchase_payments',
+    up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS purchase_payments (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id INTEGER NOT NULL REFERENCES purchase_orders(id),
+          method TEXT NOT NULL CHECK (method IN ('qr', 'till', 'other')),
+          usd_cents INTEGER NOT NULL DEFAULT 0,
+          khr_riel INTEGER NOT NULL DEFAULT 0,
+          reference TEXT,
+          photo TEXT,
+          cash_movement_id INTEGER,
+          status TEXT NOT NULL DEFAULT 'recorded' CHECK (status IN ('recorded', 'confirmed')),
+          source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'bank')),
+          bank_reference TEXT,
+          confirmed_at TEXT,
+          paid_by TEXT,
+          paid_at TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_purchase_payments_order ON purchase_payments(order_id);
+        CREATE TABLE IF NOT EXISTS vendor_pay_qr (
+          vendor_id TEXT PRIMARY KEY REFERENCES vendors(id),
+          photo TEXT NOT NULL,
+          updated_by TEXT,
+          updated_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
+  {
+    // BackStreet: a Khmer name for each dish, so kitchen screens (garnish grid, printouts) can show
+    // Khmer and English. Added only: one new column, empty until filled in.
+    version: 127,
+    name: 'add_product_khmer_names',
+    up: () => {
+      const cols = (db.prepare('PRAGMA table_info(products)').all() as Array<{ name: string }>).map((c) => c.name);
+      if (!cols.includes('name_km')) db.exec('ALTER TABLE products ADD COLUMN name_km TEXT');
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {

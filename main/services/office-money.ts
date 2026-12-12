@@ -52,12 +52,17 @@ export interface OwedBill {
   id: number;
   number: string;
   vendor: string | null;
+  vendorId: string | null;
+  termsDays: number | null;
   invoice: string | null;
   receivedAt: string | null;
   dueDate: string | null;
   overdue: boolean;
+  /** Due within the next 7 days (not yet late). */
+  dueSoon: boolean;
   usdCents: number;
   khrRiel: number;
+  lines: Array<{ name: string; quantity: number | null; unit: string | null; price: number | null; currency: string | null }>;
 }
 
 export type SpendType = 'stock' | ExpenseType | 'till_other' | 'tips';
@@ -215,27 +220,38 @@ export function moneyOutDay(date: string, db: Db = getDatabase()): MoneyOutDay {
   return { date, lines, totals };
 }
 
-export function owedBills(today: string, db: Db = getDatabase()): { bills: OwedBill[]; total: { usdCents: number; khrRiel: number }; overdue: number } {
-  if (!hasTable(db, 'purchase_orders')) return { bills: [], total: { usdCents: 0, khrRiel: 0 }, overdue: 0 };
+export function owedBills(today: string, db: Db = getDatabase()): { bills: OwedBill[]; total: { usdCents: number; khrRiel: number }; overdue: number; overdueTotal: { usdCents: number; khrRiel: number }; dueWeek: { usdCents: number; khrRiel: number } } {
+  const empty = () => ({ usdCents: 0, khrRiel: 0 });
+  if (!hasTable(db, 'purchase_orders')) return { bills: [], total: empty(), overdue: 0, overdueTotal: empty(), dueWeek: empty() };
   const rows = db.prepare(`
-    SELECT id, number, vendor_name, vendor_invoice_number, received_at, due_date, total_usd_cents, total_khr_riel
-    FROM purchase_orders
-    WHERE status = 'received' AND payment_status = 'unpaid'
-    ORDER BY due_date IS NULL, due_date, received_at, id
-  `).all() as Array<{ id: number; number: string; vendor_name: string | null; vendor_invoice_number: string | null; received_at: string | null; due_date: string | null; total_usd_cents: number; total_khr_riel: number }>;
-  const total = { usdCents: 0, khrRiel: 0 };
+    SELECT o.id, o.number, o.vendor_id, o.vendor_name, o.vendor_invoice_number, o.received_at, o.due_date, o.total_usd_cents, o.total_khr_riel,
+      v.payment_terms_days,
+      (SELECT json_group_array(json_object('name', l.description, 'quantity', COALESCE(l.received_quantity, l.quantity), 'unit', l.unit, 'price', l.price_minor, 'currency', l.price_currency))
+        FROM purchase_order_lines l WHERE l.order_id = o.id AND COALESCE(l.received_quantity, 1) > 0) AS lines_json
+    FROM purchase_orders o LEFT JOIN vendors v ON v.id = o.vendor_id
+    WHERE o.status = 'received' AND o.payment_status = 'unpaid'
+    ORDER BY o.due_date IS NULL, o.due_date, o.received_at, o.id
+  `).all() as Array<{ id: number; number: string; vendor_id: string | null; vendor_name: string | null; vendor_invoice_number: string | null; received_at: string | null; due_date: string | null; total_usd_cents: number; total_khr_riel: number; payment_terms_days: number | null; lines_json: string | null }>;
+  const total = empty();
+  const overdueTotal = empty();
+  const dueWeek = empty();
+  const week = new Date(Date.parse(`${today}T00:00:00Z`) + 7 * 86400000).toISOString().slice(0, 10);
   let overdue = 0;
   const bills = rows.map((r) => {
+    let lines: OwedBill['lines'] = [];
+    try { lines = JSON.parse(r.lines_json || '[]'); } catch { lines = []; }
+    const late = Boolean(r.due_date && r.due_date < today);
     const bill: OwedBill = {
-      id: r.id, number: r.number, vendor: r.vendor_name, invoice: r.vendor_invoice_number, receivedAt: r.received_at,
-      dueDate: r.due_date, overdue: Boolean(r.due_date && r.due_date < today),
-      usdCents: Math.max(0, Number(r.total_usd_cents) || 0), khrRiel: Math.max(0, Number(r.total_khr_riel) || 0),
+      id: r.id, number: r.number, vendor: r.vendor_name, vendorId: r.vendor_id, termsDays: r.payment_terms_days, invoice: r.vendor_invoice_number, receivedAt: r.received_at,
+      dueDate: r.due_date, overdue: late, dueSoon: Boolean(!late && r.due_date && r.due_date <= week),
+      usdCents: Math.max(0, Number(r.total_usd_cents) || 0), khrRiel: Math.max(0, Number(r.total_khr_riel) || 0), lines,
     };
     add(total, bill);
-    if (bill.overdue) overdue += 1;
+    if (bill.overdue) { overdue += 1; add(overdueTotal, bill); }
+    if (bill.dueSoon) add(dueWeek, bill);
     return bill;
   });
-  return { bills, total, overdue };
+  return { bills, total, overdue, overdueTotal, dueWeek };
 }
 
 const ORDER: SpendType[] = ['stock', 'cleaning', 'repair', 'equipment', 'transport', 'music', 'other', 'till_other', 'tips'];

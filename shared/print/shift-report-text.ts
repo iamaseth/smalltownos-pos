@@ -198,9 +198,9 @@ function cashBlock(w: number, c: ReportCash, closing: boolean): string[] {
   out.push(lr(w, 'Cash sales', usd(c.cashSalesUsdCents)));
   if (c.cashSalesKhrRiel) out.push(lr(w, '', khr(c.cashSalesKhrRiel)));
   if (c.cashRefundUsdCents) out.push(lr(w, 'Cash refunds', usd(-c.cashRefundUsdCents)));
-  if (c.payInUsdCents || c.payInKhrRiel) out.push(lr(w, 'Pay-ins', [c.payInUsdCents ? usd(c.payInUsdCents) : '', c.payInKhrRiel ? khr(c.payInKhrRiel) : ''].filter(Boolean).join(' ')));
-  if (c.payOutUsdCents) out.push(lr(w, 'Cash spent', usd(-c.payOutUsdCents)));
-  if (c.payOutKhrRiel) out.push(lr(w, c.payOutUsdCents ? '' : 'Cash spent', khr(-c.payOutKhrRiel)));
+  if (c.payInUsdCents || c.payInKhrRiel) out.push(lr(w, 'Money put in', [c.payInUsdCents ? usd(c.payInUsdCents) : '', c.payInKhrRiel ? khr(c.payInKhrRiel) : ''].filter(Boolean).join(' ')));
+  if (c.payOutUsdCents) out.push(lr(w, 'Paid from drawer', usd(-c.payOutUsdCents)));
+  if (c.payOutKhrRiel) out.push(lr(w, c.payOutUsdCents ? '' : 'Paid from drawer', khr(-c.payOutKhrRiel)));
   out.push(lr(w, 'Expected USD', usd(c.expectedUsdCents)));
   if (closing && c.countedUsdCents != null) {
     out.push(lr(w, 'Counted USD', usd(c.countedUsdCents)), lr(w, 'USD difference', signed(usd(c.varianceUsdCents ?? 0), c.varianceUsdCents ?? 0)));

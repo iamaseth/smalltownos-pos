@@ -1,5 +1,9 @@
 import express, { Express, Request, Response, NextFunction } from 'express';
 import { isDepositAppPath } from './routes/deposit-app';
+import { isPurchasingAppPath } from './routes/purchasing-app';
+import { isPayablesAppPath } from './routes/payables-app';
+import { payablesPhoneProblem } from './services/payables-phone';
+import { purchasingPhoneProblem } from './services/purchasing-phone';
 import cors from 'cors';
 import { WebSocketServer } from 'ws';
 import * as http from 'http';
@@ -25,6 +29,8 @@ import { resolveContainedPath } from './lib/path-containment';
 import { setServerPort } from './server-state';
 import { consumeExpiredRegisterSession, touchRegisterSession } from './services/register-session';
 import { noteTillAddress, phoneLinkProblem, phoneRequestProblem } from './services/phone-access';
+import { ownerDeviceProblem } from './services/owner-devices';
+import { officePinProblem } from './services/office-pin';
 export { getServerPort, getLocalIP, getAllLocalIPs } from './server-state';
 
 let server: http.Server | null = null;
@@ -77,6 +83,10 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
   if ((req.method === 'GET' || req.method === 'POST') && (req.path === '/api/vendor-order' || req.path === '/api/vendor-order/')) { next(); return; }
   // BackStreet deposit app: a phone token plus the person's own PIN, checked on every request (see deposit-app.ts).
   if (isDepositAppPath(req.method, req.path)) { next(); return; }
+  // BackStreet Purchasing phones: approve / PIN steps only; the PIN session they give is checked below.
+  if (isPurchasingAppPath(req.method, req.path)) { next(); return; }
+  // BackStreet Riverside Payables phones: approve / PIN steps only; the PIN session they give is checked below.
+  if (isPayablesAppPath(req.method, req.path)) { next(); return; }
   // BackStreet Register iPad: a device token, not a staff login. routes/mini.ts checks it on every request.
   if (req.path === '/api/mini' || req.path.startsWith('/api/mini/')) { next(); return; }
   // BackStreet: the laptop's daily backup fetch carries its own key (see backup-pull.ts).
@@ -119,7 +129,23 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     // BackStreet staff phones (QR card): only while their shift is open, only on the till's
     // network, and only the POS screens. Any other staff PIN session is the till: remember its
     // network so phones next to it are recognised.
-    if (decoded.phoneLink) {
+    // BackStreet Purchasing phone: only /api/purchasing, and only while the phone is still approved
+    // and the person still has Purchasing. Never counted as the till (it can be anywhere).
+    // BackStreet Riverside Payables phone: only /api/payees, while the phone is still approved for this
+    // person and they still have "payables · manage". Never the till, never Office or settings.
+    if (decoded.payablesPhone) {
+      const problem = payablesPhoneProblem(decoded.payablesPhone, decoded.userId, req.method, req.path);
+      if (problem) {
+        res.status(problem.statusCode).json({ error: problem.message, code: problem.code });
+        return;
+      }
+    } else if (decoded.purchasingPhone) {
+      const problem = purchasingPhoneProblem(decoded.purchasingPhone, decoded.userId, req.method, req.path);
+      if (problem) {
+        res.status(problem.statusCode).json({ error: problem.message, code: problem.code });
+        return;
+      }
+    } else if (decoded.phoneLink) {
       const problem = phoneLinkProblem(decoded.phoneLink, req.ip || req.socket.remoteAddress)
         || phoneRequestProblem(req.method, req.path, decoded.registerSession === true);
       if (problem) {
@@ -143,6 +169,22 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     // Reject tokens issued before user password/PIN was last changed.
     if (isTokenStale(decoded.iat, status.tokensValidAfter)) {
       res.status(401).json({ error: 'Invalid or expired token' });
+      return;
+    }
+
+    // BackStreet: an owner signed in with email and password must be on an approved computer
+    // (when the owner has turned computer approval on).
+    const deviceProblem = ownerDeviceProblem({ ...decoded, role: status.role }, req.get('x-owner-device'), req.path);
+    if (deviceProblem) {
+      res.status(deviceProblem.statusCode).json({ error: deviceProblem.message, code: deviceProblem.code });
+      return;
+    }
+
+    // BackStreet Riverside: Office, salaries, who we pay and computers need the owner PIN (or an
+    // approved owner computer), so a locked till can't open them.
+    const pinProblem = officePinProblem(decoded, req.get('x-owner-device'), req.path);
+    if (pinProblem) {
+      res.status(pinProblem.statusCode).json({ error: pinProblem.message, code: pinProblem.code });
       return;
     }
 

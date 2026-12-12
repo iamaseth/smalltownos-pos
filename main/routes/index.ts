@@ -35,8 +35,15 @@ import { registerAccessRoutes } from './register-access';
 import { phoneAccessRoutes } from './phone-access';
 import { bankCheckRoutes } from './bank-check';
 import { officeRoutes } from './office';
+import { ownerDeviceRoutes } from './owner-device';
+import { payeeRoutes } from './payees';
+import { paymentChangeRoutes } from './payment-change';
+import { staffPayRoutes } from './staff-pay';
+import { appsRoutes } from './apps';
 import { depositRoutes } from './deposits';
 import { depositAppRoutes } from './deposit-app';
+import { purchasingAppRoutes } from './purchasing-app';
+import { payablesAppRoutes } from './payables-app';
 import { settingsRoutes } from './settings';
 import { paymentMethodRoutes } from './payment-methods';
 import { reportRoutes } from './reports';
@@ -116,8 +123,15 @@ export function registerRoutes(app: Express): void {
   app.use('/api/phone-access', phoneAccessRoutes);
   app.use('/api/bank-check', bankCheckRoutes);
   app.use('/api/office', officeRoutes);
+  app.use('/api/owner-device', ownerDeviceRoutes);
+  app.use('/api/payees', payeeRoutes);
+  app.use('/api/payment-changes', paymentChangeRoutes);
+  app.use('/api/staff-pay', staffPayRoutes);
+  app.use('/api/apps', appsRoutes);
   app.use('/api/deposits', depositRoutes);
   app.use('/api/deposit-app', depositAppRoutes);
+  app.use('/api/purchasing-app', purchasingAppRoutes);
+  app.use('/api/payables-app', payablesAppRoutes);
   app.use('/api/staff', staffRoutes);   // users with POS roles
   app.use('/api/users', staffRoutes);   // same router, dual-mounted
   app.use('/api/schedule', scheduleRoutes);

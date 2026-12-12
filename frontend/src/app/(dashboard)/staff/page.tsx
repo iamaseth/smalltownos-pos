@@ -15,6 +15,7 @@ import { PermissionAuditLog } from '@/components/settings/PermissionAuditLog';
 import { ROLE_ACCESS, ROLE_KEYS, OPERATIONAL_ROLES, hasRole } from '@shared/role-permissions';
 import { ROLE_LABEL_KEYS } from '@/lib/i18n-enums';
 import { tenantCan } from '@/lib/permissions';
+import { SalariesCard, StaffPayCard } from '@/components/staff/StaffPay';
 
 const VALID_ROLES = ROLE_KEYS;
 
@@ -48,6 +49,7 @@ export default function StaffPage() {
   const tSetup = useTranslations('setup');
   const { currentTenant } = useAuthStore();
   const canManagePermissions = tenantCan(currentTenant, 'authorization.manage');
+  const canPay = tenantCan(currentTenant, 'staff.pay');
   const canManageStaff = tenantCan(currentTenant, 'staff.operational.manage');
   const canManagePrivilegedStaff = tenantCan(currentTenant, 'staff.privileged.manage');
   const [staff, setStaff] = useState<Staff[]>([]);
@@ -267,6 +269,9 @@ export default function StaffPage() {
       </div>
 
       {staff.length === 0 && <p className="text-center text-muted-foreground py-12">{t('empty')}</p>}
+
+      {canPay && <SalariesCard />}
+      {canPay && <StaffPayCard />}
 
       {canManagePermissions && <PermissionMatrix staff={staff} />}
       {canManagePermissions && <PermissionAuditLog staff={staff} />}
