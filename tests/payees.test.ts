@@ -95,6 +95,26 @@ async function main() {
   assert(!(await request(app).get('/api/payees').set('Authorization', owner)).body.payees.some((p: any) => p.key === rent.body.key), 'and is gone from the list');
   assert(payeeForStatementName('SOK DARA') === null, 'its bank name is free again');
 
+  console.log('\nEveryone on one page');
+  await request(app).post('/api/payees').set('Authorization', owner).send({ name: 'Landlord', kind: 'landlord', payKind: 'fixed', fixedAmount: 1800, dueDay: 1 });
+  await request(app).post('/api/payees').set('Authorization', owner).send({ name: 'Keo Chenda (Thida)', kind: 'owner', payKind: 'fixed', fixedAmount: 1000, dueDay: 1 });
+  await request(app).post('/api/payees').set('Authorization', owner).send({ name: 'Partners', kind: 'partners', payKind: 'per_bill' });
+  const month = new Date().toISOString().slice(0, 7);
+  db.prepare(`INSERT INTO purchase_orders (number, kind, status, vendor_id, vendor_name, total_usd_cents, total_khr_riel, payment_status, due_date, created_by, created_at, updated_at) VALUES ('PO-1', 'order', 'received', 'ven-1', 'Phsar Veg', 4500, 0, 'unpaid', '2020-01-01', 'u-owner', datetime('now'), datetime('now'))`).run();
+  db.prepare(`INSERT INTO purchase_orders (number, kind, status, vendor_id, vendor_name, total_usd_cents, total_khr_riel, payment_status, due_date, created_by, created_at, updated_at) VALUES ('PO-2', 'order', 'received', 'ven-1', 'Phsar Veg', 1000, 0, 'unpaid', '2999-01-01', 'u-owner', datetime('now'), datetime('now'))`).run();
+  const ov = (await request(app).get('/api/payees/overview').query({ month }).set('Authorization', owner)).body;
+  const row = (n: string) => ov.rows.find((r: any) => r.name === n);
+  assert(row('Landlord')?.group === 'bill' && row('Landlord')?.status.text === 'Due on the 1st', 'rent: a bill, due on the 1st (never "paid" or "late" by guess)');
+  assert(row('Keo Chenda (Thida)')?.group === 'owner' && row('Keo Chenda (Thida)')?.howMuch === '$1,000 / month', 'Thida\'s fee: under owners and partners, $1,000 / month');
+  assert(row('Partners')?.status.text === '$0 for now', 'partners: $0 for now');
+  assert(row('Phsar Veg')?.group === 'vendor' && row('Phsar Veg')?.status.text === '1 late · $45', 'vendor: 1 late bill $45 (and one not due yet)');
+  assert(ov.totals.lateCount === 1 && ov.totals.lateCents === 4500, 'late: 1 · $45');
+  assert(ov.totals.dueCents >= 180000 + 100000 + 5500, 'still to pay: rent + fee + vendor bills');
+  assert(ov.salariesHidden === false || ov.salariesHidden === true, 'says whether salaries are shown');
+  const lyView = (await request(app).get('/api/payees/overview').query({ month }).set('Authorization', ly)).body;
+  assert(lyView.salariesHidden === true && !lyView.rows.some((r: any) => r.group === 'staff'), 'without "staff · pay": no salaries on the page');
+  assert((await request(app).get('/api/payees/overview').query({ month: 'nope' }).set('Authorization', owner)).status === 400, 'a bad month is refused');
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed === 0 ? 0 : 1);
 }

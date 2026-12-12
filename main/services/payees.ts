@@ -33,6 +33,9 @@ export const PAYEE_KINDS: { code: string; label: string }[] = [
   { code: 'accountant', label: 'Accountant' },
   { code: 'software', label: 'Software' },
   { code: 'other', label: 'Other' },
+  // Shown under "Owners and partners" on the Who we pay page.
+  { code: 'owner', label: 'Owner / management fee' },
+  { code: 'partners', label: 'Partner payouts' },
 ];
 export const PAY_KINDS = ['fixed', 'monthly', 'per_bill'] as const;
 export type PayKind = typeof PAY_KINDS[number];
