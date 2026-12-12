@@ -216,6 +216,69 @@ export async function closeApprovalMessages(requestId: number, outcome: string, 
   }
 }
 
+// ---- Owner login: a new computer asks (see owner-devices.ts) ----
+
+/**
+ * Private chats linked to an active owner account: only they may approve a computer. Never a
+ * group (group chat ids are negative): anyone in a group could tap Approve.
+ */
+function ownerChats(db: Db): TelegramRecipient[] {
+  return listRecipients(db).filter((r) => {
+    if (!r.is_active || !r.approver_user_id || String(r.chat_id).startsWith('-')) return false;
+    const u = db.prepare('SELECT role, is_active FROM users WHERE id = ?').get(r.approver_user_id) as { role?: string; is_active?: number } | undefined;
+    return u?.role === 'owner' && u.is_active === 1;
+  });
+}
+
+export async function sendOwnerDeviceRequest(deviceId: number, describe: string, db: Db = getDatabase()): Promise<number> {
+  if (!botToken() || !isEnabled(db)) return 0;
+  let stamp = '';
+  try {
+    stamp = ` · ${new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: (require('../routes/cash-closures') as typeof import('../routes/cash-closures')).tenantTimezone() }).format(new Date())}`;
+  } catch { /* no time zone set: the message goes without the time */ }
+  const text = `🔐 <b>New computer wants the owner login</b>\n${escapeAlertHtml(describe)}${stamp}\n\nIf this was not you, tap Refuse and change the owner password.`;
+  let sent = 0;
+  for (const target of ownerChats(db)) {
+    try {
+      await callApi('sendMessage', {
+        chat_id: target.chat_id, text, parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: [[{ text: '✅ Approve', callback_data: `od:${deviceId}:y` }, { text: '❌ Refuse', callback_data: `od:${deviceId}:n` }]] },
+      });
+      sent += 1;
+    } catch (error) {
+      log('owner_device_send_failed', { error: error instanceof Error ? redact(error.message) : 'unknown' });
+    }
+  }
+  return sent;
+}
+
+async function handleOwnerDeviceCallback(query: NonNullable<TelegramUpdate['callback_query']>, db: Db): Promise<'ignored' | 'rejected' | 'linked'> {
+  const match = /^od:(\d+):([yn])$/.exec(query.data || '');
+  const chatId = query.message ? String(query.message.chat.id) : '';
+  if (!match || !chatId) return 'ignored';
+  if (!ownerChats(db).some((r) => r.chat_id === chatId)) {
+    await callApi('answerCallbackQuery', { callback_query_id: query.id, text: 'Only the owner can approve computers.' }).catch(() => undefined);
+    log('owner_device_not_owner');
+    return 'rejected';
+  }
+  const approveIt = match[2] === 'y';
+  const { decideFromTelegram } = require('./owner-devices') as typeof import('./owner-devices');
+  const result = decideFromTelegram(Number(match[1]), approveIt, db);
+  if (!result.ok) {
+    await callApi('answerCallbackQuery', { callback_query_id: query.id, text: `Not changed: ${result.reason}.` }).catch(() => undefined);
+    return 'rejected';
+  }
+  await callApi('answerCallbackQuery', { callback_query_id: query.id, text: approveIt ? 'Approved' : 'Refused' }).catch(() => undefined);
+  if (query.message) {
+    await callApi('editMessageText', {
+      chat_id: chatId, message_id: query.message.message_id, parse_mode: 'HTML',
+      text: approveIt ? '🔐 New computer: ✅ <b>approved</b>. It opens by itself.' : '🔐 New computer: ❌ <b>refused</b>. If it was not you, change the owner password.',
+    }).catch(() => undefined);
+  }
+  log(approveIt ? 'owner_device_approved' : 'owner_device_refused');
+  return 'linked';
+}
+
 async function handleApprovalCallback(query: NonNullable<TelegramUpdate['callback_query']>, db: Db): Promise<'ignored' | 'rejected' | 'linked'> {
   const match = /^ap:(\d+):([yn])$/.exec(query.data || '');
   const chatId = query.message ? String(query.message.chat.id) : '';
@@ -239,6 +302,7 @@ async function handleApprovalCallback(query: NonNullable<TelegramUpdate['callbac
 }
 
 export async function handleUpdate(update: TelegramUpdate, db: Db = getDatabase()): Promise<'linked' | 'rejected' | 'ignored'> {
+  if (update.callback_query?.data?.startsWith('od:')) return handleOwnerDeviceCallback(update.callback_query, db);
   if (update.callback_query) return handleApprovalCallback(update.callback_query, db);
   const message = update.message;
   if (!message?.text || !message.chat) return 'ignored';

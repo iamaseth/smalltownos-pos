@@ -386,7 +386,11 @@ export default function VendorsTab({ vendors, supplies, onChanged, onVendorsChan
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         {vendors.length > 0 && (
-          <select value={vendorId} onChange={(e) => { setVendorId(e.target.value); setLinkingId(null); setSuggestions(null); }}
+          <select value={vendorId} onChange={(e) => {
+            setVendorId(e.target.value); setLinkingId(null); setSuggestions(null);
+            // A catalogue waiting to be saved goes to the vendor chosen here too, so the two boxes never disagree.
+            if (pending) void changePending({ vendorChoice: e.target.value });
+          }}
             aria-label="Vendor" className="min-w-48 px-3 py-2.5 bg-card border border-border rounded-lg outline-none focus:ring-2 focus:ring-brand">
             {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
           </select>
@@ -459,7 +463,11 @@ export default function VendorsTab({ vendors, supplies, onChanged, onVendorsChan
           )}
           <p className="text-xs text-muted-foreground">Items are matched by code, then barcode. Nothing is deleted.</p>
           <div className="flex gap-2">
-            <Button onClick={() => void confirmImport()} disabled={busy}>Save catalogue</Button>
+            <Button onClick={() => void confirmImport()} disabled={busy}>
+              {pending.vendorChoice === NEW
+                ? `Save catalogue to new vendor${pending.newVendor.name.trim() ? ` ${pending.newVendor.name.trim()}` : ''}`
+                : `Save catalogue to ${vendors.find((v) => v.id === pending.vendorChoice)?.name ?? 'this vendor'}`}
+            </Button>
             <Button variant="outline" onClick={() => setPending(null)} disabled={busy}>Cancel</Button>
           </div>
         </div>

@@ -21,6 +21,7 @@ export class PayerError extends Error {
 /** What a known payer's money usually is. Codes are bank explanation reasons (office-explain). */
 export const PAYER_KINDS: { code: string; label: string }[] = [
   { code: 'owner_money', label: 'Owner or partner money' },
+  { code: 'own_transfer', label: 'Moved from our other account' },
   { code: 'envelope_cash', label: 'Envelope cash sent by phone' },
   { code: 'card_payout', label: 'Card payout' },
   { code: 'supplier_refund', label: 'Supplier refund' },

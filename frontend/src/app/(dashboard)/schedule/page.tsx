@@ -12,7 +12,7 @@ interface Shift {
   shift_type_id: string | null; starts_at: string; ends_at: string; status: ShiftStatus;
 }
 interface ShiftType { id: string; label: string; start_time: string; end_time: string }
-interface StaffMember { id: string; name: string; role: string; schedule_only: number; target_days_per_week: number | null; job_label: string | null }
+interface StaffMember { id: string; name: string; role: string; schedule_only: number; target_days_per_week: number | null; job_label: string | null; on_schedule?: number }
 interface ScheduleData { shifts: Shift[]; shift_types: ShiftType[]; staff: StaffMember[]; timezone: string; can_manage: boolean }
 
 const COLORS = [
@@ -112,7 +112,9 @@ export default function StaffSchedulePage() {
   };
 
   const canManage = data?.can_manage === true;
-  const staff = useMemo(() => data?.staff ?? [], [data]);
+  const everyone = useMemo(() => data?.staff ?? [], [data]);
+  // People switched off (paid but never on shifts, like Thida or the accountant) are left out of the grid.
+  const staff = useMemo(() => everyone.filter((p) => p.on_schedule !== 0), [everyone]);
   const jobs = useMemo(() => new Map(staff.map((p) => [p.id, jobOf(p)])), [staff]);
   const types = data?.shift_types ?? [];
   const shifts = useMemo(() => data?.shifts ?? [], [data]);
@@ -264,7 +266,7 @@ export default function StaffSchedulePage() {
               </div>
               <div className="relative">
                 <button type="button" className={btn} onClick={() => setMenu(menu === 'targets' ? null : 'targets')}>Staff days &amp; jobs ▾</button>
-                {menu === 'targets' && <TargetsMenu staff={staff} onSaved={load} />}
+                {menu === 'targets' && <TargetsMenu staff={everyone} onSaved={load} />}
               </div>
               <button type="button" className="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50" disabled={busy || drafts === 0} onClick={() => void publishWeek()}>Publish week</button>
             </>
@@ -489,9 +491,11 @@ function TargetsMenu({ staff, onSaved }: { staff: StaffMember[]; onSaved: () => 
   };
   return (
     <div className="absolute right-0 z-30 mt-1 max-h-96 w-[22rem] overflow-y-auto rounded-lg border bg-background p-2.5 shadow-xl">
-      <p className="mb-1.5 text-[11px] text-muted-foreground">Days a week each person should work, and the job shown on the schedule.</p>
+      <p className="mb-1.5 text-[11px] text-muted-foreground">Tick who is on the schedule, the days a week they should work, and their job. Untick people who are paid but never work shifts.</p>
       {staff.map((p) => (
-        <div key={p.id} className="flex items-center gap-1.5 py-0.5 text-sm">
+        <div key={p.id} className={`flex items-center gap-1.5 py-0.5 text-sm ${p.on_schedule === 0 ? 'opacity-60' : ''}`}>
+          <input type="checkbox" checked={p.on_schedule !== 0} aria-label={`${p.name} on the schedule`} title="On the schedule"
+            onChange={(e) => void save(() => api.put(`/schedule/people/${p.id}`, { on_schedule: e.target.checked }), e.target.checked ? `${p.name} is on the schedule` : `${p.name} is off the schedule`)} />
           <span className="w-20 truncate" title={p.name}>{p.name}</span>
           <input value={labels[p.id] ?? ''} placeholder={roleLabel(p.role)} maxLength={30} aria-label={`${p.name} job`}
             onChange={(e) => setLabels({ ...labels, [p.id]: e.target.value })}
@@ -514,12 +518,12 @@ function TargetsMenu({ staff, onSaved }: { staff: StaffMember[]; onSaved: () => 
 
 function AddPerson({ onAdded }: { onAdded: () => Promise<void> }) {
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ name: '', job: '' });
+  const [form, setForm] = useState({ name: '', job: '', onSchedule: true });
   const add = async () => {
     try {
-      await api.post('/schedule/people', { name: form.name, job_label: form.job || null });
+      await api.post('/schedule/people', { name: form.name, job_label: form.job || null, on_schedule: form.onSchedule });
       toast.success(`${form.name} added — no POS login`);
-      setForm({ name: '', job: '' });
+      setForm({ name: '', job: '', onSchedule: true });
       setOpen(false);
       await onAdded();
     } catch (error) { toast.error(errorText(error, 'Could not add the person')); }
@@ -538,6 +542,9 @@ function AddPerson({ onAdded }: { onAdded: () => Promise<void> }) {
         className="w-28 rounded border px-2 py-1 text-sm" aria-label="New person name" />
       <input value={form.job} onChange={(e) => setForm({ ...form, job: e.target.value })} placeholder="Job (e.g. Security)" maxLength={30}
         className="w-36 rounded border px-2 py-1 text-sm" aria-label="New person job" />
+      <label className="flex items-center gap-1 text-xs" title="Untick for people who are paid but never work shifts, like the accountant">
+        <input type="checkbox" checked={form.onSchedule} onChange={(e) => setForm({ ...form, onSchedule: e.target.checked })} /> On the schedule
+      </label>
       <button type="button" disabled={!form.name.trim()} onClick={() => void add()} className="rounded bg-emerald-600 px-2.5 py-1 text-sm font-semibold text-white disabled:opacity-50">Add</button>
       <button type="button" onClick={() => setOpen(false)} className="px-1.5 text-sm text-muted-foreground">Cancel</button>
     </div>

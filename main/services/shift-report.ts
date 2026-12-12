@@ -188,7 +188,7 @@ function spentFor(db: Db, sessionId: number): ReportSpentRow[] {
       EXISTS (SELECT 1 FROM purchase_receipts r WHERE r.session_id = m.cash_session_id AND r.notes = 'drawer-movement:' || m.id) AS photo
     FROM cash_drawer_movements m WHERE m.cash_session_id = ? AND m.movement_type = 'pay_out' AND m.voided_at IS NULL ORDER BY m.id
   `).all(sessionId) as { reason: string | null; amount_cents: number; amount_khr_riel: number; photo: number }[])
-    .map((r) => ({ label: r.reason || 'Cash spent', usdCents: Number(r.amount_cents || 0), khrRiel: Number(r.amount_khr_riel || 0), hasPhoto: Boolean(r.photo) }));
+    .map((r) => ({ label: r.reason || 'Paid from drawer', usdCents: Number(r.amount_cents || 0), khrRiel: Number(r.amount_khr_riel || 0), hasPhoto: Boolean(r.photo) }));
 }
 
 function movementTotals(db: Db, sessionId: number) {
@@ -413,7 +413,9 @@ export function buildOrderDetail(orderId: number): OrderDetail {
     .map((h) => {
       let d: Record<string, string> = {};
       try { d = JSON.parse(h.details_json || '{}'); } catch { d = {}; }
-      const what = h.product_name ? ` ${h.product_name}` : '';
+      const payKind: Record<string, string> = { qr: 'QR', cash: 'Cash', card: 'Card' };
+      const what = h.product_name ? ` ${h.product_name}` : h.action === 'payment_method_changed'
+        ? ` ${payKind[d.from] ?? d.from} → ${payKind[d.to] ?? d.to}${(d as Record<string, unknown>).riel === true ? ' (riel)' : ''} $${Number(d.amount || 0).toFixed(2)}` : '';
       const why = d.reason ? ` (${REASON_LABELS[d.reason] ?? d.reason})` : '';
       const ok = h.approver && d.approval_channel !== 'allowance' ? ` · ok ${h.approver}${d.approval_channel ? ` by ${viaLabel[d.approval_channel] ?? d.approval_channel}` : ''}` : d.approval_channel === 'allowance' ? ' · nightly allowance' : '';
       const action = h.action === 'status_changed' && (d as Record<string, unknown>).void_ticket === true ? 'whole ticket voided' : h.action.replace(/[_.]/g, ' ');

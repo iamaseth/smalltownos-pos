@@ -37,6 +37,8 @@ import {
 } from 'lucide-react';
 import type { Order, OrderItem, Bill, Customer } from '@/lib/types';
 import { Ltr } from '@/components/layout/Ltr';
+import { ChangePaymentButton } from '@/components/pos/ChangePayment';
+import { isPhoneLinked } from '@/lib/phone-mode';
 import { useTranslations, type AppConfig } from 'use-intl';
 import { useFormatCurrency } from '@/hooks/useFormatCurrency';
 import { useFormatDate } from '@/hooks/useFormatDate';
@@ -807,6 +809,12 @@ export function OrderCard({
                 )}
                 {tOrders('sendReceipt')}
               </Button>
+            )}
+
+            {/* BackStreet Riverside: rung QR but paid cash (or the other way) — fix it before closing. Till only. */}
+            {paidBills.length > 0 && !isPhoneLinked() && (
+              <ChangePaymentButton orderId={Number(order.id)}
+                className="flex-1 h-10 inline-flex items-center justify-center rounded-md border border-border text-foreground hover:bg-muted active:scale-95 touch-manipulation font-semibold text-xs" />
             )}
 
             {/* Refund button (neutral outline, no purple) */}

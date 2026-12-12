@@ -12,6 +12,7 @@ import { usePosSettingsStore } from '@/store/pos-settings';
 import { useAuthStore } from '@/store/auth';
 import { formatTime } from './format-date';
 import { escapeHtml } from './web-print';
+import { readyTimeOf } from '@/lib/togo';
 
 export interface KotWebPrintOptions {
   /** 58 mm or 80mm paper. Controls font sizing. Default: 58 */
@@ -176,7 +177,9 @@ export function generateKotHtml(
       <p style="margin:2px 0;font-weight:bold;">${formatOrderNumberLabel(tr('pos.orderNumber'), orderNumber, base)}</p>
       ${order.table?.name ? `<p style="margin:2px 0;">${escapeHtml(labelWithoutPlaceholder(tr('pos.tableLabel')))}: ${directionalValue(directionalText(String(order.table.name), base), base)}</p>` : ''}
       ${orderType ? `<p style="margin:2px 0;">${escapeHtml(tr('print.kot.type'))}: ${escapeHtml(orderType)}</p>` : ''}
-      ${order.customer?.name ? `<p style="margin:2px 0;">${escapeHtml(tr('pos.customer'))}: ${directionalValue(directionalText(String(order.customer.name), base), base)}</p>` : ''}
+      ${order.type === 'takeaway' && order.tab_name ? `<p style="margin:2px 0;font-weight:bold;font-size:1.2em;">TO GO: ${directionalValue(directionalText(String(order.tab_name), base), base)}</p>` : ''}
+      ${order.type === 'takeaway' && readyTimeOf(order.special_instructions) ? `<p style="margin:2px 0;font-weight:bold;font-size:1.2em;">READY ${escapeHtml(String(readyTimeOf(order.special_instructions)))}</p>` : ''}
+      ${order.customer?.name && !(order.type === 'takeaway' && order.tab_name === order.customer.name) ? `<p style="margin:2px 0;">${escapeHtml(tr('pos.customer'))}: ${directionalValue(directionalText(String(order.customer.name), base), base)}</p>` : ''}
       <p style="margin:2px 0;">${escapeHtml(`${tr('print.time')}: ${formatTime(createdAt, locale, timezone ? { timeZone: timezone } : undefined)}`)}</p>
       <hr style="border:1px dashed #000;margin:${padding} 0;">
       ${itemRows}

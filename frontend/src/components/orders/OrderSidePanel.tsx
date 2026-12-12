@@ -4,6 +4,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ChevronDown, Plus, Printer, UserRound, X } from 'lucide-react';
 import api from '@/lib/api';
 import type { Order } from '@/lib/types';
+import { ChangePaymentButton } from '@/components/pos/ChangePayment';
+import { isPhoneLinked } from '@/lib/phone-mode';
 
 interface Detail {
   payments: { label: string; amountCents: number; at: string | null }[];
@@ -36,6 +38,7 @@ export function OrderSidePanel({
 }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [more, setMore] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelledReq = false;
@@ -43,7 +46,7 @@ export function OrderSidePanel({
       .then(({ data }) => { if (!cancelledReq) setDetail(data); })
       .catch(() => { if (!cancelledReq) setDetail({ payments: [], history: [], timezone: 'Asia/Phnom_Penh' }); });
     return () => { cancelledReq = true; };
-  }, [order.id, order.total, order.status]);
+  }, [order.id, order.total, order.status, reloadKey]);
 
   const tz = detail?.timezone ?? 'Asia/Phnom_Penh';
   const stamp = (utc: string | null | undefined) => {
@@ -103,6 +106,12 @@ export function OrderSidePanel({
           <ul className="text-sm">{detail.payments.map((p, n) => (
             <li key={n} className="flex justify-between border-t border-border py-1.5"><span>{p.label} <span className="text-xs text-muted-foreground">{stamp(p.at)}</span></span><b>{money(p.amountCents / 100)}</b></li>
           ))}</ul>
+        )}
+
+        {/* BackStreet Riverside: rung QR but paid cash (or the other way), fixed before the shift closes. Till only. */}
+        {paid && !cancelled && detail && detail.payments.length > 0 && !isPhoneLinked() && (
+          <ChangePaymentButton orderId={Number(order.id)} onChanged={() => setReloadKey((k) => k + 1)}
+            className="mt-2 inline-flex w-full items-center justify-center rounded-xl border border-border px-3 py-2 text-sm font-semibold hover:bg-muted" />
         )}
 
         {editable && (

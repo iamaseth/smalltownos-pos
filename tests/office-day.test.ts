@@ -332,13 +332,17 @@ async function main() {
   assert(spendRow('stock')?.usdCents === 2000 && spendRow('cleaning')?.usdCents === 1500 && spendRow('repair')?.usdCents === 700 && spendRow('till_other')?.usdCents === 300 && spendRow('tips')?.usdCents === 125, 'spending by type for the week');
   assert(spendWk.totalUsdCents === 4500 && spendWk.totalKhrRiel === 8000, 'the week total leaves tips out');
   assert(money.body.spending.month.from === '2026-12-01' && money.body.spending.month.to === '2026-12-31', 'the month runs 1 to 31 December');
-  const payIt = (auth = ownerAuth) => request(app).post(`/api/office/owed/${late}/paid?date=2026-12-05`).set('Authorization', auth).send({});
+  const SHOT = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==';
+  assert((await request(app).post(`/api/office/owed/${late}/paid?date=2026-12-05`).set('Authorization', ownerAuth).send({})).status === 400, 'paying by QR from Office needs the screenshot');
+  const payIt = (auth = ownerAuth) => request(app).post(`/api/office/owed/${late}/paid?date=2026-12-05`).set('Authorization', auth).send({ photo: SHOT, reference: 'ACL 1' });
   assert((await payIt(`Bearer ${token('manager')}`)).status === 403, 'a manager cannot mark a bill paid from Office');
   const paidIt = await payIt();
   assert(paidIt.status === 200 && paidIt.body.owed.bills.length === 1, 'marking the overdue bill paid takes it off the owed list');
   const paidRow = db.prepare('SELECT paid_with, payment_status, cash_movement_id FROM purchase_orders WHERE id = ?').get(late) as any;
   assert(paidRow.paid_with === 'other' && paidRow.payment_status === 'paid' && paidRow.cash_movement_id === null, 'Office pays outside the till: no cash leaves the drawer');
   assert((await payIt()).status === 409, 'a bill cannot be paid twice');
+  const qrRec = db.prepare('SELECT method, status, reference FROM purchase_payments WHERE order_id = ?').get(late) as any;
+  assert(qrRec && qrRec.method === 'qr' && qrRec.status === 'recorded' && qrRec.reference === 'ACL 1', 'the QR payment is recorded with its reference, waiting for the bank to confirm');
 
   console.log('\nBooks');
   let catN = 0;
