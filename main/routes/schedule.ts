@@ -15,6 +15,15 @@ interface ShiftRow {
 interface ShiftTypeRow { id: string; label: string; start_time: string; end_time: string; sort_order: number; active: number }
 
 const router = Router();
+
+/** "On the schedule" switch per person: off for people who are paid but never work shifts (Thida, the accountant). */
+const scheduleSwitchReady = new WeakSet<object>();
+function ensureScheduleSwitch(db: ReturnType<typeof getDatabase>): void {
+  if (scheduleSwitchReady.has(db)) return;
+  const cols = (db.prepare(`PRAGMA table_info(staff_schedule_settings)`).all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes('on_schedule')) db.exec(`ALTER TABLE staff_schedule_settings ADD COLUMN on_schedule INTEGER NOT NULL DEFAULT 1`);
+  scheduleSwitchReady.add(db);
+}
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const MAX_RANGE_DAYS = 45;
@@ -131,8 +140,9 @@ router.get('/', requirePermission('schedule.view'), (req: Request, res: Response
     const db = getDatabase();
     const shifts = db.prepare(`${SHIFT_SELECT} WHERE s.work_date >= ? AND s.work_date <= ? AND s.status ${canManage ? "!= 'cancelled'" : "= 'published'"} ORDER BY s.work_date, s.starts_at, u.name`).all(from, to);
     const shiftTypes = db.prepare(`SELECT id, label, start_time, end_time, sort_order FROM schedule_shift_types WHERE active = 1 ORDER BY sort_order, label`).all();
+    ensureScheduleSwitch(db);
     const staff = db.prepare(`
-      SELECT u.id, u.name, u.role, u.schedule_only, st.target_days_per_week, st.job_label
+      SELECT u.id, u.name, u.role, u.schedule_only, st.target_days_per_week, st.job_label, COALESCE(st.on_schedule, 1) AS on_schedule
       FROM users u LEFT JOIN staff_schedule_settings st ON st.user_id = u.id
       WHERE u.is_active = 1 AND u.id NOT IN ('register-ipad', 'staff-phone') ORDER BY u.name
     `).all();
@@ -302,7 +312,7 @@ function jobLabel(value: unknown): string | null {
   return trimmed || null;
 }
 
-/** People who are on the schedule but never log in (kitchen helpers, security): no email, no PIN, unusable password. */
+/** People who never log in (kitchen helpers, security, or the accountant with on_schedule false): no email, no PIN, unusable password. */
 router.post('/people', requirePermission('staff.operational.manage'), (req: Request, res: Response) => {
   try {
     actor(req);
@@ -310,6 +320,7 @@ router.post('/people', requirePermission('staff.operational.manage'), (req: Requ
     const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 60) : '';
     if (!name) fail('Enter a name');
     const job = jobLabel(req.body?.job_label);
+    const onSchedule = req.body?.on_schedule === false ? 0 : 1;
     const id = randomUUID();
     const at = now();
     withTxn(() => {
@@ -317,9 +328,10 @@ router.post('/people', requirePermission('staff.operational.manage'), (req: Requ
         INSERT INTO users (id, name, email, password, role, pin, pin_hash, is_active, schedule_only, created_at, updated_at)
         VALUES (?, ?, NULL, '!', 'server', NULL, NULL, 1, 1, ?, ?)
       `).run(id, name, at, at);
-      db.prepare(`INSERT INTO staff_schedule_settings (user_id, target_days_per_week, job_label, updated_at) VALUES (?, NULL, ?, ?)`).run(id, job, at);
+      ensureScheduleSwitch(db);
+      db.prepare(`INSERT INTO staff_schedule_settings (user_id, target_days_per_week, job_label, on_schedule, updated_at) VALUES (?, NULL, ?, ?, ?)`).run(id, job, onSchedule, at);
     });
-    res.status(201).json({ person: { id, name, role: 'server', schedule_only: 1, target_days_per_week: null, job_label: job } });
+    res.status(201).json({ person: { id, name, role: 'server', schedule_only: 1, target_days_per_week: null, job_label: job, on_schedule: onSchedule } });
   } catch (error) { send(res, error, 'Could not add the person'); }
 });
 
@@ -336,6 +348,13 @@ router.put('/people/:id', requirePermission('staff.operational.manage'), (req: R
     const active = req.body?.active === false ? 0 : 1;
     withTxn(() => {
       if (person.schedule_only) db.prepare(`UPDATE users SET name = ?, is_active = ?, updated_at = ? WHERE id = ?`).run(name, active, now(), person.id);
+      if (req.body && 'on_schedule' in req.body) {
+        ensureScheduleSwitch(db);
+        db.prepare(`
+          INSERT INTO staff_schedule_settings (user_id, target_days_per_week, job_label, on_schedule, updated_at) VALUES (?, NULL, NULL, ?, ?)
+          ON CONFLICT(user_id) DO UPDATE SET on_schedule = excluded.on_schedule, updated_at = excluded.updated_at
+        `).run(person.id, req.body.on_schedule === false ? 0 : 1, now());
+      }
       if (req.body && 'job_label' in req.body) {
         db.prepare(`
           INSERT INTO staff_schedule_settings (user_id, target_days_per_week, job_label, updated_at) VALUES (?, NULL, ?, ?)

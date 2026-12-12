@@ -28,6 +28,7 @@ import {
   Truck,
   BookOpen,
   FileText,
+  Receipt,
   type LucideIcon,
 } from 'lucide-react';
 import { useTranslations, type AppConfig } from 'use-intl';
@@ -87,6 +88,7 @@ const ALL_NAV_ITEMS: NavItem[] = [
   { href: '/purchase-orders', labelKey: 'inventory', label: 'Purchase Orders', icon: FileText, permission: 'purchasing.order', businessTypes: null, section: 'Purchasing & Inventory' },
   { href: '/purchasing', labelKey: 'inventory', label: 'Order & Receive', icon: ShoppingBasket, permission: 'purchasing.order', businessTypes: null, section: 'Purchasing & Inventory' },
   { href: '/inventory', labelKey: 'inventory', icon: Boxes, permission: 'inventory.view', businessTypes: null, section: 'Purchasing & Inventory' },
+  { href: '/payables', labelKey: 'inventory', label: 'Payables', icon: Receipt, permission: 'payables.manage', businessTypes: null, section: 'Purchasing & Inventory' },
   { href: '/tables', labelKey: 'tables', icon: Grid3X3, permission: 'tables.manage', businessTypes: ['restaurant'] },
   { href: '/settings?tab=kds', labelKey: 'kds', icon: ChefHat, permission: 'kitchen.stations.manage', businessTypes: ['restaurant'] },
   { href: '/customers', labelKey: 'customers', icon: Users, permission: 'customers.view', businessTypes: null },

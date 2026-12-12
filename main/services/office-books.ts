@@ -26,8 +26,14 @@ export interface BooksSettings { groups: Record<string, string>; kinds: Record<s
 
 export interface BookLine { code: string; name: string; debitUsd: number; creditUsd: number; debitKhr: number; creditKhr: number }
 export interface BookEntry { key: string; title: string; lines: BookLine[] }
+/** What was sold, for the Profit and loss: breakfast/lunch (morning shift) and dinner (night shift). */
+export type SaleKind = 'food' | 'beer' | 'bar' | 'soft' | 'other';
+export type SalesSplit = Record<'day' | 'night', Record<SaleKind, number>>;
+
 export interface BooksDay {
   date: string;
+  /** Food and drink sales (accounts 40100 + 40200) by shift and kind, unrounded dollars. */
+  split: SalesSplit;
   entries: BookEntry[];
   totals: { debitUsd: number; creditUsd: number; debitKhr: number; creditKhr: number };
   checks: { balancedUsd: boolean; balancedKhr: boolean; matchesDay: boolean; dayTotals: { cash: number; card: number; qr: number; other: number } };
@@ -162,6 +168,43 @@ function groupMix(db: Db, orderId: number, cache: Map<number, Map<string, number
   return mix;
 }
 
+const emptySplit = (): SalesSplit => ({
+  day: { food: 0, beer: 0, bar: 0, soft: 0, other: 0 },
+  night: { food: 0, beer: 0, bar: 0, soft: 0, other: 0 },
+});
+
+/**
+ * Kind of an item by its menu group (top-level category), sub-group and the account the group books to:
+ * BEER → beer (cigarettes kept apart), DRINKS / COFFEE → coffee & soft drinks, other drink groups
+ * (cocktails, spirits, wine) → bar, food groups → food.
+ */
+function saleKind(account: string, root: string, leaf: string): SaleKind {
+  const r = root.trim().toUpperCase();
+  const l = leaf.trim().toUpperCase();
+  if (account === '40100') return 'food';
+  if (r === 'BEER') return l.startsWith('CIG') ? 'other' : 'beer';
+  if (r === 'DRINKS' || r === 'COFFEE') return 'soft';
+  return 'bar';
+}
+
+/** An order's items as shares by (group, kind), over the same total as groupMix. */
+function kindMix(db: Db, orderId: number): { grp: string; root: string; leaf: string; share: number }[] {
+  const rows = db.prepare(`
+    SELECT CAST(COALESCE(p2.id, c.id) AS TEXT) AS grp, COALESCE(p2.name, c.name, '') AS root, COALESCE(c.name, '') AS leaf,
+      SUM(COALESCE(oi.subtotal, oi.unit_price * oi.quantity, 0)) AS amount
+    FROM order_items oi
+    LEFT JOIN products pr ON pr.id = oi.product_id
+    LEFT JOIN categories c ON c.id = pr.category_id
+    LEFT JOIN categories p2 ON p2.id = c.parent_id
+    WHERE oi.order_id = ? AND oi.voided_at IS NULL AND oi.comped_at IS NULL AND COALESCE(oi.status, '') NOT IN ('voided', 'cancelled')
+    GROUP BY grp, root, leaf
+  `).all(orderId) as { grp: string | null; root: string; leaf: string; amount: number | null }[];
+  const total = rows.reduce((a, r) => a + Math.max(0, Number(r.amount) || 0), 0);
+  if (!(total > 0)) return [];
+  return rows.filter((r) => r.grp !== null && Number(r.amount) > 0)
+    .map((r) => ({ grp: String(r.grp), root: r.root, leaf: r.leaf, share: Number(r.amount) / total }));
+}
+
 const ORDER = ['10110', '10105', '10220', '10230', '11000', '49000', '40100', '40200', '43000', '23300', '49999'];
 
 export function booksDay(date: string, db: Db = getDatabase()): BooksDay {
@@ -175,6 +218,16 @@ export function booksDay(date: string, db: Db = getDatabase()): BooksDay {
   // Sales: what came in, by how it was paid, against what was sold.
   const sales = new Ledger();
   const paidByBill = new Map<number, number>();
+  // Morning shift = breakfast/lunch, night shift = dinner (a sale with no shift goes by its time).
+  const partOf = new Map<number, 'day' | 'night'>();
+  for (const sh of day.shifts) {
+    for (const t of sh.tickets) {
+      const h = Number(t.time.slice(0, 2));
+      const part = sh.part === 'morning' ? 'day' : sh.part === 'night' ? 'night' : (h >= 5 && h < 16 ? 'day' : 'night');
+      if (!partOf.has(t.billId)) partOf.set(t.billId, part);
+    }
+  }
+  const split = emptySplit();
   for (const t of tickets) {
     sales.dr(MONEY[t.method], t.amount);
     paidByBill.set(t.billId, (paidByBill.get(t.billId) ?? 0) + t.amount);
@@ -191,6 +244,11 @@ export function booksDay(date: string, db: Db = getDatabase()): BooksDay {
     const mix = groupMix(db, Number(b.order_id), mixCache);
     if (mix.size === 0) sales.cr('49999', items);
     for (const [grp, share] of mix) sales.cr(grp === 'none' ? '49999' : (settings.groups[grp] ?? '49999'), items * share);
+    const part = partOf.get(billId) ?? 'night';
+    for (const k of kindMix(db, Number(b.order_id))) {
+      const account = settings.groups[k.grp] ?? '49999';
+      if (account === '40100' || account === '40200') split[part][saleKind(account, k.root, k.leaf)] += items * k.share;
+    }
     sales.cr('43000', Number(b.service_charge) * f);
     sales.cr('23300', Number(b.tax_amount) * f);
     sales.dr('49000', Number(b.discount_amount) * f);
@@ -201,6 +259,7 @@ export function booksDay(date: string, db: Db = getDatabase()): BooksDay {
     if (Math.abs(rest) >= 0.005) sales.cr('49999', rest);
   }
   if (settings.vat === 'included') {
+    for (const part of ['day', 'night'] as const) for (const k of Object.keys(split[part]) as SaleKind[]) split[part][k] -= split[part][k] / 11;
     // Menu prices include VAT: 1/11 of sales (after discounts) is VAT owed.
     for (const code of ['40100', '40200', '43000', '49000']) {
       const v = sales.usd.get(code) ?? 0; // credits are negative
@@ -241,6 +300,7 @@ export function booksDay(date: string, db: Db = getDatabase()): BooksDay {
   const matchesDay = got(MONEY.cash) === dayTotals.cash && got(MONEY.card) === dayTotals.card && got(MONEY.qr) === dayTotals.qr && got(MONEY.other) === dayTotals.other;
   return {
     date,
+    split,
     entries,
     totals,
     checks: { balancedUsd: totals.debitUsd === totals.creditUsd, balancedKhr: totals.debitKhr === totals.creditKhr, matchesDay, dayTotals },
@@ -252,6 +312,7 @@ export function booksDay(date: string, db: Db = getDatabase()): BooksDay {
 
 export interface BooksMonth {
   from: string; to: string; days: number;
+  split: SalesSplit;
   accounts: Array<{ code: string; name: string; type: OfficeAccount['type']; toi: string | null; usd: number; khr: number }>;
   totals: { revenueUsd: number; expenseUsd: number; expenseKhr: number };
   balanced: boolean;
@@ -268,10 +329,12 @@ export function booksMonth(date: string, today: string, db: Db = getDatabase()):
   const khr = new Map<string, number>();
   let balanced = true;
   let days = 0;
+  const split = emptySplit();
   for (let d = from; d <= to; ) {
     const b = booksDay(d, db);
     days += 1;
     if (!b.checks.balancedUsd || !b.checks.balancedKhr) balanced = false;
+    for (const part of ['day', 'night'] as const) for (const k of Object.keys(split[part]) as SaleKind[]) split[part][k] += b.split[part][k];
     for (const e of b.entries) for (const l of e.lines) {
       usd.set(l.code, r2((usd.get(l.code) ?? 0) + l.debitUsd - l.creditUsd));
       khr.set(l.code, (khr.get(l.code) ?? 0) + l.debitKhr - l.creditKhr);
@@ -287,7 +350,7 @@ export function booksMonth(date: string, today: string, db: Db = getDatabase()):
   const revenueUsd = r2(accounts.filter((x) => x.type === 'Revenue').reduce((a, x) => a + x.usd, 0));
   const expenseUsd = r2(accounts.filter((x) => x.type === 'Expense').reduce((a, x) => a + x.usd, 0));
   const expenseKhr = accounts.filter((x) => x.type === 'Expense').reduce((a, x) => a + x.khr, 0);
-  return { from, to, days, accounts, totals: { revenueUsd, expenseUsd, expenseKhr }, balanced };
+  return { from, to, days, split, accounts, totals: { revenueUsd, expenseUsd, expenseKhr }, balanced };
 }
 
 export function isSalesAccount(code: string): boolean { return SALES_ACCOUNTS.has(code); }
@@ -298,11 +361,30 @@ export interface ProfitAndLoss {
   from: string; to: string; days: number; rate: number; balanced: boolean;
   sections: PlSection[];
   grossProfitUsd: number; grossMarginPct: number | null;
+  /**
+   * Food and drink sales (accounts 40100 + 40200) by breakfast/lunch and dinner, in cents-rounded
+   * dollars that add up exactly to those two accounts. Null when there were none.
+   */
+  salesSplit: { day: Record<SaleKind, number>; night: Record<SaleKind, number>; codes: string[] } | null;
   /** Net profit in dollars, riel spending shown apart and converted at the rate for `netAsUsd`. */
   netUsd: number; netKhr: number; netAsUsd: number;
 }
 
 const COST_CODES = /^5/;
+
+/** Round the split to cents; any cents left over (rounding) go on the biggest line so it matches the accounts. */
+function roundSplit(split: SalesSplit, accountLines: PlLine[]): ProfitAndLoss['salesSplit'] {
+  if (accountLines.length === 0) return null;
+  const target = Math.round(accountLines.reduce((a, l) => a + l.usd, 0) * 100);
+  const cents: { part: 'day' | 'night'; kind: SaleKind; c: number }[] = [];
+  for (const part of ['day', 'night'] as const) for (const kind of Object.keys(split[part]) as SaleKind[]) cents.push({ part, kind, c: Math.round(split[part][kind] * 100) });
+  const off = target - cents.reduce((a, x) => a + x.c, 0);
+  const big = cents.reduce((a, x) => (x.c > a.c ? x : a), cents[0]);
+  big.c += off;
+  const out = { day: { food: 0, beer: 0, bar: 0, soft: 0, other: 0 }, night: { food: 0, beer: 0, bar: 0, soft: 0, other: 0 }, codes: accountLines.map((l) => l.code) };
+  for (const x of cents) out[x.part][x.kind] = x.c / 100;
+  return out;
+}
 const OTHER_CODES = new Set(['80000', '80500', '90000', '90500', '95000']);
 
 /** Profit and Loss for the month of `date`, from the books (revenue and expense accounts only). */
@@ -324,9 +406,11 @@ export function profitAndLoss(date: string, today: string, db: Db = getDatabase(
   const grossProfitUsd = r2(sales.usd - cost.usd);
   const netUsd = r2(grossProfitUsd - expenses.usd + otherUsd);
   const netKhr = sales.khr - cost.khr - expenses.khr + otherKhr;
+  const salesSplit = roundSplit(m.split, sales.lines.filter((l) => l.code === '40100' || l.code === '40200'));
   return {
     from: m.from, to: m.to, days: m.days, rate, balanced: m.balanced,
     sections: [sales, cost, expenses, other],
+    salesSplit,
     grossProfitUsd,
     grossMarginPct: sales.usd > 0 ? Math.round((grossProfitUsd / sales.usd) * 1000) / 10 : null,
     netUsd, netKhr, netAsUsd: r2(netUsd + netKhr / rate),

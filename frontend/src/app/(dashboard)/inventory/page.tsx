@@ -33,6 +33,7 @@ interface Supply {
   order_up_to: number | null;
   vendor_id: string | null;
   group_name: string | null;
+  category?: string | null;
   ingredient_only: number;
   product_number: string | null;
   sku?: string | null;
@@ -801,7 +802,7 @@ export default function InventoryPage() {
                         </span>
                       </div>
                     </td>
-                    <td className="p-4 text-sm text-muted-foreground">{s.group_name || '—'}</td>
+                    <td className="p-4 text-sm text-muted-foreground">{s.category || s.group_name || '—'}</td>
                     <td className="p-4 text-sm text-muted-foreground">{(() => {
                       const list = s.vendors ?? [];
                       if (list.length === 0) return '—';

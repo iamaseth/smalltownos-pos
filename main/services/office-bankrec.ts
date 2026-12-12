@@ -93,7 +93,7 @@ export function bankReconciliation(from: string, to: string, db: Db = getDatabas
       const usd = l.bankCurrency === 'KHR' ? l.bankAmount / rate : l.bankAmount;
       const base = { key: `b:${l.depositId}`, date: day.date, time: clock(l.time, tz), amount: l.bankAmount, currency: l.bankCurrency || 'USD', usd: r2(usd) };
       const where = [l.table, l.order].filter(Boolean).join(' · ');
-      if (l.status === 'matched' || l.status === 'tip') { lines.push({ ...base, kind: 'qr', detail: where }); continue; }
+      if (l.status === 'matched' || l.status === 'tip' || l.status === 'together') { lines.push({ ...base, kind: 'qr', detail: where }); continue; }
       if (l.status === 'wrong_method') { lines.push({ ...base, kind: 'qr_rung_other', detail: [where, l.method].filter(Boolean).join(' · ') }); continue; }
       // Money with no ticket: a cash deposit, an explanation, or still open.
       const cash = cashDeposits.find((d) => !usedCash.has(d.id)

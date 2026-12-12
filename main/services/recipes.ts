@@ -9,6 +9,7 @@ import {
   roundQuantity,
 } from './units';
 import { applySupplyStockChange } from './supplies';
+import { garnishOnlyRecipeProducts } from './garnish';
 
 export class RecipeServiceError extends Error {
   readonly statusCode: number;
@@ -447,8 +448,11 @@ export function importRecipes(
   for (const row of db.prepare('SELECT group_name, base_unit FROM supplies WHERE deleted_at IS NULL AND is_active = 1 AND group_name IS NOT NULL').all() as Array<{ group_name: string; base_unit: SupplyUnit }>) {
     groups.set(nameKey(row.group_name), { groupName: row.group_name, baseUnit: row.base_unit });
   }
+  // A recipe that only has garnish lines (added with the Garnish tool) still counts as "no recipe yet":
+  // the upload fills it and keeps the garnish.
+  const garnishOnly = garnishOnlyRecipeProducts(db);
   const haveRecipe = new Set(
-    (db.prepare('SELECT product_id FROM recipes').all() as Array<{ product_id: string }>).map((r) => r.product_id),
+    (db.prepare('SELECT product_id FROM recipes').all() as Array<{ product_id: string }>).map((r) => r.product_id).filter((id) => !garnishOnly.has(id)),
   );
 
   const grouped = new Map<string, { name: string; lines: Array<{ ingredient: string; quantity: number; unit: string }>; problems: string[] }>();
@@ -509,7 +513,14 @@ export function importRecipes(
 
   if (!input.dryRun) {
     withTxn(() => {
-      for (const recipe of ready) saveRecipe(db, { productId: recipe.productId, isActive: false, items: recipe.items });
+      for (const recipe of ready) {
+        const items = [...recipe.items];
+        if (garnishOnly.has(recipe.productId)) {
+          const kept = db.prepare('SELECT ri.supply_id, ri.quantity, ri.unit FROM recipe_items ri JOIN recipes r ON r.id = ri.recipe_id WHERE r.product_id = ?').all(recipe.productId) as Array<{ supply_id: string; quantity: number; unit: string }>;
+          for (const g of kept) if (!items.some((i) => i.supplyId === g.supply_id)) items.push({ supplyId: g.supply_id, quantity: g.quantity, unit: g.unit });
+        }
+        saveRecipe(db, { productId: recipe.productId, isActive: false, items });
+      }
     });
   }
   result.to_create = ready.map((r) => ({ product_name: r.name, items: r.items.length }));

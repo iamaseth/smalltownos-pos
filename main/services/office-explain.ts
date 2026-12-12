@@ -17,7 +17,7 @@ export const REASONS: Record<ProblemKind, { code: string; label: string }[]> = {
   no_money: [
     { code: 'paid_other_way', label: 'Customer paid another way' },
     { code: 'money_other_day', label: 'Money came on another day' },
-    { code: 'not_received', label: 'Money never came — a loss' },
+    { code: 'not_received', label: 'Loss: QR not received' },
     { code: 'other', label: 'Other' },
   ],
   rung_wrong: [
@@ -34,6 +34,7 @@ export const REASONS: Record<ProblemKind, { code: string; label: string }[]> = {
   bank: [
     { code: 'tip', label: 'Tip' },
     { code: 'owner_money', label: 'Owner or partner money' },
+    { code: 'own_transfer', label: 'Moved from our other account' },
     { code: 'envelope_cash', label: 'Envelope cash sent by phone' },
     { code: 'card_payout', label: 'Card payout' },
     { code: 'other_day', label: 'Payment for another day' },

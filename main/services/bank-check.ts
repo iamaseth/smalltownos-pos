@@ -238,13 +238,14 @@ interface PosLine { t: number; time: string; amount: number; order: string; tabl
 export interface BankCheckLine { time: string; amount: number; currency?: string; order?: string; table?: string; takenBy?: string; method?: string; bankAmount?: number; bankCurrency?: string }
 /**
  * One line of the by-day list: a POS QR payment, a bank payment, or both when they match.
- * - matched: the bank got the ticket's amount; tip: the bank got up to $3 more;
+ * - matched: the bank got the ticket's amount; tip: the bank got a little more (up to $3, or up to
+ *   $6 / 25% within 10 minutes); together: one payment for two or three tickets;
  * - no_money: rung as ACLEDA but no bank payment found;
  * - wrong_method: the bank got it but the ticket says cash, card or ABA;
  * - bank_only: bank money with no ticket (tips, part payments, a sale not rung up);
  * - large: bank money of $100+ with no ticket (transfers, events, deposits).
  */
-export type BankCheckStatus = 'matched' | 'tip' | 'no_money' | 'wrong_method' | 'bank_only' | 'large';
+export type BankCheckStatus = 'matched' | 'tip' | 'together' | 'no_money' | 'wrong_method' | 'bank_only' | 'large';
 export interface BankCheckRow {
   time: string; status: BankCheckStatus;
   posAmount?: number; method?: string; order?: string; table?: string; takenBy?: string;
@@ -338,8 +339,9 @@ export function posLines(db: Db, startUtc: string, endUtc: string): { acleda: Po
  * up to $3 more (tip or rounding up) within 20 min; same USD amount within a day.
  * Deposits still unmatched are then tried against cash/card/ABA lines (wrong method chosen).
  */
-export function matchDeposits(deposits: Deposit[], pos: PosLine[], other: PosLine[]): { tips: [PosLine, Deposit][] } {
+export function matchDeposits(deposits: Deposit[], pos: PosLine[], other: PosLine[]): { tips: [PosLine, Deposit][]; together: Map<PosLine, Deposit> } {
   const tips: [PosLine, Deposit][] = [];
+  const together = new Map<PosLine, Deposit>();
   const pass = (ok: (p: PosLine, d: Deposit) => boolean, minutes: number, tip = false) => {
     const cands: [number, number, number][] = [];
     pos.forEach((p, pi) => {
@@ -363,6 +365,36 @@ export function matchDeposits(deposits: Deposit[], pos: PosLine[], other: PosLin
   pass(closeKhr, 45);
   pass((p, d) => d.currency === 'USD' && d.amount - p.amount > 0.005 && d.amount - p.amount <= 3, 20, true);
   pass(sameUsd, 24 * 60);
+  // A guest sent a bit more than one ticket (a tip or an extra rung as cash): up to $6 or 25% more,
+  // within 10 minutes. Never less: a shortfall stays "no money arrived".
+  pass((p, d) => d.currency === 'USD' && d.amount - p.amount > 3 && d.amount - p.amount <= Math.max(6, p.amount * 0.25), 10, true);
+  // One transfer for two or three tickets (friends paying together): tickets within 45 minutes of
+  // the payment whose total is the payment or up to $1 / 5% under it. The closest fit wins.
+  for (let di = 0; di < deposits.length; di += 1) {
+    const d = deposits[di];
+    if (d.match !== null || d.currency !== 'USD') continue;
+    const near = pos.map((p, pi) => ({ p, pi })).filter(({ p }) => p.match === null && Math.abs(d.t - p.t) <= 45 * 60000);
+    let best: { pis: number[]; extra: number; spread: number } | null = null;
+    const consider = (pis: number[]) => {
+      const sum = pis.reduce((a, pi) => a + pos[pi].amount, 0);
+      const extra = d.amount - sum;
+      if (extra < -0.005 || extra > Math.max(1, sum * 0.05)) return;
+      const times = pis.map((pi) => pos[pi].t);
+      const spread = Math.max(...times) - Math.min(...times);
+      if (!best || extra < best.extra - 0.005 || (Math.abs(extra - best.extra) < 0.005 && spread < best.spread)) best = { pis, extra, spread };
+    };
+    for (let a = 0; a < near.length; a += 1) {
+      for (let b = a + 1; b < near.length; b += 1) {
+        consider([near[a].pi, near[b].pi]);
+        for (let c = b + 1; c < near.length; c += 1) consider([near[a].pi, near[b].pi, near[c].pi]);
+      }
+    }
+    const chosen = best as { pis: number[] } | null;
+    if (chosen) {
+      for (const pi of chosen.pis) { pos[pi].match = di; together.set(pos[pi], d); }
+      d.match = chosen.pis[0];
+    }
+  }
   for (const d of deposits) {
     if (d.match !== null || d.usd >= LARGE_USD) continue;
     let best: { gap: number; o: PosLine } | null = null;
@@ -373,7 +405,7 @@ export function matchDeposits(deposits: Deposit[], pos: PosLine[], other: PosLin
     }
     if (best) { best.o.match = d.id; d.wrong = best.o; }
   }
-  return { tips };
+  return { tips, together };
 }
 
 /** 'YYYY-MM-DD' (checked without a regex on purpose: these come straight from the query string). */
@@ -412,7 +444,7 @@ export function bankCheck(from: string, to: string, db: Db = getDatabase()): Ban
   const lookEnd = new Date(coverEndMs + MATCH_SLACK_MS).toISOString().replace('T', ' ').replace(/\..*$/, '');
   const found = deposits.length ? posLines(db, coverStart, lookEnd) : { acleda: [], other: [] };
   const { other } = found;
-  const { tips } = matchDeposits(deposits, found.acleda, other);
+  const { tips, together } = matchDeposits(deposits, found.acleda, other);
   const acleda = found.acleda.filter((p) => p.match !== null || p.t <= coverEndMs);
 
   const dayOf = (t: number) => localDateInTimezone(new Date(t), tz, dayStart);
@@ -433,7 +465,7 @@ export function bankCheck(from: string, to: string, db: Db = getDatabase()): Ban
   for (const p of acleda) {
     if (p.match === null) { addLine(p.t, { time: p.time, status: 'no_money', ...posPart(p) }); continue; }
     const d = deposits[p.match];
-    addLine(p.t, { time: p.time, status: tipped.has(p) ? 'tip' : 'matched', ...posPart(p), ...bankPart(d) });
+    addLine(p.t, { time: p.time, status: together.has(p) ? 'together' : tipped.has(p) ? 'tip' : 'matched', ...posPart(p), ...bankPart(d) });
   }
   for (const d of deposits) {
     if (d.wrong) addLine(d.wrong.t, { time: d.wrong.time, status: 'wrong_method', ...posPart(d.wrong), ...bankPart(d) });
@@ -443,7 +475,7 @@ export function bankCheck(from: string, to: string, db: Db = getDatabase()): Ban
     const lines = d.lines.sort((a, b) => ms(a.time) - ms(b.time));
     return {
       ...d, bankUsd: round2(d.bankUsd), posUsd: round2(d.posUsd), differenceUsd: round2(d.bankUsd - d.posUsd),
-      lines, toCheck: lines.filter((l) => l.status !== 'matched' && l.status !== 'tip').length,
+      lines, toCheck: lines.filter((l) => l.status !== 'matched' && l.status !== 'tip' && l.status !== 'together').length,
     };
   });
 

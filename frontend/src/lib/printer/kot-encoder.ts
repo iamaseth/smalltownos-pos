@@ -4,6 +4,7 @@ import type { Order } from '@/lib/types';
 import { LANGUAGES, type Language } from '@/lib/i18n/languages';
 import { columnsForReceiptPaperSize, displayCellWidth, truncateToDisplayCells } from '@print/width';
 import { formatTime } from './format-date';
+import { readyTimeOf } from '@/lib/togo';
 import { normalizeThermalText } from './unicode';
 import {
   GENERIC_THERMAL_CAPABILITIES,
@@ -102,7 +103,16 @@ export function buildKotBytes(
     : thermalSafeHeaderText(localizedOrderType, fallbackOrderType, language, arabicShaping, opts.capabilities);
   safePrinterText(enc, thermalOrderType, warnings, false, arabicShaping, undefined, cols, language).newline();
 
-  if (order.customer) {
+  // BackStreet To Go: who it is for and when it should be ready, in large type.
+  const togoName = order.type === 'takeaway' && order.tab_name ? String(order.tab_name) : '';
+  const readyAt = order.type === 'takeaway' ? readyTimeOf(order.special_instructions) : null;
+  if (togoName || readyAt) {
+    enc.bold(true);
+    if (togoName) safePrinterText(enc, thermalSafeHeaderText(`TO GO: ${togoName}`, `TO GO: ${thermalSafeMetadataValue(togoName, language, arabicShaping, opts.capabilities)}`, language, arabicShaping, opts.capabilities), warnings, false, arabicShaping, undefined, cols, language).newline();
+    if (readyAt) safePrinterText(enc, `READY ${readyAt}`, warnings, false, arabicShaping, undefined, cols, language).newline();
+  }
+
+  if (order.customer && !(togoName && String(order.customer.name) === togoName)) {
     const customerName = String(order.customer.name);
     safePrinterText(enc, thermalSafeHeaderText(`${label('pos.customer')}: ${customerName}`, `Customer: ${thermalSafeMetadataValue(customerName, language, arabicShaping, opts.capabilities)}`, language, arabicShaping, opts.capabilities), warnings, false, arabicShaping, undefined, cols, language).newline();
   }

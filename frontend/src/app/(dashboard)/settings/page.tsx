@@ -33,6 +33,7 @@ import { VoidCompSettingsCard } from '@/components/settings/VoidCompSettingsCard
 import { SpecialPricesCard } from '@/components/settings/SpecialPricesCard';
 import { SpecialItemsCard } from '@/components/settings/SpecialItemsCard';
 import { RegisterDevicesCard } from '@/components/settings/RegisterDevicesCard';
+import { AppsDevicesCard } from '@/components/settings/AppsDevicesCard';
 import { PhoneCardSettings } from '@/components/settings/PhoneCardSettings';
 import { CouponsCard } from '@/components/settings/CouponsCard';
 import { TaxConfigurationPanel } from '@/components/settings/TaxConfigurationPanel';
@@ -2981,6 +2982,9 @@ export default function SettingsPage() {
               <SettingsNavItem label="Coupons" value="coupons" active={activeTab} onClick={handleSettingsTabChange} />
             )}
             {canManageSpecialPrices && (
+              <SettingsNavItem label="Apps and devices" value="apps-devices" active={activeTab} onClick={handleSettingsTabChange} />
+            )}
+            {canManageSpecialPrices && (
               <SettingsNavItem label="Register iPad" value="register-ipad" active={activeTab} onClick={handleSettingsTabChange} />
             )}
             {canManageSpecialPrices && (
@@ -3815,6 +3819,14 @@ export default function SettingsPage() {
           <TabsContent value="coupons">
             <SettingsTabShell>
               <CouponsCard />
+            </SettingsTabShell>
+          </TabsContent>
+        )}
+
+        {canManageSpecialPrices && (
+          <TabsContent value="apps-devices">
+            <SettingsTabShell>
+              <AppsDevicesCard isOwner={isOwner} />
             </SettingsTabShell>
           </TabsContent>
         )}

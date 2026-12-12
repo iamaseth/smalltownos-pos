@@ -5,7 +5,7 @@ import api from '@/lib/api';
 import { useAuthStore } from '@/store/auth';
 import { Button } from '@/components/ui/button';
 import toast from 'react-hot-toast';
-import { Plus, Search, Pencil, Trash2, X, Package, Folder, Puzzle, FileSpreadsheet, Download, Upload, GripVertical, CheckCircle, AlertCircle, AlertTriangle, Eye, EyeOff, Image as ImageIcon, Check, FolderTree } from 'lucide-react';
+import { Plus, Search, Pencil, Trash2, X, Package, Folder, Puzzle, FileSpreadsheet, Download, Upload, GripVertical, CheckCircle, AlertCircle, AlertTriangle, Eye, EyeOff, Image as ImageIcon, Check, FolderTree, Leaf } from 'lucide-react';
 import type { Product, Category, AddonGroup } from '@/lib/types';
 import TagBadge, { tagLabel } from '@/components/pos/DietaryBadge';
 import { parseDbTimestamp } from '@/lib/utils';
@@ -21,6 +21,7 @@ import { genericMenuPhoto } from '@/lib/generic-menu-photos';
 import { useTranslations, type AppConfig } from 'use-intl';
 import { tenantCan } from '@/lib/permissions';
 import RecipeTools from '@/components/products/RecipeTools';
+import GarnishGrid from '@/components/products/GarnishGrid';
 import OrganizeMenu from '@/components/products/OrganizeMenu';
 import MenuItemEditor, { type Recipe, type MenuSupply, type MenuProduct, type MenuCategory } from '@/components/products/MenuItemEditor';
 
@@ -143,6 +144,8 @@ export default function ProductsPage() {
   // position (tests/payment-modal-currency-adapter.test.ts) still line up.
   const [addonSearch, setAddonSearch] = useState('');
   const [pickerSearch, setPickerSearch] = useState('');
+  // Kept last so the hook order the menu-page tests rely on doesn't shift.
+  const [showGarnish, setShowGarnish] = useState(false);
 
   const currency = getCurrencySymbol(currentTenant?.currency || '', getCountryByCode(currentTenant?.country ?? '')?.locale);
   const unitAdapter = getCurrencyUnitAdapter(currentTenant?.currency || '', currentTenant?.country);
@@ -877,6 +880,17 @@ export default function ProductsPage() {
           <p className="text-center text-muted-foreground py-12">{t('empty')}</p>
         )}
       </div>
+
+      {/* BackStreet: garnish is set up once, so it sits quietly under the menu. */}
+      {canRecipe && isOwnerOrManager && (
+        <div className="mt-6 pb-4 text-center">
+          <button type="button" onClick={() => setShowGarnish(true)} className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand hover:underline">
+            <Leaf size={16} aria-hidden="true" /> Set garnishes for many dishes
+          </button>
+          <p className="mt-1 text-xs text-muted-foreground">Parsley, coriander, lime… tick them for all dishes at once</p>
+        </div>
+      )}
+      {showGarnish && <GarnishGrid onClose={() => setShowGarnish(false)} onSaved={loadRecipes} />}
 
       {/* Product Form Modal */}
       {showForm && (

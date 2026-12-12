@@ -25,7 +25,7 @@ export function getLandingPage(tenant?: Tenant | null): string {
   return candidates.find(([permission]) => tenantCan(tenant, permission))?.[1] ?? '/auth/login';
 }
 
-const PUBLIC_PATHS = ['/phone', '/kds', '/kds-standalone', '/server-standalone', '/receipt-upload', '/vendor-order', '/deposit', '/auth/login', '/auth/register', '/auth/recover', '/setup'];
+const PUBLIC_PATHS = ['/phone', '/kds', '/kds-standalone', '/server-standalone', '/receipt-upload', '/vendor-order', '/deposit', '/purchasing', '/payables-app', '/home', '/auth/login', '/auth/register', '/auth/recover', '/setup'];
 
 const PAGE_PERMISSIONS = [
   ['/pos', 'pos.use'],
@@ -41,6 +41,9 @@ const PAGE_PERMISSIONS = [
   ['/support', 'support.use'],
   ['/cash', 'cash.shifts.view'],
   ['/schedule', 'schedule.view'],
+  // BackStreet Riverside: same permission as their menu item, so a typed address doesn't open an empty page.
+  ['/payables', 'payables.manage'],
+  ['/purchase-orders', 'purchasing.order'],
 ] as const;
 
 export default function AuthGuard({ children }: { children: React.ReactNode }) {
@@ -54,7 +57,7 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
 
   const isPublicPath = PUBLIC_PATHS.some(p => pathname === p || pathname?.startsWith(p + '/'));
   const isSetupPath = pathname === '/setup' || pathname?.startsWith('/setup/');
-  const isStandalonePath = pathname?.startsWith('/kds') || pathname?.startsWith('/server-standalone') || pathname?.startsWith('/receipt-upload') || pathname?.startsWith('/vendor-order') || pathname === '/deposit' || pathname?.startsWith('/deposit/');
+  const isStandalonePath = pathname?.startsWith('/kds') || pathname?.startsWith('/server-standalone') || pathname?.startsWith('/receipt-upload') || pathname?.startsWith('/vendor-order') || pathname === '/deposit' || pathname?.startsWith('/deposit/') || pathname === '/purchasing' || pathname?.startsWith('/purchasing/') || pathname === '/home' || pathname === '/payables-app' || pathname?.startsWith('/payables-app/');
 
   useEffect(() => {
     // Standalone KDS and Server App pages manage their own auth sessions;

@@ -19,6 +19,7 @@ export function buildCspHeader(req: Request): string {
     "img-src 'self' data:",
     "font-src 'self' data:",
     `connect-src ${connectSrc}${sentry ? ` ${sentry}` : ''}`,
-    "frame-ancestors 'none'",
+    // The supplier's order page can open inside Telegram Web (a Telegram Mini App); nothing else may frame us.
+    req.path === '/vendor-order' || req.path === '/vendor-order/' ? 'frame-ancestors https://web.telegram.org' : "frame-ancestors 'none'",
   ].join('; ');
 }

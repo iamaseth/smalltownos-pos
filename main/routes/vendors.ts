@@ -3,7 +3,8 @@ import { randomBytes } from 'crypto';
 import { vendorLanguage } from '../services/vendor-order-link';
 import { importVendorPhotos, readPhoto, removePhoto, setPhoto } from '../services/item-photos';
 import { getDatabase, now } from '../db';
-import { requirePermission } from '../services/authorization';
+import { hasPermission, requirePermission } from '../services/authorization';
+import { importVendors } from '../services/vendor-import';
 import { rateLimit } from '../middleware/security';
 import { aiSuggestLink, detectVendor, importCatalog, linkCatalogItem, linkMany, listCatalog, matchVendor, priceColumnsOf, rowsFromXlsx, suggestLinks, unlinkCatalogItem, updateListing } from '../services/vendor-catalog';
 import { withTxn } from '../db';
@@ -175,6 +176,21 @@ export function insertVendor(body: Record<string, unknown>): VendorRow {
     cleanText(body.email, 200), cleanText(body.address, 300), cleanText(body.notes, 500), cleanTermsDays(body.payment_terms_days), cleanPriceTier(body.price_tier), vendorLanguage(body.language), timestamp, timestamp);
   return getVendor(id) as VendorRow;
 }
+
+/** Load vendors from a file: preview (dry_run, the default) then confirm. Never makes a vendor twice or changes one. */
+router.post('/import', requirePermission('supplies.manage'), (req: Request, res: Response) => {
+  try {
+    const user = (req as Request & { user?: { userId?: string } }).user;
+    const me = user?.userId ? String(user.userId) : '';
+    const name = (getDatabase().prepare('SELECT name FROM users WHERE id = ?').get(me) as { name?: string } | undefined)?.name || 'Owner';
+    const body = req.body || {};
+    res.json(importVendors(Array.isArray(body.rows) ? body.rows : [], { dryRun: body.dry_run !== false, canPayables: !!me && hasPermission(me, 'payables.manage'), actorName: name }));
+  } catch (error) {
+    const status = (error as { statusCode?: number }).statusCode ?? 500;
+    if (status === 500) console.error('[API] Vendor import error:', error);
+    fail(res, status, status === 500 ? 'Internal server error' : (error as Error).message);
+  }
+});
 
 router.post('/', requirePermission('supplies.manage'), (req: Request, res: Response) => {
   try {

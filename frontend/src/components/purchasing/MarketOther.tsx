@@ -9,6 +9,7 @@ import {
   Btn, Card, ItemSearch, Label, MoneyInput, PaidWith, Phone, PhotoBoxes, Pills, ReviewScreen, Segment, Stepper, VendorPicker,
   emptyMoney, errorText, inputClass, money, moneyMinor, nowText, totalsText, unitsFor, whoText,
   type Me, type MoneyValue, type Photo, type Vendor,
+  photosForSave, T,
 } from './common';
 import { AskSheet, MicCard, heardName, nextQuestion, useHeard, type Heard } from './Voice';
 
@@ -110,7 +111,7 @@ export function MarketOther({ me, onDone, onBack }: { me: Me; onDone: () => void
 
   const check = (): string | null => {
     if (mode === 'market') {
-      if (lines.length === 0) return 'Say or type what you bought';
+      if (lines.length === 0) return T('និយាយ ឬវាយអ្វីដែលបានទិញ', 'Say or type what you bought');
       if (nextQuestion(lines, true)) { setAsking(true); return null; }
       for (const h of lines) {
         if (h.state === 'looking') return 'Wait a moment, still looking up items';
@@ -121,15 +122,15 @@ export function MarketOther({ me, onDone, onBack }: { me: Me; onDone: () => void
       if (paid === 'till' && totals.usd === 0 && totals.khr === 0) return 'Cash from till needs the prices';
       return null;
     }
-    if (!description.trim()) return 'What was it?';
-    if (!otherMinor) return 'How much was paid?';
+    if (!description.trim()) return T('ជាអ្វី?', 'What was it?');
+    if (!otherMinor) return T('បង់ប៉ុន្មាន?', 'How much was paid?');
     return null;
   };
 
   const save = async () => {
     setSaving(true);
     try {
-      const photoBody = photos.map((p) => ({ media_id: p.media_id, kind: p.kind }));
+      const photoBody = await photosForSave(photos, setPhotos);
       if (mode === 'market') {
         await api.post('/purchasing/market', {
           vendor_id: vendor?.id ?? null, paid_with: paid, photos: photoBody,
@@ -139,12 +140,12 @@ export function MarketOther({ me, onDone, onBack }: { me: Me; onDone: () => void
             ...(moneyMinor(h.price) === null ? {} : { price_minor: moneyMinor(h.price), currency: h.price.currency }),
           })),
         });
-        toast.success('Saved. Stock updated.');
+        toast.success(T('បានរក្សាទុក', 'Saved. Stock updated.'));
       } else {
         await api.post('/purchasing/other', {
           description: description.trim(), amount_minor: otherMinor, currency: amount.currency, expense_type: type, paid_with: paid, photos: photoBody,
         });
-        toast.success('Saved');
+        toast.success(T('បានរក្សាទុក', 'Saved'));
       }
       onDone();
     } catch (error) {
@@ -177,17 +178,17 @@ export function MarketOther({ me, onDone, onBack }: { me: Me; onDone: () => void
   }
 
   return (
-    <Phone title="Bought" sub={`${me.name ?? ''} · ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`} onBack={onBack}
+    <Phone title={T('បានទិញ', 'Bought')} sub={`${me.name ?? ''} · ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`} onBack={onBack}
       footer={<Btn tone={mode === 'market' ? 'green' : 'black'} className="w-full" onClick={() => {
         const p = check();
         if (p) toast.error(p);
         else if (!(mode === 'market' && nextQuestion(lines, true))) setReview(true);
-      }}>Review</Btn>}>
-      <Segment value={mode} onChange={setMode} options={[{ value: 'market', label: 'Market' }, { value: 'other', label: 'Other' }]} />
+      }}>{T('ពិនិត្យ', 'Review')}</Btn>}>
+      <Segment value={mode} onChange={setMode} options={[{ value: 'market', label: T('ផ្សារ', 'Market') }, { value: 'other', label: T('ផ្សេង', 'Other') }]} />
 
       {mode === 'market' ? (
         <>
-          <MicCard prompt="Say item, amount, price" example="“beef 2 kg 40,000 … lime 50 pieces 5,000 … ice 2 dollars”" onText={market.addText} onAdded={() => setAsking(true)} />
+          <MicCard prompt={T('និយាយមុខទំនិញ ចំនួន តម្លៃ', 'Say item, amount, price')} example="“beef 2 kg 40,000 … lime 50 pieces 5,000 … ice 2 dollars”" onText={market.addText} onAdded={() => setAsking(true)} />
           {question && (
             <AskSheet key={`${question.h.key}-${question.ask}`} question={question}
               units={question.h.item ? unitsFor(question.h.item.base_unit, Boolean(question.h.item.pack_size)) : ['each', 'kg', 'g', 'l', 'ml']}
@@ -197,11 +198,11 @@ export function MarketOther({ me, onDone, onBack }: { me: Me; onDone: () => void
             <VendorPicker canAdd={false} onNew={() => {}} onPick={(v) => { setVendor(v); setPickingVendor(false); }} onCancel={() => setPickingVendor(false)} />
           ) : (
             <div className="flex items-center justify-between px-1 text-sm">
-              <span>From: <b>{vendor?.name ?? 'Market'}</b></span>
-              <button type="button" className="underline" onClick={() => (vendor ? setVendor(null) : setPickingVendor(true))}>{vendor ? 'Back to Market' : 'Not the market?'}</button>
+              <span>{T('ពី', 'From')}: <b>{vendor?.name ?? T('ផ្សារ', 'Market')}</b></span>
+              <button type="button" className="underline" onClick={() => (vendor ? setVendor(null) : setPickingVendor(true))}>{vendor ? T('ត្រឡប់ទៅផ្សារ', 'Back to Market') : T('មិនមែនផ្សារ?', 'Not the market?')}</button>
             </div>
           )}
-          {market.heard.length > 0 && <Label>Heard</Label>}
+          {market.heard.length > 0 && <Label>{T('បានឮ', 'Heard')}</Label>}
           {lines.map((h) => (
             <HeardCard key={h.key} h={h} showPrice open={openKey === h.key} onOpen={() => setOpenKey(openKey === h.key ? null : h.key)}
               onChoose={(item) => market.choose(h, item)} onPatch={(c) => market.patch(h.key, c)} onRemove={() => market.remove(h.key)} />
@@ -211,37 +212,34 @@ export function MarketOther({ me, onDone, onBack }: { me: Me; onDone: () => void
               {ignored.map((h) => <button key={h.key} type="button" onClick={() => market.remove(h.key)} className="rounded-full bg-neutral-200 px-3 py-1 text-xs text-neutral-600">“{h.said}” ×</button>)}
             </div>
           )}
-          <p className="px-1 text-xs text-neutral-500">Currency is automatic: “40,000” or “riel” → ៛, “dollar” or “2.50” → $. Tap any line to fix it. Your choice is remembered: next time “beef” goes straight to it.</p>
-          <ItemSearch placeholder="Or add an item by name…" onPick={(item) => { market.addItem(item); setAsking(true); }} />
+                    <ItemSearch placeholder={T('ឬបន្ថែមតាមឈ្មោះ', 'Or add an item by name…')} onPick={(item) => { market.addItem(item); setAsking(true); }} />
           {(totals.usd > 0 || totals.khr > 0) && (
-            <Card className="flex items-baseline justify-between"><span className="font-semibold">Total</span><span className="text-2xl font-bold">{totalsText(totals.usd, totals.khr)}</span></Card>
+            <Card className="flex items-baseline justify-between"><span className="font-semibold">{T('សរុប', 'Total')}</span><span className="text-2xl font-bold">{totalsText(totals.usd, totals.khr)}</span></Card>
           )}
-          <PhotoBoxes photos={photos} onChange={setPhotos} slots={[{ kind: 'items', label: 'Photo of the items' }, { kind: 'receipt', label: 'Photo of receipt' }]} />
-          <p className="px-1 text-xs text-neutral-500">Receipt only if there is a printed one. Otherwise a photo of what you bought.</p>
-        </>
+          <PhotoBoxes photos={photos} onChange={setPhotos} slots={[{ kind: 'items', label: T('រូបទំនិញ', 'Photo of the items') }, { kind: 'receipt', label: T('រូបវិក្កយបត្រ', 'Photo of receipt') }]} />
+                  </>
       ) : (
         <>
-          <MicCard single prompt="Say what it is and the price" example="“wifi USB adapter, 15 dollars”" onText={hearOther} />
+          <MicCard single prompt={T('និយាយជាអ្វី និងតម្លៃ', 'Say what it is and the price')} example="“wifi USB adapter, 15 dollars”" onText={hearOther} />
           <Card tone={description ? 'green' : 'plain'} className="space-y-2">
-            <input className={inputClass} placeholder="What was it?" value={description}
+            <input className={inputClass} placeholder={T('ជាអ្វី?', 'What was it?')} value={description}
               onChange={(e) => { setDescription(e.target.value); if (!typeManual) setType(guessExpenseType(e.target.value)); }} />
-            <MoneyInput value={amount} onChange={setAmount} placeholder="Price" />
+            <MoneyInput value={amount} onChange={setAmount} placeholder={T('តម្លៃ', 'Price')} />
             <div className="flex items-center gap-2 text-sm">
-              <span>Type:</span>
-              <span className="rounded-full bg-neutral-900 px-3 py-1.5 font-semibold text-white">{TYPE_LABEL[type]}</span>
-              <button type="button" className="rounded-full border px-3 py-1.5 font-semibold" onClick={() => setChangingType(!changingType)}>Change</button>
+              <span>{T('ប្រភេទ', 'Type')}:</span>
+              <span className="rounded-full bg-[#1B4332] px-3 py-1.5 font-semibold text-white">{TYPE_LABEL[type]}</span>
+              <button type="button" className="rounded-full border px-3 py-1.5 font-semibold" onClick={() => setChangingType(!changingType)}>{T('ប្តូរ', 'Change')}</button>
             </div>
             {changingType && (
               <Pills value={type} onChange={(t) => { setType(t); setTypeManual(true); setChangingType(false); }} options={EXPENSE_TYPES.map((t) => ({ value: t, label: TYPE_LABEL[t] }))} />
             )}
-            <p className="text-xs text-neutral-500">Not stock. Types: Equipment, Artist / music, Repair, Cleaning, Transport, Other.</p>
-          </Card>
-          <PhotoBoxes photos={photos} onChange={setPhotos} slots={[{ kind: 'receipt', label: 'Take photo (item or receipt)' }]} />
+                      </Card>
+          <PhotoBoxes photos={photos} onChange={setPhotos} slots={[{ kind: 'receipt', label: T('ថតរូប', 'Take photo (item or receipt)') }]} />
         </>
       )}
 
       <PaidWith value={paid} onChange={setPaid} till={me.till} />
-      {paid === 'till' && <p className="px-1 text-xs text-neutral-500">Took cash before going? Enter only what you spent.</p>}
+      {paid === 'till' && <p className="px-1 text-xs text-neutral-500">{T('បញ្ចូលតែអ្វីដែលបានចំណាយ', 'Took cash before going? Enter only what you spent.')}</p>}
       <p className="px-1 text-center text-xs text-neutral-400">{whoText(me.name, me.role)}</p>
     </Phone>
   );

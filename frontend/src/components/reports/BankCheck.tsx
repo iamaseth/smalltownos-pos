@@ -12,7 +12,7 @@ import { tenantCan } from '@/lib/permissions';
  */
 
 interface Line { time: string; amount: number; currency?: string; order?: string; table?: string; takenBy?: string; method?: string; bankAmount?: number; bankCurrency?: string }
-type Status = 'matched' | 'tip' | 'no_money' | 'wrong_method' | 'bank_only' | 'large';
+type Status = 'matched' | 'tip' | 'together' | 'no_money' | 'wrong_method' | 'bank_only' | 'large';
 interface Row { time: string; status: Status; posAmount?: number; method?: string; order?: string; table?: string; takenBy?: string; bankAmount?: number; bankCurrency?: string; bankKind?: string }
 interface Day { date: string; bankUsd: number; bankCount: number; posUsd: number; posCount: number; differenceUsd: number; lines?: Row[]; toCheck?: number }
 interface Result {
@@ -55,7 +55,8 @@ const COLS = {
 /** Status → label, chip colours and row tint. Green needs nothing; the others need a look. */
 const STATUS: Record<Status, { label: string; chip: string; row: string; hint: string }> = {
   matched: { label: 'Matched', chip: 'bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-200', row: '', hint: 'The bank got the ticket amount.' },
-  tip: { label: 'Matched + tip', chip: 'bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-200', row: '', hint: 'The guest sent up to $3 more than the bill.' },
+  tip: { label: 'Matched + tip', chip: 'bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-200', row: '', hint: 'The guest sent a little more than the bill (a tip, or an extra rung as cash).' },
+  together: { label: 'Paid together', chip: 'bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-200', row: '', hint: 'One bank payment for this and one or two other tickets close by.' },
   no_money: { label: 'No money', chip: 'bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200', row: 'bg-red-50 dark:bg-red-950/30', hint: 'Rung as ACLEDA but nothing arrived: screenshot shown, wrong QR, or paid cash. Check first.' },
   wrong_method: { label: 'Rung as other', chip: 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200', row: 'bg-amber-50 dark:bg-amber-950/30', hint: 'The bank got it, but the ticket says cash, card or ABA.' },
   bank_only: { label: 'Bank only', chip: 'bg-sky-100 text-sky-900 dark:bg-sky-900/50 dark:text-sky-200', row: 'bg-sky-50 dark:bg-sky-950/30', hint: 'Money with no ticket: a tip, a part payment, or a sale not rung up.' },
@@ -204,9 +205,9 @@ export function BankCheck() {
           <div className="space-y-4">
             {data.days.map((d) => {
               const lines = d.lines || [];
-              const toCheck = d.toCheck ?? lines.filter((l) => l.status !== 'matched' && l.status !== 'tip').length;
+              const toCheck = d.toCheck ?? lines.filter((l) => l.status !== 'matched' && l.status !== 'tip' && l.status !== 'together').length;
               const open = openDays.has(d.date);
-              const shown = open ? lines : lines.filter((l) => l.status !== 'matched' && l.status !== 'tip');
+              const shown = open ? lines : lines.filter((l) => l.status !== 'matched' && l.status !== 'tip' && l.status !== 'together');
               const hidden = lines.length - shown.length;
               const even = Math.abs(d.differenceUsd) < 0.01;
               return (

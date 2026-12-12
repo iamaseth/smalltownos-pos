@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import axios from 'axios';
-import { Camera, Check, ChevronLeft, Minus, Plus, Search, Send } from 'lucide-react';
+import { Camera, Check, ChevronLeft, Minus, Plus, Search, Upload } from 'lucide-react';
 import api from '@/lib/api';
+import { shrinkPhoto } from '@/lib/receipt-photo';
 import { guessCurrency, namesLookAlike, parseAmountMinor, type PurchaseCurrency } from '@shared/purchasing';
 
 /* ── types ────────────────────────────────────────────────────────────── */
@@ -19,19 +20,50 @@ export interface OrderLine {
   id: number; supply_id: string | null; description: string; quantity: number | null; unit: string | null;
   price_minor: number | null; price_currency: PurchaseCurrency | null; received_quantity: number | null; expense_type: string | null;
   vendor_answer: string | null; vendor_quantity: number | null; base_unit: string | null; needs_review: number;
-  usual_vendor_id: string | null; usual_vendor_name: string | null;
+  usual_vendor_id: string | null; usual_vendor_name: string | null; door_quantity?: number | null;
 }
 export interface Order {
   id: number; number: string; kind: 'order' | 'market' | 'other'; status: 'draft' | 'ordered' | 'confirmed' | 'received' | 'cancelled';
   vendor_id: string | null; vendor_name: string | null; note: string | null; sent_via: string | null; sent_at: string | null; received_at: string | null;
   total_usd_cents: number; total_khr_riel: number; paid_with: 'till' | 'other' | null; created_at: string;
-  created_by_name: string | null; created_by_role: string | null; lines: OrderLine[];
+  created_by_name: string | null; created_by_role: string | null; lines: OrderLine[]; vendor_invoice_number?: string | null;
 }
 export interface TillState { allowed: boolean; reason: string | null }
-export interface Me { name: string | null; role: string | null; can_order: boolean; can_receive: boolean; can_manage_vendors: boolean; ai?: boolean; till: TillState }
+export interface Me { name: string | null; role: string | null; can_order: boolean; can_receive: boolean; can_manage_vendors: boolean; ai?: boolean; till: TillState; phone?: boolean; can_manage_phones?: boolean; lang?: Lang }
+
+/* ── screen language: Khmer (with English beside it) or English only ─── */
+export type Lang = 'km' | 'en';
+/** Khmer mode: "ខ្មែរ · English". English mode: English only. */
+export const tr = (lang: Lang | undefined, km: string, en: string) => (lang === 'en' ? en : `${km} · ${en}`);
+/**
+ * The language of the person using the app, for the shared pieces (buttons, pickers, review) that are not
+ * given it directly. Set by the Purchasing page when it knows who is signed in.
+ */
+let uiLang: Lang | undefined;
+export const setUiLang = (lang: Lang | undefined) => { uiLang = lang; };
+export const T = (km: string, en: string) => tr(uiLang, km, en);
+
+/** A sentence in Khmer with the English under it (or English only when the person chose EN). */
+export function Two({ lang, km, en, className = '' }: { lang?: Lang; km: string; en: string; className?: string }) {
+  if (lang === 'en') return <span className={className}>{en}</span>;
+  return <span className={className}>{km}<span className="block text-[0.8em] font-normal text-neutral-500">{en}</span></span>;
+}
+/** The big name and the small one under it. */
+export const bigName = (lang: Lang | undefined, name: string, nameKm: string | null) => (lang === 'en' ? name : nameKm || name);
+export const smallName = (lang: Lang | undefined, name: string, nameKm: string | null) => (lang === 'en' ? nameKm : nameKm ? name : null);
+
+export function LangButton({ lang, onChange }: { lang: Lang | undefined; onChange: (l: Lang) => void }) {
+  return (
+    <button type="button" onClick={() => onChange(lang === 'en' ? 'km' : 'en')} aria-label={lang === 'en' ? 'ភាសាខ្មែរ' : 'English'}
+      className="min-h-11 shrink-0 rounded-full border border-[#C1C8C2] bg-white px-4 text-sm font-semibold">{lang === 'en' ? 'ភាសាខ្មែរ' : 'English'}</button>
+  );
+}
 
 export function errorText(error: unknown, fallback: string): string {
   if (axios.isAxiosError(error) && typeof error.response?.data?.error === 'string') return error.response.data.error;
+  // No answer at all: the phone has no internet. Nothing typed is lost.
+  if (axios.isAxiosError(error) && !error.response) return NO_INTERNET;
+  if (error instanceof Error && error.message === NO_INTERNET) return NO_INTERNET;
   return fallback;
 }
 
@@ -61,17 +93,17 @@ export const moneyFrom = (minor: number | null, currency: PurchaseCurrency | nul
   : { text: currency === 'USD' ? (minor / 100).toFixed(2) : String(minor), currency, manual: true });
 export const moneyMinor = (v: MoneyValue): number | null => (v.text.trim() ? parseAmountMinor(v.text, v.currency) : null);
 
-export function MoneyInput({ value, onChange, placeholder = 'Price (optional)', big }: { value: MoneyValue; onChange: (v: MoneyValue) => void; placeholder?: string; big?: boolean }) {
+export function MoneyInput({ value, onChange, placeholder, big }: { value: MoneyValue; onChange: (v: MoneyValue) => void; placeholder?: string; big?: boolean }) {
   return (
     <div className="flex items-stretch gap-2">
-      <input inputMode="decimal" placeholder={placeholder} value={value.text}
+      <input inputMode="decimal" placeholder={placeholder ?? T('តម្លៃ (បើមាន)', 'Price (optional)')} value={value.text}
         className={`w-full min-w-0 rounded-xl border bg-white px-3 ${big ? 'h-14 text-2xl font-bold' : 'h-12 text-base'}`}
         onChange={(e) => {
           const text = e.target.value;
           onChange({ text, manual: value.manual, currency: value.manual ? value.currency : (text.trim() ? guessCurrency(text) : value.currency) });
         }} />
       <button type="button" aria-label="Switch riel or dollars"
-        className={`shrink-0 rounded-xl bg-neutral-900 font-bold text-white ${big ? 'h-14 w-16 text-2xl' : 'h-12 w-14 text-xl'}`}
+        className={`shrink-0 rounded-xl bg-[#1B4332] font-bold text-white ${big ? 'h-14 w-16 text-2xl' : 'h-12 w-14 text-xl'}`}
         onClick={() => onChange({ ...value, manual: true, currency: value.currency === 'USD' ? 'KHR' : 'USD' })}>
         {value.currency === 'USD' ? '$' : '៛'}
       </button>
@@ -85,23 +117,23 @@ export function Phone({ title, sub, onBack, right, footer, children }: {
   title: string; sub?: string; onBack?: () => void; right?: React.ReactNode; footer?: React.ReactNode; children: React.ReactNode;
 }) {
   return (
-    <div className="mx-auto flex min-h-[100dvh] w-full max-w-md flex-col bg-[#f4f4f2] text-neutral-900">
-      <header className="sticky top-0 z-10 flex items-center gap-2 border-b bg-white px-4 py-3">
+    <div className="mx-auto flex min-h-[100dvh] w-full max-w-md flex-col bg-[#F9FAF6] text-[#1A1C1A]">
+      <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-[#C1C8C2] bg-white px-4 py-3">
         {onBack && (
-          <button type="button" onClick={onBack} aria-label="Back" className="-ml-2 flex h-10 w-10 items-center justify-center rounded-full active:bg-neutral-100">
+          <button type="button" onClick={onBack} aria-label="Back" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#C1C8C2] bg-white active:bg-[#F3F4F1]">
             <ChevronLeft className="size-6" />
           </button>
         )}
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-xl font-bold leading-tight">{title}</h1>
-          {sub && <p className="truncate text-xs text-neutral-500">{sub}</p>}
+          <h1 className="truncate text-2xl font-bold leading-tight tracking-tight">{title}</h1>
+          {sub && <p className="truncate text-sm text-[#414844]">{sub}</p>}
         </div>
         {right}
       </header>
-      <main className={`flex-1 space-y-3 p-4 ${footer ? 'pb-28' : 'pb-8'}`}>{children}</main>
+      <main className={`flex-1 space-y-4 p-4 ${footer ? 'pb-28' : 'pb-8'}`}>{children}</main>
       {footer && (
         <div className="fixed inset-x-0 bottom-0 z-10">
-          <div className="mx-auto w-full max-w-md border-t bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{footer}</div>
+          <div className="mx-auto w-full max-w-md border-t border-[#C1C8C2] bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{footer}</div>
         </div>
       )}
     </div>
@@ -110,28 +142,28 @@ export function Phone({ title, sub, onBack, right, footer, children }: {
 
 export const Label = ({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) => (
   <div className="flex items-center justify-between px-1 pt-1">
-    <p className="text-xs font-bold uppercase tracking-wide text-neutral-500">{children}</p>
-    {right && <span className="text-xs text-neutral-500">{right}</span>}
+    <p className="text-sm font-semibold text-[#414844]">{children}</p>
+    {right && <span className="text-xs text-[#414844]">{right}</span>}
   </div>
 );
 export const Card = ({ children, tone = 'plain', className = '' }: { children: React.ReactNode; tone?: 'plain' | 'green' | 'yellow' | 'purple' | 'red' | 'orange'; className?: string }) => {
   const tones = {
-    plain: 'bg-white', green: 'border border-emerald-300 bg-white', yellow: 'border border-amber-300 bg-amber-50',
+    plain: 'border border-[#C1C8C2] bg-white', green: 'border border-emerald-300 bg-white', yellow: 'border border-amber-300 bg-amber-50',
     purple: 'border border-violet-300 bg-violet-50', red: 'border border-rose-300 bg-rose-50', orange: 'border border-orange-300 bg-orange-50',
   };
-  return <div className={`rounded-2xl p-3 ${tones[tone]} ${className}`}>{children}</div>;
+  return <div className={`rounded-2xl p-4 ${tones[tone]} ${className}`}>{children}</div>;
 };
 
 export function Btn({ children, onClick, tone = 'white', disabled, className = '' }: {
   children: React.ReactNode; onClick?: () => void; tone?: 'white' | 'black' | 'green' | 'blue' | 'ghost'; disabled?: boolean; className?: string;
 }) {
   const tones = {
-    white: 'border bg-white text-neutral-900', black: 'bg-neutral-900 text-white', green: 'bg-emerald-700 text-white',
-    blue: 'bg-sky-500 text-white', ghost: 'text-neutral-700 underline',
+    white: 'border border-[#C1C8C2] bg-white text-[#1A1C1A]', black: 'bg-[#1B4332] text-white', green: 'bg-[#1B4332] text-white',
+    blue: 'bg-sky-500 text-white', ghost: 'text-[#414844] underline',
   };
   return (
     <button type="button" disabled={disabled} onClick={onClick}
-      className={`flex min-h-12 items-center justify-center gap-2 rounded-xl px-3 text-base font-semibold active:scale-[0.99] disabled:opacity-40 ${tones[tone]} ${className}`}>
+      className={`flex min-h-12 items-center justify-center gap-2 rounded-full px-4 text-base font-semibold active:scale-[0.99] disabled:opacity-40 ${tones[tone]} ${className}`}>
       {children}
     </button>
   );
@@ -139,10 +171,10 @@ export function Btn({ children, onClick, tone = 'white', disabled, className = '
 
 export function Segment<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: Array<{ value: T; label: string }> }) {
   return (
-    <div className="flex rounded-xl bg-neutral-200 p-1">
+    <div className="flex rounded-full border border-[#C1C8C2] bg-[#EEEEEB] p-1">
       {options.map((o) => (
         <button key={o.value} type="button" onClick={() => onChange(o.value)}
-          className={`min-h-11 flex-1 rounded-lg text-base font-semibold ${value === o.value ? 'bg-neutral-900 text-white shadow' : 'text-neutral-700'}`}>
+          className={`min-h-11 flex-1 rounded-full text-base font-semibold ${value === o.value ? 'bg-[#1B4332] text-white' : 'text-[#414844]'}`}>
           {o.label}
         </button>
       ))}
@@ -155,7 +187,7 @@ export function Pills<T extends string>({ value, onChange, options }: { value: T
     <div className="flex flex-wrap gap-2">
       {options.map((o) => (
         <button key={o.value} type="button" onClick={() => onChange(o.value)}
-          className={`min-h-10 rounded-full px-4 text-sm font-semibold ${value === o.value ? 'bg-neutral-900 text-white' : 'border bg-white'}`}>
+          className={`min-h-10 rounded-full px-4 text-sm font-semibold ${value === o.value ? 'bg-[#1B4332] text-white' : 'border border-[#C1C8C2] bg-white'}`}>
           {o.label}
         </button>
       ))}
@@ -199,54 +231,87 @@ export function PaidWith({ value, onChange, till }: { value: 'till' | 'other'; o
   return (
     <div className="space-y-1">
       <div className="grid grid-cols-2 gap-2">
-        <Btn tone={value === 'till' ? 'black' : 'white'} disabled={!till.allowed} onClick={() => onChange('till')}>Cash from till</Btn>
-        <Btn tone={value === 'other' ? 'black' : 'white'} onClick={() => onChange('other')} className="text-sm">Other (bank / owner card)</Btn>
+        <Btn tone={value === 'till' ? 'black' : 'white'} disabled={!till.allowed} onClick={() => onChange('till')}>{T('សាច់ប្រាក់ពីថត', 'Cash from till')}</Btn>
+        <Btn tone={value === 'other' ? 'black' : 'white'} onClick={() => onChange('other')} className="text-sm">{T('ផ្សេង (ធនាគារ / កាតម្ចាស់)', 'Other (bank / owner card)')}</Btn>
       </div>
-      {!till.allowed && <p className="px-1 text-xs text-neutral-500">Cash from till is off: {till.reason}</p>}
+      {!till.allowed && <p className="px-1 text-xs text-neutral-500">{T('មិនអាចយកពីថតបាន', 'Cash from till is off')}: {till.reason}</p>}
     </div>
   );
 }
 
 /* ── photos ───────────────────────────────────────────────────────────── */
 
-function shrink(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
-      const ctx = canvas.getContext('2d');
-      URL.revokeObjectURL(url);
-      if (!ctx) { reject(new Error('no canvas')); return; }
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      resolve(canvas.toDataURL('image/jpeg', 0.8));
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad image')); };
-    img.src = url;
-  });
+export interface Photo { key: string; media_id: number | null; kind: 'items' | 'receipt'; preview: string }
+export interface PhotoSlot { kind: 'items' | 'receipt'; label: string; icon?: 'camera' | 'upload'; camera?: boolean }
+type SetPhotos = React.Dispatch<React.SetStateAction<Photo[]>>;
+
+// One upload per photo, even if the background retry and Save ask at the same time.
+const sending = new Map<string, Promise<number>>();
+function upload(photo: Photo): Promise<number> {
+  const running = sending.get(photo.key);
+  if (running) return running;
+  const job = api.post('/purchasing/photos', { data: photo.preview })
+    .then((res) => Number(res.data.media.id))
+    .finally(() => sending.delete(photo.key));
+  sending.set(photo.key, job);
+  return job;
 }
 
-export interface Photo { media_id: number; kind: 'items' | 'receipt'; preview: string }
-export interface PhotoSlot { kind: 'items' | 'receipt'; label: string; icon?: 'camera' | 'telegram'; camera?: boolean }
+let photoSeq = 0;
+const newPhotoKey = () => `photo-${(photoSeq += 1)}-${Date.now()}`;
 
-/** Dashed photo boxes. A slot with camera=false picks from the gallery (e.g. a bill sent in the Telegram group). */
-export function PhotoBoxes({ photos, onChange, slots }: { photos: Photo[]; onChange: (next: Photo[]) => void; slots: PhotoSlot[] }) {
-  const [busy, setBusy] = useState<number | null>(null);
+export const NO_INTERNET = 'គ្មានអ៊ីនធឺណិត · No internet. Everything is kept here: tap Save again when you are back online.';
+
+/** Before saving: send any photo still waiting. Throws NO_INTERNET if one cannot go yet. */
+export async function photosForSave(photos: Photo[], setPhotos: SetPhotos): Promise<Array<{ media_id: number; kind: Photo['kind'] }>> {
+  const out: Array<{ media_id: number; kind: Photo['kind'] }> = [];
+  for (const p of photos) {
+    let id = p.media_id;
+    if (id === null) {
+      try { id = await upload(p); } catch { throw new Error(NO_INTERNET); }
+      const done = id;
+      setPhotos((all) => all.map((x) => (x.key === p.key ? { ...x, media_id: done } : x)));
+    }
+    out.push({ media_id: id, kind: p.kind });
+  }
+  return out;
+}
+
+/**
+ * Dashed photo boxes. The photo is kept on the phone at once and sent in the background;
+ * with no internet it waits and is sent when the connection comes back.
+ * A slot with camera=false picks from the gallery (e.g. a bill sent in the Telegram group).
+ */
+export function PhotoBoxes({ photos, onChange, slots }: { photos: Photo[]; onChange: SetPhotos; slots: PhotoSlot[] }) {
   const inputs = useRef<Array<HTMLInputElement | null>>([]);
+  const [busy, setBusy] = useState(false);
+  const send = (p: Photo) => {
+    upload(p)
+      .then((id) => onChange((all) => all.map((x) => (x.key === p.key ? { ...x, media_id: id } : x))))
+      .catch(() => undefined); // stays waiting; tried again below
+  };
+  const waiting = photos.filter((p) => p.media_id === null);
+  const waitingKey = waiting.map((p) => p.key).join(',');
+  useEffect(() => {
+    if (!waitingKey) return undefined;
+    const again = () => { photos.filter((p) => p.media_id === null).forEach(send); };
+    window.addEventListener('online', again);
+    const timer = window.setInterval(again, 15000);
+    return () => { window.removeEventListener('online', again); window.clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waitingKey]);
   const take = async (index: number, file: File | undefined) => {
     if (!file) return;
-    setBusy(index);
+    setBusy(true);
     try {
-      const data = await shrink(file);
-      const res = await api.post('/purchasing/photos', { data });
-      onChange([...photos, { media_id: res.data.media.id, kind: slots[index].kind, preview: data }]);
-    } catch (error) {
-      toast.error(errorText(error, 'Photo did not upload. Try again.'));
+      const preview = await shrinkPhoto(file);
+      const photo: Photo = { key: newPhotoKey(), media_id: null, kind: slots[index].kind, preview };
+      onChange((all) => [...all, photo]);
+      send(photo);
+    } catch {
+      toast.error(T('មិនអាចអានរូបថតបាន ថតម្តងទៀត', 'The photo could not be read. Take it again.'));
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
   return (
@@ -256,31 +321,33 @@ export function PhotoBoxes({ photos, onChange, slots }: { photos: Photo[]; onCha
           <div key={slot.label}>
             <input ref={(el) => { inputs.current[i] = el; }} type="file" accept="image/*" {...(slot.camera === false ? {} : { capture: 'environment' as const })} className="hidden"
               onChange={(e) => { void take(i, e.target.files?.[0]); e.target.value = ''; }} />
-            <button type="button" disabled={busy !== null} onClick={() => inputs.current[i]?.click()}
+            <button type="button" disabled={busy} onClick={() => inputs.current[i]?.click()}
               className="flex min-h-20 w-full flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed border-neutral-300 bg-white px-2 text-sm font-semibold disabled:opacity-50">
-              {slot.icon === 'telegram' ? <Send className="size-5" /> : <Camera className="size-5" />}
-              {busy === i ? 'Uploading…' : slot.label}
+              {slot.icon === 'upload' ? <Upload className="size-5" /> : <Camera className="size-5" />}
+              {slot.label}
             </button>
           </div>
         ))}
       </div>
       {photos.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {photos.map((p, i) => (
-            <button key={p.media_id} type="button" onClick={() => onChange(photos.filter((_, k) => k !== i))} className="relative" aria-label="Remove photo">
-              <img src={p.preview} alt={p.kind === 'receipt' ? 'Receipt' : 'Items'} className="h-16 w-16 rounded-xl border object-cover" />
+          {photos.map((p) => (
+            <button key={p.key} type="button" onClick={() => onChange((all) => all.filter((x) => x.key !== p.key))} className="relative" aria-label="Remove photo">
+              <img src={p.preview} alt={p.kind === 'receipt' ? 'Receipt' : 'Items'} className={`h-16 w-16 rounded-xl border object-cover ${p.media_id === null ? 'opacity-60' : ''}`} />
               <span className="absolute -right-1 -top-1 rounded-full bg-black/70 px-1.5 text-xs text-white">×</span>
+              {p.media_id === null && <span className="absolute inset-x-0 bottom-0 rounded-b-xl bg-amber-500 text-[10px] font-bold text-white">…</span>}
             </button>
           ))}
         </div>
       )}
+      {waiting.length > 0 && <p className="px-1 text-xs text-amber-800">{T('រូបថតរក្សាទុកលើទូរស័ព្ទ វានឹងផ្ញើពេលមានអ៊ីនធឺណិត', 'Photo kept on this phone. It sends by itself when there is internet.')}</p>}
     </div>
   );
 }
 
 /* ── item search (for fixing a line or adding by hand) ────────────────── */
 
-export function ItemSearch({ onPick, placeholder = 'Search ingredients…', autoFocus }: { onPick: (item: Item) => void; placeholder?: string; autoFocus?: boolean }) {
+export function ItemSearch({ onPick, placeholder, autoFocus }: { onPick: (item: Item) => void; placeholder?: string; autoFocus?: boolean }) {
   const [q, setQ] = useState('');
   const [results, setResults] = useState<Item[]>([]);
   useEffect(() => {
@@ -296,7 +363,7 @@ export function ItemSearch({ onPick, placeholder = 'Search ingredients…', auto
     <div className="space-y-1">
       <div className="flex items-center gap-2 rounded-xl border bg-white px-3">
         <Search className="size-4 text-neutral-400" />
-        <input autoFocus={autoFocus} value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder} className="h-12 w-full bg-transparent text-base outline-none" />
+        <input autoFocus={autoFocus} value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder ?? T('ស្វែងរកគ្រឿងផ្សំ', 'Search ingredients…')} className="h-12 w-full bg-transparent text-base outline-none" />
       </div>
       {shown.map((item) => (
         <button key={item.id} type="button" onClick={() => { if (shown.length > 1) void api.post('/purchasing/words', { word: q.trim(), supply_id: item.id }).catch(() => {}); onPick(item); setQ(''); }}
@@ -323,7 +390,7 @@ export function VendorPicker({ onPick, onNew, onCancel, canAdd }: { onPick: (v: 
   return (
     <Card className="space-y-2">
       <div className="flex gap-2">
-        <input autoFocus className={inputClass} placeholder="Search vendor" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input autoFocus className={inputClass} placeholder={T('ស្វែងរកអ្នកផ្គត់ផ្គង់', 'Search vendor')} value={q} onChange={(e) => setQ(e.target.value)} />
         <Btn onClick={onCancel}>Cancel</Btn>
       </div>
       <div className="max-h-72 space-y-1 overflow-y-auto">
@@ -333,7 +400,7 @@ export function VendorPicker({ onPick, onNew, onCancel, canAdd }: { onPick: (v: 
             <span className="block text-xs text-neutral-500">{[v.phone, v.contact_name].filter(Boolean).join(' · ')}</span>
           </button>
         ))}
-        {vendors.length === 0 && <p className="px-1 py-2 text-sm text-neutral-500">No vendor found.</p>}
+        {vendors.length === 0 && <p className="px-1 py-2 text-sm text-neutral-500">{T('រកមិនឃើញ', 'No vendor found.')}</p>}
       </div>
       {canAdd && <Btn tone="black" className="w-full" onClick={() => onNew(q.trim())}><Plus className="size-5" /> New vendor</Btn>}
     </Card>
@@ -407,7 +474,7 @@ export function NewVendorScreen({ initialName = '', fromDelivery = [], onSaved, 
             const on = chosenGroups.includes(g.name);
             return (
               <button key={g.name} type="button" onClick={() => setChosenGroups(on ? chosenGroups.filter((x) => x !== g.name) : [...chosenGroups, g.name])}
-                className={`min-h-10 rounded-full px-3 text-sm font-semibold ${on ? 'bg-neutral-900 text-white' : 'border bg-white'}`}>
+                className={`min-h-10 rounded-full px-3 text-sm font-semibold ${on ? 'bg-[#1B4332] text-white' : 'border bg-white'}`}>
                 {on ? '✓' : '+'} {g.name} ({g.item_count})
               </button>
             );
@@ -421,21 +488,21 @@ export function NewVendorScreen({ initialName = '', fromDelivery = [], onSaved, 
 
 /* ── review ───────────────────────────────────────────────────────────── */
 
-export function ReviewScreen({ sub, from, fromSub, sectionTitle, rows, usd, khr, paid, photos, extraRows, onEdit, onConfirm, saving, confirmLabel = 'Confirm · save' }: {
+export function ReviewScreen({ sub, from, fromSub, sectionTitle, rows, usd, khr, paid, photos, extraRows, onEdit, onConfirm, saving, confirmLabel }: {
   sub: string; from: string; fromSub: string; sectionTitle: string; rows: Array<{ label: string; value: string; tone?: 'red' }>;
   usd: number; khr: number; paid: 'till' | 'other' | null; photos: Photo[]; extraRows?: Array<{ label: string; value: string }>;
   onEdit: () => void; onConfirm: () => void; saving: boolean; confirmLabel?: string;
 }) {
   return (
-    <Phone title="Review" sub={sub} onBack={onEdit}
+    <Phone title={T('ពិនិត្យ', 'Review')} sub={sub} onBack={onEdit}
       footer={(
         <div className="grid grid-cols-[1fr_2fr] gap-2">
-          <Btn onClick={onEdit}>Edit</Btn>
-          <Btn tone="green" disabled={saving} onClick={onConfirm}><Check className="size-5" /> {saving ? 'Saving…' : confirmLabel}</Btn>
+          <Btn onClick={onEdit}>{T('កែ', 'Edit')}</Btn>
+          <Btn tone="green" disabled={saving} onClick={onConfirm}><Check className="size-5" /> {saving ? '…' : (confirmLabel ?? T('បញ្ជាក់ · រក្សាទុក', 'Confirm · save'))}</Btn>
         </div>
       )}>
       <Card>
-        <p className="text-xs font-bold uppercase tracking-wide text-neutral-500">From</p>
+        <p className="text-xs font-bold uppercase tracking-wide text-neutral-500">{T('ពី', 'From')}</p>
         <p className="text-lg font-bold">{from}</p>
         <p className="text-xs text-neutral-500">{fromSub}</p>
       </Card>
@@ -452,13 +519,13 @@ export function ReviewScreen({ sub, from, fromSub, sectionTitle, rows, usd, khr,
       </Card>
       {(usd > 0 || khr > 0) && (
         <Card tone="orange">
-          <div className="flex items-baseline justify-between"><span className="font-semibold">Total paid</span><span className="text-2xl font-bold">{totalsText(usd, khr)}</span></div>
+          <div className="flex items-baseline justify-between"><span className="font-semibold">{T('សរុបបានបង់', 'Total paid')}</span><span className="text-2xl font-bold">{totalsText(usd, khr)}</span></div>
           {paid === 'till' ? (
             <>
-              <p className="mt-1 text-sm font-semibold text-orange-900">Cash from till: recorded as spent on today’s shift.</p>
+              <p className="mt-1 text-sm font-semibold text-orange-900">{T('សាច់ប្រាក់ពីថត៖ កត់ត្រាក្នុងវេនថ្ងៃនេះ', 'Cash from till: recorded as spent on today’s shift.')}</p>
               <p className="text-xs text-orange-900">The cashier’s closing count will expect {totalsText(usd, khr).replace(' + ', ' and ')} less.</p>
             </>
-          ) : paid === 'other' ? <p className="mt-1 text-sm text-orange-900">Paid another way (bank / owner card). The till is not changed.</p> : null}
+          ) : paid === 'other' ? <p className="mt-1 text-sm text-orange-900">{T('បង់តាមវិធីផ្សេង ថតប្រាក់មិនប្រែប្រួល', 'Paid another way (bank / owner card). The till is not changed.')}</p> : null}
         </Card>
       )}
       <Card className="flex items-center gap-3">

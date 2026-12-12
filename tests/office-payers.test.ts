@@ -106,11 +106,14 @@ async function main() {
   assert(d.summary.problems === before - 1, 'one less thing to check');
   assert(db.prepare('SELECT COUNT(*) AS n FROM bank_deposits').get().n === 3, 'nothing is counted twice');
 
-  const own = await request(app).post('/api/office/explain').set('Authorization', owner).send({ date: '2026-12-05', key: line(286).key, reason: 'other', note: 'moved from ABA' });
-  assert(own.status === 200 && own.body.bankOnly.find((b: any) => b.amount === 286)?.explanation?.note === 'moved from ABA' && !own.body.bankOnly.find((b: any) => b.amount === 286)?.explanation?.auto, 'the owner can change a labelled line with their own explanation');
+  const own = await request(app).post('/api/office/explain').set('Authorization', owner).send({ date: '2026-12-05', key: line(286).key, reason: 'own_transfer', note: 'ABA to ACLEDA for Ly to pay bills' });
+  const ownLine = own.body.bankOnly?.find((b: any) => b.amount === 286);
+  assert(own.status === 200 && ownLine?.explanation?.reasonLabel === 'Moved from our other account' && ownLine?.explanation?.note === 'ABA to ACLEDA for Ly to pay bills' && !ownLine?.explanation?.auto, 'the owner can mark a line "Moved from our other account" (own explanation replaces the label)');
+  const ownPayer = await request(app).post('/api/office/payers').set('Authorization', owner).send({ bankName: 'BACKSTREET RIVERSIDE ABA', who: 'Our ABA account', kind: 'own_transfer' });
+  assert(ownPayer.status === 200 && ownPayer.body.payers.some((p: any) => p.kindLabel === 'Moved from our other account'), 'our own other account can be a known payer, so its transfers are labelled by themselves');
   const thida = ly.body.payers.find((p: any) => p.who.startsWith('Thida'));
   const rm = await request(app).post(`/api/office/payers/${thida.id}/remove`).set('Authorization', owner).send({});
-  assert(rm.status === 200 && rm.body.payers.length === 1, 'the owner removes a payer');
+  assert(rm.status === 200 && rm.body.payers.length === 2, 'the owner removes a payer');
   d = officeDay('2026-12-05');
   assert(!line(40)?.explanation, 'a removed payer\'s money needs a look again');
 

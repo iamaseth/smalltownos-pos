@@ -154,6 +154,8 @@ export function useRegisterAccess(onRegister: boolean) {
         return false;
       }
       setRegisterSessionToken(data.access_token, data.operator);
+      // BackStreet Riverside: pages that asked for the owner PIN behind the lock reload with this PIN.
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('flo:register-unlocked'));
       await useAuthStore.getState().refreshAuthContext();
       const freshTenant = useAuthStore.getState().currentTenant;
       if (!freshTenant?.permission_ids?.includes('pos.use')) {

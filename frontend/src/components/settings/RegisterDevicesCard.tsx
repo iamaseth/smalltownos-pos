@@ -23,6 +23,7 @@ export function RegisterDevicesCard() {
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [name, setName] = useState('Register iPad');
   const [link, setLink] = useState<string | null>(null);
+  const [qr, setQr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => api.get<{ devices: Device[] }>('/register-devices')
@@ -34,7 +35,10 @@ export function RegisterDevicesCard() {
     setBusy(true);
     try {
       const { data } = await api.post<{ device: Device; token: string }>('/register-devices', { name });
-      setLink(`${window.location.origin}/mini.html#t=${data.token}`);
+      const made = `${window.location.origin}/mini.html#t=${data.token}`;
+      setLink(made);
+      // A QR is easier than sending the link to the iPad: scan it with the iPad camera.
+      api.post<{ qr: string }>('/apps/ipad-qr', { link: made }).then(({ data: q }) => setQr(q.qr)).catch(() => setQr(null));
       await load();
     } catch (error) {
       toast.error((error as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not add the device');
@@ -86,7 +90,10 @@ export function RegisterDevicesCard() {
 
       {link && (
         <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-          <p className="mb-2 font-semibold">Open this link on the iPad. It is shown only once and works like a key: don&apos;t post it in a group.</p>
+          <p className="mb-2 font-semibold">Scan this with the iPad camera (or open the link on the iPad). It is shown only once and works like a key: don&apos;t post it in a group.</p>
+          {qr && (
+            <img src={qr} alt="QR code for the Register iPad" className="mb-2 size-44 rounded bg-white p-1" />
+          )}
           <div className="flex gap-2">
             <input readOnly value={link} onFocus={(e) => e.currentTarget.select()} className="min-w-0 flex-1 rounded border border-amber-300 bg-white px-2 py-1 font-mono text-xs" />
             <Button type="button" variant="outline" size="sm" onClick={copy}><Copy size={14} /> Copy</Button>

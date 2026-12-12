@@ -21,6 +21,7 @@ type Db = ReturnType<typeof getDatabase>;
 export type TicketStatus =
   | 'ok'               // proven: QR matched to a bank message, or cash in a balanced shift
   | 'tip'              // QR matched, the guest sent a little more
+  | 'together'         // QR matched: one bank payment for this and other tickets
   | 'no_money'         // rung as QR, no bank message for it
   | 'not_uploaded'     // QR, but the bank messages for that time are not uploaded yet
   | 'bank_got_it'      // ticket says cash/card/other, but the bank got this amount by QR
@@ -174,6 +175,19 @@ function bankRowsFor(date: string): { rows: BankCheckRow[]; first: string | null
   }
 }
 
+/**
+ * Explanations that say money was really lost. They record why, but the money still counts as short
+ * (owner: "no money arrived can't be a sale, it's a loss") and in Office → Cashiers.
+ */
+export const LOSS_REASONS = new Set(['not_received', 'money_missing', 'wrong_change']);
+
+/** The day's start and end (UTC, database format) and the shop's time zone. */
+export function officeDayBounds(date: string, db: Db = getDatabase()): { startUtc: string; endUtc: string; tz: string } {
+  const tz = tenantTimezone();
+  const [startUtc, endUtc] = dayBoundsInTimezone(date, tz, tenantBusinessDayStartTime(db));
+  return { startUtc, endUtc, tz };
+}
+
 export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
   if (!isIsoDate(date)) throw new OfficeError(400, 'bad_date', 'Choose a date.');
   const tz = tenantTimezone();
@@ -219,7 +233,7 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
     const bankRow = byLine.get(`${r.bill_id}:${r.line_index}`);
     let status: TicketStatus;
     if (method === 'qr') {
-      status = !bankRow ? 'not_uploaded' : bankRow.status === 'no_money' ? 'no_money' : bankRow.status === 'tip' ? 'tip' : 'ok';
+      status = !bankRow ? 'not_uploaded' : bankRow.status === 'no_money' ? 'no_money' : bankRow.status === 'tip' ? 'tip' : bankRow.status === 'together' ? 'together' : 'ok';
     } else if (bankRow?.status === 'wrong_method') {
       status = 'bank_got_it';
     } else if (method === 'card' || method === 'other') {
@@ -277,7 +291,7 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
       tk.status = cashStatus === 'balanced' ? 'ok' : cashStatus === 'short' ? 'shift_short' : cashStatus === 'over' ? 'shift_over' : cashStatus === 'open' ? 'shift_open' : 'not_counted';
     }
     const sum = (m: OfficeTicket['method']) => round2(tickets.filter((t) => t.method === m).reduce((a, t) => a + t.amount, 0));
-    const isOk = (t: OfficeTicket) => t.status === 'ok' || t.status === 'tip';
+    const isOk = (t: OfficeTicket) => t.status === 'ok' || t.status === 'tip' || t.status === 'together';
     const isWait = (t: OfficeTicket) => t.status === 'to_verify' || t.status === 'not_uploaded' || t.status === 'shift_open' || t.status === 'not_counted';
     const isBad = (t: OfficeTicket) => t.status === 'no_money' || t.status === 'bank_got_it';
     shifts.push({
@@ -370,7 +384,7 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
       card: { total: round2(all.filter((t) => t.method === 'card').reduce((a, t) => a + t.amount, 0)), tickets: all.filter((t) => t.method === 'card').length },
       qr: {
         total: round2(qr.reduce((a, t) => a + t.amount, 0)), tickets: qr.length,
-        matched: qr.filter((t) => t.status === 'ok' || t.status === 'tip').length,
+        matched: qr.filter((t) => t.status === 'ok' || t.status === 'tip' || t.status === 'together').length,
         noMoney: qr.filter((t) => t.status === 'no_money').length,
         notUploaded: qr.filter((t) => t.status === 'not_uploaded').length,
       },
@@ -405,7 +419,7 @@ function dayMoney(shifts: OfficeShift[], all: OfficeTicket[], bankOnly: OfficeBa
   let cash = 0;
   let rungAsCash = 0;
   for (const sh of shifts) {
-    if (sh.cash.differenceUsd === null || sh.explanation) continue;
+    if (sh.cash.differenceUsd === null || (sh.explanation && !LOSS_REASONS.has(sh.explanation.reason))) continue;
     cash += sh.cash.differenceUsd;
     rungAsCash += sh.tickets.filter((t) => t.method === 'cash' && t.status === 'bank_got_it').reduce((a, t) => a + t.amount, 0);
   }
@@ -413,7 +427,7 @@ function dayMoney(shifts: OfficeShift[], all: OfficeTicket[], bankOnly: OfficeBa
   // and explained lines (owner money, a known payer) are left out.
   const noTicket = bankOnly.filter((l) => l.status === 'bank_only' && !l.explanation)
     .reduce((a, l) => a + (l.currency === 'KHR' ? l.amount / rate : l.amount), 0);
-  const qr = noTicket - all.filter((t) => t.status === 'no_money' && !t.explanation).reduce((a, t) => a + t.amount, 0);
+  const qr = noTicket - all.filter((t) => t.status === 'no_money' && (!t.explanation || LOSS_REASONS.has(t.explanation.reason))).reduce((a, t) => a + t.amount, 0);
   const short = round2(cash + qr + rungAsCash);
   const off = Math.abs(cash) * 100 >= MATCH_CENTS || Math.abs(qr) * 100 >= MATCH_CENTS;
   const state = Math.abs(short) * 100 < MATCH_CENTS ? (off ? 'mixup' : 'balanced') : short < 0 ? 'short' : 'over';

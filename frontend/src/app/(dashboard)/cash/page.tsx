@@ -15,6 +15,7 @@ import { ShiftOrders } from '@/components/reports/OrderList';
 import { printReportReceipt } from '@/lib/printer/shift-report-print';
 import { PrintSkippedError } from '@/lib/printer/print-jobs';
 import { requestRegisterLock } from '@/hooks/useRegisterAccess';
+import { QrCheckSection } from '@/components/pos/ChangePayment';
 import type { ShiftReportData } from '@print/shift-report-text';
 
 interface Status {
@@ -722,9 +723,9 @@ function AddPayoutModal({ sessionId, phone, onSaved, onClose }: {
 
   const bigChoice = 'flex cursor-pointer flex-col items-center gap-1 rounded-xl border-2 p-4 text-base font-bold hover:bg-muted';
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Add payout">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Add something paid">
       <div className="w-full max-w-md space-y-4 rounded-2xl bg-card p-5 shadow-xl">
-        <h2 className="text-2xl font-bold">Add payout</h2>
+        <h2 className="text-2xl font-bold">Add something paid from the drawer</h2>
         <div>
           <p className="mb-1 text-sm font-semibold text-muted-foreground">1. Receipt photo</p>
           {photo ? (
@@ -886,6 +887,10 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
     setPreview(res.data);
   };
 
+  const reloadReport = () => {
+    api.get('/reports/shift-report', { params: { session_id: sessionId } }).then(({ data }) => setReport(data)).catch(() => {});
+  };
+
   useEffect(() => {
     let active = true;
     api.get('/reports/shift-report', { params: { session_id: sessionId } })
@@ -970,7 +975,7 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
   const closeShift = () => run(async () => {
     if (!preview) return;
     if (phonePending > 0) {
-      toast.error('A phone receipt photo still needs details. Tap Add payout.');
+      toast.error('A phone receipt photo still needs details. Tap Add something paid.');
       return;
     }
     if (freeTickets.length > 0) {
@@ -1173,6 +1178,7 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
               </div>
             )}
           </section>
+          <QrCheckSection onChanged={() => { void loadPreview().catch(() => {}); reloadReport(); }} />
 
           <section className={'overflow-hidden rounded-xl border bg-card ' + (ticketsBlock ? 'pointer-events-none opacity-50' : '')}>
             <h2 className="bg-emerald-50 dark:bg-emerald-950/50 px-4 py-3 text-lg font-bold">Step 2 · Count the cash{ticketsBlock ? ' (finish Step 1 first)' : ''}</h2>
@@ -1180,10 +1186,10 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
             <CountField n={2} label="Float" hint={`(start ${formatUsdCents(openingCombined)})`} value={floatCount} onChange={setFloatCount}
               rate={rate} active={activeLine === 'float'} onActivate={() => setActiveLine('float')} testId="close-float" />
             <div className="border-b">
-              <CloseLine n={3} label="Cash payouts" value={'−' + formatUsdCents(payoutTotal)} tone="minus">
+              <CloseLine n={3} label="Paid from the drawer" value={'−' + formatUsdCents(payoutTotal)} tone="minus">
                 <button type="button" onClick={() => setAddingPayout(true)}
                   className="ms-2 shrink-0 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white">
-                  + Add payout{phonePending > 0 ? ` (${phonePending} photo)` : ''}
+                  + Add something paid{phonePending > 0 ? ` (${phonePending} photo)` : ''}
                 </button>
               </CloseLine>
               {spent.length > 0 && (

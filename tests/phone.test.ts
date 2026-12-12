@@ -78,3 +78,25 @@ test('dialCodeFor: unknown code returns empty string (not throw)', () => {
   assert.equal(dialCodeFor('XX'), '');
   assert.equal(dialCodeFor(''), '');
 });
+// BackStreet To Go: staff type Cambodian numbers the local way; the till adds +855.
+test('cambodianPhone: local, 855 and +855 forms all become +855', async () => {
+  const { cambodianPhone, showPhone, telegramChatLink } = await import('../frontend/src/lib/togo');
+  assert.equal(cambodianPhone('012 345 678')?.e164, '+85512345678');
+  assert.equal(cambodianPhone('855 12 345 678')?.e164, '+85512345678');
+  assert.equal(cambodianPhone('+855 12345678')?.e164, '+85512345678');
+  assert.equal(cambodianPhone('097 7777 777')?.e164, '+855977777777');
+  assert.equal(cambodianPhone('+66 81 234 5678')?.e164, '+66812345678');
+  assert.equal(cambodianPhone('123'), null);
+  assert.equal(showPhone('+85512345678'), '+855 12 345 678');
+  assert.equal(telegramChatLink('+85512345678'), 'https://t.me/+85512345678');
+});
+
+test('To Go ready time rides at the front of the order note', async () => {
+  const { withReadyTime, readyTimeOf, stripReadyTime } = await import('../frontend/src/lib/togo');
+  assert.equal(withReadyTime('12:45', ''), 'Ready 12:45');
+  assert.equal(withReadyTime('12:45', 'no chili'), 'Ready 12:45 · no chili');
+  assert.equal(withReadyTime('13:00', 'Ready 12:45 · no chili'), 'Ready 13:00 · no chili');
+  assert.equal(readyTimeOf('Ready 12:45 · x'), '12:45');
+  assert.equal(readyTimeOf('Ready soon'), null);
+  assert.equal(stripReadyTime('Ready 12:45 · no chili'), 'no chili');
+});

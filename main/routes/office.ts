@@ -13,7 +13,11 @@ import { DepositAppError, CODE_MINUTES, allowedPeople, createCode, listPhones, r
 import QRCode from 'qrcode';
 import { OFFICE_ACCOUNTS } from '../../shared/office-accounts';
 import { MoneyError, moneyOutDay, owedBills, spending } from '../services/office-money';
-import { PurchasingError, markPurchasePaid } from '../services/purchasing';
+import { PurchasingError } from '../services/purchasing';
+import { payBill } from '../services/purchase-payments';
+import { SalesReportError, salesReport } from '../services/sales-report';
+import { PartnersError, addPartnerLoan, approveMonth, askPartners, partnersPage, removePartnerLoan, setReserve, undoMonth } from '../services/partners';
+import { cashierPerformance } from '../services/office-performance';
 import { PAYER_KINDS, PayerError, accounts, addPayer, listPayers, removePayer, setAccountName } from '../services/office-payers';
 import { DepositError, depositsPage, receiptPhoto, saveDeposit, setDepositsStart, undoDeposit } from '../services/office-deposits';
 
@@ -75,6 +79,41 @@ function who(req: Request): { id: string | null; name: string } {
   const row = id ? getDatabase().prepare('SELECT name FROM users WHERE id = ?').get(id) as { name?: string } | undefined : undefined;
   return { id, name: row?.name || user?.email || 'Owner' };
 }
+
+/** Office → Cashiers: each person's shifts, drawer over/short and QR not received for a month. */
+// Office → Partners: profit split, partner loans, asking partners for money (owner only, like all Office).
+const partnersBy = (req: Request) => {
+  const id = String((req as unknown as { user?: { userId?: string | number } }).user?.userId ?? '');
+  return (getDatabase().prepare('SELECT name FROM users WHERE id = ?').get(id) as { name?: string } | undefined)?.name ?? 'Owner';
+};
+const partnersFail = (res: Response, e: unknown) => { if (e instanceof PartnersError) { res.status(e.statusCode).json({ error: e.message }); return; } fail(res, e); };
+router.get('/partners', (_req: Request, res: Response) => { try { res.json(partnersPage(officeToday())); } catch (e) { partnersFail(res, e); } });
+router.post('/partners/loans', (req: Request, res: Response) => { try { addPartnerLoan(req.body ?? {}, partnersBy(req), officeToday()); res.json(partnersPage(officeToday())); } catch (e) { partnersFail(res, e); } });
+router.post('/partners/loans/:id/remove', (req: Request, res: Response) => { try { removePartnerLoan(Number(req.params.id)); res.json(partnersPage(officeToday())); } catch (e) { partnersFail(res, e); } });
+router.post('/partners/calls', (req: Request, res: Response) => { try { askPartners(req.body ?? {}, partnersBy(req), officeToday()); res.json(partnersPage(officeToday())); } catch (e) { partnersFail(res, e); } });
+router.post('/partners/reserve', (req: Request, res: Response) => { try { setReserve(req.body?.pct); res.json(partnersPage(officeToday())); } catch (e) { partnersFail(res, e); } });
+router.post('/partners/months/:month/approve', (req: Request, res: Response) => { try { approveMonth(String(req.params.month), partnersBy(req), officeToday(), { costsChecked: req.body?.costsChecked === true }); res.json(partnersPage(officeToday())); } catch (e) { partnersFail(res, e); } });
+router.post('/partners/months/:month/undo', (req: Request, res: Response) => { try { undoMonth(String(req.params.month)); res.json(partnersPage(officeToday())); } catch (e) { partnersFail(res, e); } });
+
+// Office → Reports → Sales: ?from=YYYY-MM-DD&to=YYYY-MM-DD&compare=previous|last_year|none
+router.get('/sales-report', (req: Request, res: Response) => {
+  try {
+    res.json(salesReport({ from: req.query.from, to: req.query.to, compare: req.query.compare }));
+  } catch (error) {
+    if (error instanceof SalesReportError) { res.status(error.statusCode).json({ error: error.message }); return; }
+    fail(res, error);
+  }
+});
+
+router.get('/cashiers', (req: Request, res: Response) => {
+  try {
+    const today = officeToday();
+    const month = typeof req.query.month === 'string' ? req.query.month : today.slice(0, 7);
+    res.json(cashierPerformance(month, today));
+  } catch (error) {
+    fail(res, error);
+  }
+});
 
 router.get('/week', (req: Request, res: Response) => {
   try {
@@ -260,19 +299,19 @@ router.get('/money', (req: Request, res: Response) => {
   }
 });
 
-// Office pays an owed bill outside the till (the owner or the bank). Paying from the drawer stays on the till.
+// Office pays an owed bill by QR from the bank app: the screenshot is the proof (a reference is optional).
+// Cash from the till is paid on the phone (Purchasing), where the cashier types their PIN.
 router.post('/owed/:id/paid', (req: Request, res: Response) => {
-  try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) throw new OfficeError(400, 'bad_id', 'Choose a bill.');
-    const me = who(req);
-    if (!me.id) throw new OfficeError(401, 'no_user', 'Sign in again.');
-    markPurchasePaid(getDatabase(), id, { paid_with: 'other' }, { allowed: false, reason: 'Office pays outside the till', session_id: null }, me.id);
-    const date = typeof req.query.date === 'string' ? req.query.date : officeToday();
-    res.json({ day: moneyOutDay(date), owed: owedBills(officeToday()), spending: spending(date) });
-  } catch (error) {
-    fail(res, error);
-  }
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) { fail(res, new OfficeError(400, 'bad_id', 'Choose a bill.')); return; }
+  const me = who(req);
+  if (!me.id) { fail(res, new OfficeError(401, 'no_user', 'Sign in again.')); return; }
+  payBill(getDatabase(), id, { method: 'qr', reference: req.body?.reference, photo: req.body?.photo }, me.id)
+    .then(() => {
+      const date = typeof req.query.date === 'string' ? req.query.date : officeToday();
+      res.json({ day: moneyOutDay(date), owed: owedBills(officeToday()), spending: spending(date) });
+    })
+    .catch((error) => fail(res, error));
 });
 
 function booksPage(date: string) {
