@@ -188,7 +188,7 @@ function spentFor(db: Db, sessionId: number): ReportSpentRow[] {
       EXISTS (SELECT 1 FROM purchase_receipts r WHERE r.session_id = m.cash_session_id AND r.notes = 'drawer-movement:' || m.id) AS photo
     FROM cash_drawer_movements m WHERE m.cash_session_id = ? AND m.movement_type = 'pay_out' AND m.voided_at IS NULL ORDER BY m.id
   `).all(sessionId) as { reason: string | null; amount_cents: number; amount_khr_riel: number; photo: number }[])
-    .map((r) => ({ label: r.reason || 'Cash spent', usdCents: Number(r.amount_cents || 0), khrRiel: Number(r.amount_khr_riel || 0), hasPhoto: Boolean(r.photo) }));
+    .map((r) => ({ label: r.reason || 'Paid from drawer', usdCents: Number(r.amount_cents || 0), khrRiel: Number(r.amount_khr_riel || 0), hasPhoto: Boolean(r.photo) }));
 }
 
 function movementTotals(db: Db, sessionId: number) {
