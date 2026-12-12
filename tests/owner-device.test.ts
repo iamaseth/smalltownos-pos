@@ -30,6 +30,7 @@ const { requireAuth } = require('../main/server');
 const { officeRoutes } = require('../main/routes/office');
 const { ownerDeviceRoutes } = require('../main/routes/owner-device');
 const { ownerDeviceProblem, resetRecoveryLimitForTests } = require('../main/services/owner-devices');
+const { createRegisterSession } = require('../main/services/register-session');
 
 let passed = 0; let failed = 0;
 function assert(ok: boolean, msg: string) { if (ok) { passed++; console.log(`  ✓ ${msg}`); } else { failed++; console.error(`  ✗ ${msg}`); } }
@@ -53,18 +54,23 @@ async function main() {
   const owner = `Bearer ${token('u-owner', 'owner')}`;
   const get = (path: string, dev?: string) => { const r = request(app).get(path).set('Authorization', owner); return dev ? r.set('X-Owner-Device', dev) : r; };
   const post = (path: string, dev?: string, body: object = {}) => { const r = request(app).post(path).set('Authorization', owner); return (dev ? r.set('X-Owner-Device', dev) : r).send(body); };
+  // The owner's PIN session (Office needs the owner PIN unless the computer is approved).
+  createRegisterSession('pin-1', 'u-owner');
+  const ownerPin = `Bearer ${jwt.sign({ userId: 'u-owner', role: 'owner', tenantId: 1, registerSession: true, jti: 'pin-1' }, getJWTSecret(), { expiresIn: '1h' })}`;
+  const pinPost = (path: string, dev?: string, body: object = {}) => { const r = request(app).post(path).set('Authorization', ownerPin); return (dev ? r.set('X-Owner-Device', dev) : r).send(body); };
 
   console.log('\nOff by default');
   const free = await get('/api/office/me');
-  assert(free.status === 200, 'with approval off, the owner opens Office from any computer');
+  assert(free.status === 403 && free.body.code === 'office_pin', 'with approval off, the owner login alone does not open Office: it asks for the owner PIN');
+  assert((await request(app).get('/api/office/me').set('Authorization', ownerPin)).status === 200, 'with the owner PIN, Office opens from any computer');
 
   console.log('\nTurning it on');
   const laptop = (await post('/api/owner-device/hello')).body.token as string;
   assert(/^[0-9a-f]{64}$/.test(laptop), 'a computer gets a random token');
   const sneaky = (await post('/api/owner-device/hello')).body.token as string;
-  const preApprove = await post('/api/owner-device/1/approve');
+  const preApprove = await pinPost('/api/owner-device/1/approve');
   assert(preApprove.status === 409, 'nothing can be approved while approval is off');
-  const on = await post('/api/owner-device/turn-on', laptop, { label: 'Owner laptop' });
+  const on = await pinPost('/api/owner-device/turn-on', laptop, { label: 'Owner laptop' });
   const codes: string[] = on.body.codes || [];
   assert(codes.length === 8 && codes.every((c) => /^[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/.test(c)), 'turning it on gives 8 recovery codes, shown once');
   const codeRows = JSON.stringify(db.prepare('SELECT * FROM owner_recovery_codes').all());
@@ -126,11 +132,13 @@ async function main() {
 
   console.log('\nSwitching it off');
   process.env.OWNER_DEVICE_APPROVAL = 'off';
-  assert((await get('/api/office/me')).status === 200, 'OWNER_DEVICE_APPROVAL=off on Railway lets the owner in again');
+  const offEnv = await get('/api/office/me');
+  assert(offEnv.status === 403 && offEnv.body.code === 'office_pin', 'OWNER_DEVICE_APPROVAL=off on Railway: no computer check, only the owner PIN');
+  assert((await request(app).get('/api/office/me').set('Authorization', ownerPin)).status === 200, 'OWNER_DEVICE_APPROVAL=off on Railway lets the owner in again with the PIN');
   delete process.env.OWNER_DEVICE_APPROVAL;
   assert((await get('/api/office/me')).status === 403, 'without it, approval is back');
   assert((await post('/api/owner-device/turn-off', laptop)).body.approvalOn === false, 'the laptop can turn approval off');
-  assert((await get('/api/office/me')).status === 200, 'and then any computer works again');
+  assert((await request(app).get('/api/office/me').set('Authorization', ownerPin)).status === 200, 'and then any computer works again, with the owner PIN');
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);

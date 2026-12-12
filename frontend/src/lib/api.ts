@@ -89,6 +89,11 @@ api.interceptors.response.use(
     const code = error.response?.data?.code;
     // BackStreet: the owner login on a computer that is not approved yet. Not a logout: the
     // approval screen (OwnerDeviceGate) takes over.
+    // BackStreet Riverside: Office, salaries and who we pay need the owner PIN (OfficePinGate asks for it).
+    if (error.response?.status === 403 && code === 'office_pin' && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('flo:office-pin'));
+      return Promise.reject(error);
+    }
     if (error.response?.status === 403 && (code === 'device_pending' || code === 'device_refused') && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('flo:owner-device', { detail: code }));
       return Promise.reject(error);
