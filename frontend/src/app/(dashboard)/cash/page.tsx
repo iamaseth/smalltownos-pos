@@ -458,6 +458,7 @@ export default function CashPage() {
           2. Take all the rest in a bag — you will count it on your phone later.<br />
           3. Open tickets pass to the next cashier.
         </div>
+        <QrCheckSection onChanged={() => {}} />
         <div className="rounded-xl border border-emerald-300 bg-card p-3">
           <CashCounter value={count} onChange={setCount} rate={rate} title="Float you are leaving" />
         </div>
