@@ -27,10 +27,26 @@ export default function RiversideHome() {
   const [installed, setInstalled] = useState(true);
 
   useEffect(() => {
-    queueMicrotask(() => {
-      setTiles(TILES.filter((t) => t.connected()));
-      setInstalled(window.matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true);
-    });
+    const local = TILES.filter((t) => t.connected());
+    queueMicrotask(() => setInstalled(window.matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true));
+    // Purchasing and Payables: ask the till which ones this phone may open right now (Office → Staff
+    // access switches). Offline or no answer: show what the phone remembers, as before.
+    let buyTok: string | null = null;
+    let payTok: string | null = null;
+    try { buyTok = window.localStorage.getItem('backstreet.buyPhone'); payTok = window.localStorage.getItem('backstreet.payPhone'); } catch { /* storage off */ }
+    const show = (list: Tile[]) => {
+      setTiles(list);
+      // Only one app on this phone: open it straight away.
+      if (list.length === 1 && list[0].key !== 'office') window.location.replace(list[0].path);
+    };
+    if (!buyTok && !payTok) { queueMicrotask(() => show(local)); return; }
+    fetch('/api/staff-join/my-apps', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tokens: { purchasing: buyTok, payables: payTok } }) })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('no answer'))))
+      .then((d: { apps?: string[] }) => {
+        const open = new Set(d.apps ?? []);
+        show(local.filter((t) => (t.key === 'purchasing' || t.key === 'payables') ? open.has(t.key) : true));
+      })
+      .catch(() => show(local));
   }, []);
 
   return (
@@ -57,7 +73,7 @@ export default function RiversideHome() {
       {tiles && tiles.length === 0 && (
         <section className="mt-8 rounded-2xl bg-white p-5">
           <h2 className="font-semibold">No apps on this phone yet</h2>
-          <p className="mt-1 text-sm text-neutral-600">Ask the owner to connect this phone to your apps (Deposit, Purchasing, Payables). Each one then shows up here.</p>
+          <p className="mt-1 text-sm text-neutral-600">Ask the owner for a setup code (Office → Staff access). Open its link or scan it, type your PIN, and your apps show up here.</p>
         </section>
       )}
 
