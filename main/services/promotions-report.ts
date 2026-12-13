@@ -36,10 +36,10 @@ const isDate = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{
 const addDays = (d: string, n: number) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000) + 1;
 
-/** Hide anything typed that looks like an email address or a phone number. */
+/** Hide anything typed that looks like an email address or a phone number (bill numbers like INV-20261208-0050 stay). */
 export function cleanText(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  const s = raw.replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '').replace(/\+?\d[\d\s-]{7,}\d/g, '').trim();
+  const s = raw.replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '').replace(/(?<![\w-])\+?\d[\d\s-]{7,}\d/g, '').trim();
   return s ? s.slice(0, 80) : null;
 }
 
