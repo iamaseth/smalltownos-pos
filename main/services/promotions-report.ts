@@ -240,7 +240,9 @@ export function promotionsReport(input: { from: unknown; to: unknown }, db: Db =
     let det: Record<string, unknown> = {};
     try { det = JSON.parse(r.details_json || '{}') as Record<string, unknown>; } catch { det = {}; }
     const c = clock(r.at); const v = Number(r.value) || 0; const q = Number(r.quantity) || 0;
-    const reason = reasonWord(det.reason); const by = userName(r.actor_user_id); const approvedBy = det.approved_by ? userName(det.approved_by) : null;
+    // Before 13 Dec the Change button saved "customer_changed_mind" with a "Changed to …" note: count those as changed orders.
+    const swapped = det.reason === 'customer_changed_mind' && typeof det.note === 'string' && det.note.startsWith('Changed to ');
+    const reason = reasonWord(swapped ? 'changed_order' : det.reason); const by = userName(r.actor_user_id); const approvedBy = det.approved_by ? userName(det.approved_by) : null;
     const mins = (parseDbTimestamp(r.at).getTime() - parseDbTimestamp(r.ordered_at).getTime()) / 60000;
     const bucket = mins < 2 ? AFTER[0] : mins < 10 ? AFTER[1] : mins < 30 ? AFTER[2] : AFTER[3];
     rem.count += q; rem.amount += v;

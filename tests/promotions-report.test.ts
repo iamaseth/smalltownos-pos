@@ -66,6 +66,10 @@ const r1 = order('2026-12-02 12:00:00', [['p-jd', "Jack Daniel's", 1, 4], ['p-an
 db.prepare(`UPDATE order_items SET status = 'cancelled' WHERE id IN (?, ?)`).run(r1.itemIds[0], r1.itemIds[1]);
 db.prepare(`INSERT INTO order_audit_log (order_id, order_item_id, actor_user_id, action, details_json, created_at) VALUES (?, ?, 'u-bobo', 'item_cancelled', ?, '2026-12-02 12:01:00')`).run(r1.id, r1.itemIds[0], JSON.stringify({ reason: 'wrong_item' }));
 db.prepare(`INSERT INTO order_audit_log (order_id, order_item_id, actor_user_id, action, details_json, created_at) VALUES (?, ?, 'u-bobo', 'item_cancelled', ?, '2026-12-02 12:45:00')`).run(r1.id, r1.itemIds[1], JSON.stringify({ reason: 'customer_changed_mind', approved_by: 'u-ly', note: 'borina@example.com' }));
+// Change button before 13 Dec: saved as "changed mind" with a "Changed to …" note → counted as a changed order.
+const r3 = order('2026-12-02 13:00:00', [['p-jd', "Jack Daniel's", 1, 4]]);
+db.prepare(`UPDATE order_items SET status = 'cancelled' WHERE id = ?`).run(r3.itemIds[0]);
+db.prepare(`INSERT INTO order_audit_log (order_id, order_item_id, actor_user_id, action, details_json, created_at) VALUES (?, ?, 'u-bobo', 'item_cancelled', ?, '2026-12-02 13:01:00')`).run(r3.id, r3.itemIds[0], JSON.stringify({ reason: 'customer_changed_mind', note: 'Changed to Absolut' }));
 // Outside the period (4 Dec): not counted
 order('2026-12-04 09:00:00', [['p-angkor', 'Angkor Draft · Happy Hour', 10, 0.75]]);
 
@@ -93,10 +97,12 @@ console.log('Free items and removed');
 assert(r.freeItems.count === 1 && r.freeItems.amount === 4, `free: 1 item, $4 at menu price (got ${r.freeItems.amount})`);
 assert(r.freeItems.rows[0].reason === 'Owner' && r.freeItems.rows[0].approvedBy === 'ly', 'free item: reason Owner, approved by ly');
 assert(r.freeItems.dayNight.some((g: any) => g.name.startsWith('Night') && g.count === 1), 'free item at 21:00 is night');
-assert(r.removed.count === 3 && r.removed.amount === 7, `removed: 3 items, $7 (got ${r.removed.count}, ${r.removed.amount})`);
+assert(r.removed.count === 4 && r.removed.amount === 11, `removed: 4 items, $11 (got ${r.removed.count}, ${r.removed.amount})`);
+assert(r.removed.rows.some((x: any) => x.reason === 'Changed order' && x.item === "Jack Daniel's" && x.time === '20:01'), 'old Change-button removal counted as "Changed order", not "changed mind"');
+assert(r.removed.byReason.filter((g: any) => g.name === 'Customer changed mind').every((g: any) => g.count === 2), 'only the real mind-change stays under "Customer changed mind"');
 const late = r.removed.rows.find((x: any) => x.reason === 'Customer changed mind');
 assert(!!late && late.approvedBy === 'ly' && late.minutesAfter === 45, 'each removal: reason, approver, minutes after ordering');
-assert(r.removed.afterOrdering[0].count === 1 && r.removed.afterOrdering[3].count === 2, 'grouped by how long after ordering');
+assert(r.removed.afterOrdering[0].count === 2 && r.removed.afterOrdering[3].count === 2, 'grouped by how long after ordering');
 
 console.log('Totals and limits');
 assert(r.givenAway === 8 && r.sales > 0, `given away = discounts + free + coupons = $8 (got ${r.givenAway})`);

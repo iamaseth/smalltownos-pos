@@ -12,7 +12,7 @@ export const VOID_REASONS = ['wrong_item', 'customer_changed_mind', 'customer_le
 export const REASON_LABELS: Record<string, string> = {
   entertainer: 'Entertainer / band drink', event: 'Event (included free)', event_person: 'Event person drinks', owner_comp: 'Owner (free)', manager_meal: 'Manager (meal)', complaint: 'Customer complaint', wrong_item: 'Wrong item', staff_meal: 'Staff meal',
   friends_owner: 'Friends / owner', too_slow: 'Took too long', customer_changed_mind: 'Customer changed mind',
-  customer_left: 'Customer left', duplicate: 'Rung in twice', other: 'Other',
+  customer_left: 'Customer left', duplicate: 'Rung in twice', changed_order: 'Changed order (swapped for another item)', other: 'Other',
 };
 const REQUEST_TTL_MINUTES = 30;
 export const CHANGE_WINDOW_MINUTES = 5;
