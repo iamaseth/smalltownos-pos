@@ -18,7 +18,7 @@ import { createRegisterSession, revokeRegisterSession } from './register-session
 
 const DEVICES = 'payables_app_devices';
 const CODES = 'payables_app_codes';
-const PERMISSIONS = ['payables.manage'] as const;
+const PERMISSIONS = ['payables.manage', 'staff.pay'] as const;
 export const CODE_MINUTES = 10;
 const MAX_DEVICES = 30;
 const MAX_CODES = 10;
@@ -236,9 +236,56 @@ export function payablesPhoneProblem(deviceId: unknown, userId: unknown, method:
   if (d.user_id !== userId) return { statusCode: 401, code: 'pay_phone_unknown', message: 'This phone is not approved for you.' };
   if (typeof userId !== 'string' || !allowed(person(userId))) return { statusCode: 403, code: 'pay_not_allowed', message: 'Payables is not turned on for you. Ask the owner.' };
   const p = path.replace(/\/+$/, '');
-  if (!(p === '/api/payees' || p.startsWith('/api/payees/'))) {
-    return { statusCode: 403, code: 'pay_only', message: 'This phone can only be used for Payables.' };
+  if (p === '/api/payees' || p.startsWith('/api/payees/')) {
+    if (!hasPermission(userId, 'payables.manage')) return { statusCode: 403, code: 'pay_not_allowed', message: 'Payables is not turned on for you. Ask the owner.' };
+    return null;
   }
-  void method;
-  return null;
+  // Staff pay on the phone: only what is owed, paying, and history (salaries and QR stay on the till).
+  const staffPay = (method === 'GET' && (p === '/api/staff-pay/owed' || /^\/api\/staff-pay\/history\/[^/]+$/.test(p)))
+    || (method === 'POST' && p === '/api/staff-pay/pay');
+  if (staffPay) {
+    if (!hasPermission(userId, 'staff.pay')) return { statusCode: 403, code: 'pay_not_allowed', message: 'Staff pay is not turned on for you. Ask the owner.' };
+    return null;
+  }
+  return { statusCode: 403, code: 'pay_only', message: 'This phone can only be used for Payables and Staff pay.' };
+}
+
+/* ── Staff access (Office): long one-time codes are kept in services/staff-access.ts. After the code and
+ * the person's PIN are checked there, the phone is enrolled here for that person, so the per-request
+ * checks below (still approved, still this person, still allowed) apply unchanged. ── */
+
+/** Enroll a phone for one person (no code here: staff-access checked the code and the PIN). */
+export function enrollForPerson(userId: string, rawLabel: unknown, byName: string): { id: string; token: string } {
+  const label = String(rawLabel ?? '').replace(/\s+/g, ' ').trim().slice(0, 40) || 'Phone';
+  return withTxn(() => {
+    const devices = readDevices();
+    if (devices.length >= MAX_DEVICES) throw new PayablesPhoneError(400, 'too_many_phones', 'Too many phones. Remove one first.');
+    const token = randomBytes(32).toString('base64url');
+    const id = randomUUID();
+    writeDevices([...devices, { id, user_id: userId, label, token_hash: sha(token), created_at: now(), created_by_name: byName, last_used_at: null, wrong_pins: 0 }]);
+    return { id, token };
+  });
+}
+
+/** This person's own phones (not shared ones). */
+export function phonesOf(userId: string): { id: string; label: string; createdAt: string; lastUsedAt: string | null }[] {
+  return readDevices().filter((d) => d.user_id === userId).map((d) => ({ id: d.id, label: d.label, createdAt: d.created_at, lastUsedAt: d.last_used_at }));
+}
+
+/** Removes this person's own phones; their open PIN sessions stop at the next request (server.ts). */
+export function removePhonesOf(userId: string, ids?: string[]): number {
+  return withTxn(() => {
+    const devices = readDevices();
+    const next = devices.filter((d) => !(d.user_id === userId && (!ids || ids.includes(d.id))));
+    if (next.length !== devices.length) writeDevices(next);
+    return devices.length - next.length;
+  });
+}
+
+/** True when this device token may open the app right now (approved, and the person still allowed). */
+export function deviceCanOpen(token: unknown, permission?: 'payables.manage' | 'staff.pay'): boolean {
+  try {
+    const people = phonePeople(token);
+    return !permission || people.people.some((p) => hasPermission(p.id, permission));
+  } catch { return false; }
 }

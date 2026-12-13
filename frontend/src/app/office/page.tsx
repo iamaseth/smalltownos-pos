@@ -4,6 +4,11 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { BankCheck } from '@/components/reports/BankCheck';
 import { SalesReportView } from '@/components/office/SalesReport';
 import { PartnersView } from '@/components/office/Partners';
+import { StaffAccessView } from '@/components/office/StaffAccess';
+import { EventsView } from '@/components/office/Events';
+import { PromotionsView } from '@/components/office/Promotions';
+import { ShiftProfitView } from '@/components/office/ShiftProfit';
+import { PersonShifts, type CashierShift } from '@/components/office/CashierShifts';
 import { shrinkPhoto } from '@/lib/receipt-photo';
 import { SalariesCard } from '@/components/staff/StaffPay';
 import { WhoWePayCard } from '@/components/payables/WhoWePay';
@@ -129,7 +134,7 @@ const COPY = {
   viewMoney: 'Money out',
   viewBank: 'Bank',
   viewBooks: 'Books',
-  pages: { bankrec: 'Bank reconciliation', sales: 'Sales check', payables: 'Payables', cashiers: 'Cashiers', receivables: 'Receivables', partners: 'Partners', reports: 'Reports', tax: 'Tax', accounting: 'Accounting', computers: 'Computers' } as Record<string, string>,
+  pages: { bankrec: 'Bank reconciliation', sales: 'Sales check', payables: 'Payables', cashiers: 'Cashiers', receivables: 'Receivables', partners: 'Partners', reports: 'Reports', tax: 'Tax', accounting: 'Accounting', computers: 'Computers', events: 'Events', access: 'Staff access' } as Record<string, string>,
   pc: {
     title: 'Computers that can use the owner login',
     intro: 'With approval on, a new computer that signs in with the owner email and password has to wait until you approve it here. Staff PIN logins, phones, the kitchen screen and the deposit app are not affected.',
@@ -187,7 +192,7 @@ const COPY = {
     fromList: 'from Known payers',
     change: 'Change',
   },
-  subs: { sales: 'Sales', pl: 'Profit and loss', phones: 'Deposit app', accounts: 'Accounts', bankrec: 'This month', bank: 'Add bank messages', deposits: 'Deposits', card: 'Card payouts', day: 'Day', week: 'Week', month: 'Month' } as Record<string, string>,
+  subs: { sales: 'Sales', pl: 'Profit and loss', phones: 'Deposit app', accounts: 'Accounts', bankrec: 'This month', bank: 'Add bank messages', deposits: 'Deposits', card: 'Card payouts', day: 'Day', week: 'Week', month: 'Month', events: 'Schedule', talent: 'Talent', promos: 'Promotions and free items', shifts: 'By shift' } as Record<string, string>,
   pl: {
     title: 'Profit and loss',
     sales: 'Sales', cost: 'Cost of food and drinks', expenses: 'Running costs', other: 'Other income and costs',
@@ -1728,9 +1733,8 @@ function describeAgent(ua: string): string {
 }
 
 interface CashierIncident { date: string; time: string; kind: 'drawer_short' | 'drawer_over' | 'qr_not_received' | 'payment_changed'; amount: number; note: string | null; counted: boolean }
-interface CashierRow { name: string; shifts: number; salesUsd: number; drawerOverUsd: number; drawerShortUsd: number; qrNotReceived: number; qrNotReceivedUsd: number; paymentChanges?: number; lossUsd: number; incidents: CashierIncident[] }
+interface CashierRow { name: string; shifts: number; salesUsd: number; drawerOverUsd: number; drawerShortUsd: number; qrNotReceived: number; qrNotReceivedUsd: number; paymentChanges?: number; lossUsd: number; incidents: CashierIncident[]; shiftList?: CashierShift[] }
 interface CashiersData { month: string; days: number; daysWithoutBank: number; people: CashierRow[] }
-const INCIDENT_LABEL: Record<CashierIncident['kind'], string> = { drawer_short: 'Drawer short', drawer_over: 'Drawer over', qr_not_received: 'QR not received', payment_changed: 'Payment changed' };
 
 /** Office → Cashiers: per person for a month (losses still count after they are explained). */
 function CashiersView() {
@@ -1751,7 +1755,7 @@ function CashiersView() {
         <input type="month" aria-label="Month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="rounded-lg border border-neutral-200 bg-white px-2 py-1 text-sm" />
         {data && <span className="text-sm text-neutral-500">{data.days} days{data.daysWithoutBank ? ` · ${data.daysWithoutBank} without bank messages (QR losses not known yet)` : ''}</span>}
       </div>
-      <p className="text-sm text-neutral-600">Money lost = drawer short + QR not received. A loss still counts after it is explained; a drawer over is shown but never makes up for a loss. Payment changed = tickets they rang the wrong way and fixed before closing (not a loss).</p>
+      <p className="text-sm text-neutral-600">Money lost = drawer short + QR not received. A loss still counts after it is explained; a drawer over is shown but never makes up for a loss. Payment changed = tickets they rang the wrong way and fixed before closing (not a loss). Click a name to see each shift; click a shift to see the drawer and everything removed, free, discounted or refunded.</p>
       {err && <p className="rounded-xl bg-red-100 p-3 font-semibold text-red-800">{err}</p>}
       {data && (
         <div className="overflow-x-auto rounded-2xl border border-neutral-200 bg-white">
@@ -1764,7 +1768,7 @@ function CashiersView() {
               {data.people.map((p) => (
                 <Fragment key={p.name}>
                   <tr className="cursor-pointer border-t border-neutral-100 hover:bg-neutral-50" onClick={() => setOpen(open === p.name ? null : p.name)}>
-                    <td className="px-3 py-2 font-semibold">{p.name}{p.incidents.length > 0 && <span className="ml-1 text-xs font-normal text-neutral-500">({p.incidents.length})</span>}</td>
+                    <td className="px-3 py-2 font-semibold">{open === p.name ? '▾' : '▸'} {p.name}{p.incidents.length > 0 && <span className="ml-1 text-xs font-normal text-neutral-500">({p.incidents.length})</span>}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{p.shifts}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{usd(p.salesUsd)}</td>
                     <td className="px-3 py-2 text-right tabular-nums text-neutral-600">{p.drawerOverUsd ? `+${usd(p.drawerOverUsd)}` : '—'}</td>
@@ -1773,13 +1777,9 @@ function CashiersView() {
                     <td className="px-3 py-2 text-right tabular-nums text-neutral-600">{p.paymentChanges || '—'}</td>
                     <td className={`px-3 py-2 text-right font-bold tabular-nums ${p.lossUsd > 0 ? 'text-red-700' : 'text-emerald-700'}`}>{p.lossUsd > 0 ? `−${usd(p.lossUsd)}` : '$0.00'}</td>
                   </tr>
-                  {open === p.name && p.incidents.map((i, n) => (
-                    <tr key={`${p.name}-${n}`} className="bg-neutral-50 text-xs">
-                      <td className="px-3 py-1.5 pl-6 text-neutral-500">{i.date.slice(8)} {i.time}</td>
-                      <td colSpan={5} className="px-3 py-1.5">{INCIDENT_LABEL[i.kind]}{i.note ? ` · ${i.note}` : ''}{!i.counted && i.kind !== 'payment_changed' ? ' · not counted (explained)' : ''}</td>
-                      <td colSpan={2} className={`px-3 py-1.5 text-right font-semibold tabular-nums ${i.kind === 'payment_changed' || i.kind === 'drawer_over' ? 'text-neutral-600' : i.counted ? 'text-red-700' : 'text-neutral-400 line-through'}`}>{i.kind === 'payment_changed' ? usd(i.amount) : `${i.kind === 'drawer_over' ? '+' : '−'}${usd(i.amount)}`}</td>
-                    </tr>
-                  ))}
+                  {open === p.name && (
+                    <tr className="bg-neutral-50"><td colSpan={8} className="p-0"><PersonShifts shifts={p.shiftList ?? []} /></td></tr>
+                  )}
                 </Fragment>
               ))}
             </tbody>
@@ -2094,11 +2094,11 @@ function PhonesView() {
   );
 }
 
-type OfficePageKey = 'bankrec' | 'sales' | 'cashiers' | 'payables' | 'receivables' | 'partners' | 'reports' | 'tax' | 'accounting' | 'computers';
-type View = 'partners' | 'sales' | 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec' | 'phones' | 'accounts' | 'computers' | 'cashiers';
-const PAGES: OfficePageKey[] = ['sales', 'cashiers', 'bankrec', 'payables', 'receivables', 'partners', 'reports', 'tax', 'accounting', 'computers'];
-const PAGE_OF: Record<View, OfficePageKey> = { partners: 'partners', sales: 'reports', cashiers: 'cashiers', computers: 'computers', accounts: 'bankrec', phones: 'bankrec', bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
-const FIRST_VIEW: Record<OfficePageKey, View> = { partners: 'partners', bankrec: 'bankrec', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'sales', tax: 'tax', accounting: 'books', computers: 'computers', cashiers: 'cashiers' };
+type OfficePageKey = 'bankrec' | 'sales' | 'cashiers' | 'payables' | 'receivables' | 'partners' | 'reports' | 'tax' | 'accounting' | 'computers' | 'events' | 'access';
+type View = 'access' | 'events' | 'talent' | 'promos' | 'shifts' | 'partners' | 'sales' | 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec' | 'phones' | 'accounts' | 'computers' | 'cashiers';
+const PAGES: OfficePageKey[] = ['sales', 'cashiers', 'bankrec', 'payables', 'receivables', 'partners', 'reports', 'tax', 'accounting', 'computers', 'events', 'access'];
+const PAGE_OF: Record<View, OfficePageKey> = { access: 'access', events: 'events', talent: 'events', promos: 'reports', shifts: 'reports', partners: 'partners', sales: 'reports', cashiers: 'cashiers', computers: 'computers', accounts: 'bankrec', phones: 'bankrec', bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
+const FIRST_VIEW: Record<OfficePageKey, View> = { access: 'access', events: 'events', partners: 'partners', bankrec: 'bankrec', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'sales', tax: 'tax', accounting: 'books', computers: 'computers', cashiers: 'cashiers' };
 const monthLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 export default function OfficePage() {
@@ -2118,7 +2118,8 @@ export default function OfficePage() {
   const subs: { id: string; active: boolean; go: () => void }[] =
     page === 'bankrec' ? (['bankrec', 'bank', 'deposits', 'card', 'accounts', 'phones'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
       : page === 'sales' ? (['day', 'week'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
-        : page === 'reports' ? (['sales', 'pl'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
+        : page === 'reports' ? (['sales', 'pl', 'promos', 'shifts'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
+        : page === 'events' ? (['events', 'talent'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
         : page === 'accounting' ? (['day', 'month'] as const).map((v) => ({ id: v, active: booksPeriod === v, go: () => setBooksPeriod(v) }))
           : [];
   const bookMonth = (view === 'books' && booksPeriod === 'month') || view === 'pl' || view === 'tax' || view === 'bankrec';
@@ -2301,6 +2302,10 @@ export default function OfficePage() {
       {view === 'bank' && <BankCheck />}
       {view === 'sales' && today && <SalesReportView today={today} />}
       {view === 'partners' && <PartnersView />}
+      {view === 'access' && <StaffAccessView />}
+      {(view === 'events' || view === 'talent') && <EventsView view={view} />}
+      {view === 'promos' && <PromotionsView />}
+      {view === 'shifts' && <ShiftProfitView />}
       {view === 'pl' && (pl && pl.from.slice(0, 7) === date.slice(0, 7) ? <PlView data={pl} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'receivables' && recv && <ReceivablesView data={recv} />}
       {view === 'phones' && <PhonesView />}

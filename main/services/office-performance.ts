@@ -15,10 +15,21 @@
 import { getDatabase } from '../db';
 import { LOSS_REASONS, officeDay, officeDayBounds } from './office-day';
 import { paymentChangesBetween } from './payment-change';
+import { LONG_SHIFT_HOURS, shiftStats, type ShiftStats } from './cashier-shifts';
 
 type Db = ReturnType<typeof getDatabase>;
 
 export interface PerformanceIncident { date: string; time: string; kind: 'drawer_short' | 'drawer_over' | 'qr_not_received' | 'payment_changed'; amount: number; note: string | null; counted: boolean }
+/** One shift they opened: the row on the person's list (click it for shiftDetail). */
+export interface PerformanceShift extends ShiftStats {
+  sessionId: number; date: string; opened: string | null; closed: string | null;
+  bills: number; salesUsd: number;
+  /** Drawer difference (null = not counted yet). */
+  drawerUsd: number | null;
+  qrNotReceived: number; qrNotReceivedUsd: number;
+  /** short, over (5 dollars or more), long (over 12 hours), others (someone else paid cash out of the drawer), qr. */
+  flags: string[];
+}
 export interface PerformanceRow {
   name: string;
   shifts: number;
@@ -32,6 +43,7 @@ export interface PerformanceRow {
   /** Money lost: drawer short (counted) + QR not received, minus nothing (over is shown, never offsets). */
   lossUsd: number;
   incidents: PerformanceIncident[];
+  shiftList: PerformanceShift[];
 }
 export interface PerformanceMonth { month: string; days: number; daysWithoutBank: number; people: PerformanceRow[] }
 
@@ -45,7 +57,7 @@ export function cashierPerformance(month: string, today: string, db: Db = getDat
   const row = (name: string) => {
     const key = (name || '—').trim() || '—';
     let r = people.get(key.toLowerCase());
-    if (!r) { r = { name: key, shifts: 0, salesUsd: 0, drawerOverUsd: 0, drawerShortUsd: 0, qrNotReceived: 0, qrNotReceivedUsd: 0, paymentChanges: 0, lossUsd: 0, incidents: [] }; people.set(key.toLowerCase(), r); }
+    if (!r) { r = { name: key, shifts: 0, salesUsd: 0, drawerOverUsd: 0, drawerShortUsd: 0, qrNotReceived: 0, qrNotReceivedUsd: 0, paymentChanges: 0, lossUsd: 0, incidents: [], shiftList: [] }; people.set(key.toLowerCase(), r); }
     return r;
   };
   let days = 0;
@@ -74,6 +86,24 @@ export function cashierPerformance(month: string, today: string, db: Db = getDat
       r.shifts += 1;
       r.salesUsd += sh.totals.cash + sh.totals.card + sh.totals.qr + sh.totals.other;
       const diff = sh.cash.differenceUsd;
+      const stats = shiftStats(sh.sessionId, db);
+      const noMoney = sh.tickets.filter((t) => t.status === 'no_money' && (!t.explanation || LOSS_REASONS.has(t.explanation.reason)));
+      const flags: string[] = [];
+      if (diff !== null && diff <= -0.5) flags.push('short');
+      if (diff !== null && diff >= 5) flags.push('over');
+      if (stats?.hours != null && stats.hours > LONG_SHIFT_HOURS) flags.push('long');
+      if (stats?.paidOutBy.length) flags.push('others');
+      if (noMoney.length) flags.push('qr');
+      r.shiftList.push({
+        sessionId: sh.sessionId, date, opened: sh.opened, closed: sh.closed,
+        bills: sh.tickets.length, salesUsd: round2(sh.totals.cash + sh.totals.card + sh.totals.qr + sh.totals.other),
+        drawerUsd: diff === null ? null : round2(diff),
+        qrNotReceived: noMoney.length, qrNotReceivedUsd: round2(noMoney.reduce((a, t) => a + t.amount, 0)),
+        hours: stats?.hours ?? null,
+        removed: stats?.removed ?? { count: 0, usd: 0 }, free: stats?.free ?? { count: 0, usd: 0 },
+        discounts: stats?.discounts ?? { count: 0, usd: 0 }, refunds: stats?.refunds ?? { count: 0, usd: 0 },
+        others: stats?.others ?? [], paidOutBy: stats?.paidOutBy ?? [], flags,
+      });
       if (diff !== null && Math.abs(diff) >= 0.01) {
         const counted = !sh.explanation || LOSS_REASONS.has(sh.explanation.reason);
         const note = sh.explanation ? `${sh.explanation.reasonLabel}${sh.explanation.note ? `: ${sh.explanation.note}` : ''}` : null;
