@@ -102,10 +102,20 @@ export function EventsView({ view }: { view: 'events' | 'talent' }) {
     } catch (x) { setErr(errText(x)); return false; } finally { setBusy(false); }
   }, [start]);
 
+  /** Like post, but hands back what the server made (e.g. the new person's id). */
+  const postFor = useCallback(async <R,>(path: string, body: Record<string, unknown>): Promise<R | null> => {
+    setBusy(true);
+    try {
+      const { data } = await api.post<{ page: Week; result: R }>(`/office/events${path}`, { week: start, ...body });
+      setWeek(data.page); setErr(null);
+      return data.result;
+    } catch (x) { setErr(errText(x)); return null; } finally { setBusy(false); }
+  }, [start]);
+  const [talentSearch, setTalentSearch] = useState('');
+
   const typeOf = useMemo(() => new Map((week?.types ?? []).map((t) => [t.id, t])), [week]);
   const talentOf = useMemo(() => new Map((week?.talent ?? []).map((t) => [t.id, t])), [week]);
   const activeTypes = (week?.types ?? []).filter((t) => t.active);
-  const activeTalent = (week?.talent ?? []).filter((t) => t.active);
 
   const openNew = (date: string, row: Row, type?: EType) => {
     const t = type ?? activeTypes.find((x) => x.row === row) ?? activeTypes[0];
@@ -147,6 +157,10 @@ export function EventsView({ view }: { view: 'events' | 'talent' }) {
           <button type="button" onClick={() => setTalentEdit({ colour: 'blue', active: true })} className="h-10 rounded-lg bg-neutral-900 px-4 text-sm font-semibold text-white">+ Add talent</button>
         </div>
         {err && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{err}</p>}
+        {week.talent.length > 8 && (
+          <input value={talentSearch} onChange={(e) => setTalentSearch(e.target.value)} placeholder="Find a person by name or kind" aria-label="Find a person"
+            className="h-10 w-full max-w-sm rounded-lg border border-neutral-300 bg-white px-3 text-sm" />
+        )}
         {week.talent.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-neutral-300 bg-white p-6 text-center text-sm text-neutral-600">No talent yet. Add the first person with “+ Add talent”.</p>
         ) : (
@@ -154,7 +168,7 @@ export function EventsView({ view }: { view: 'events' | 'talent' }) {
             <table className="w-full text-sm">
               <thead className="bg-neutral-50 text-left text-xs text-neutral-600"><tr><th className="px-3 py-2">Name</th><th className="px-3 py-2">Kind</th><th className="px-3 py-2">Usual fee</th><th className="px-3 py-2">Free food and drinks</th><th className="px-3 py-2">On the list</th></tr></thead>
               <tbody>
-                {week.talent.map((t) => (
+                {week.talent.filter((t) => matches(t, talentSearch)).map((t) => (
                   <tr key={t.id} onClick={() => setTalentEdit({ ...t })} className={`cursor-pointer border-t border-neutral-100 hover:bg-neutral-50 ${t.active ? '' : 'text-neutral-400'}`}>
                     <td className="px-3 py-2 font-semibold"><span className="mr-2 inline-block h-3 w-3 rounded-full align-middle" style={{ background: COLOUR[t.colour].dot }} />{t.name}</td>
                     <td className="px-3 py-2">{t.kind || '—'}</td>
@@ -208,7 +222,7 @@ export function EventsView({ view }: { view: 'events' | 'talent' }) {
 
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-neutral-200 bg-white p-3">
         <span className="text-sm font-semibold">Drag onto a day:</span>
-        {activeTypes.length === 0 && <span className="text-sm text-neutral-600">No event types yet.</span>}
+        {activeTypes.length === 0 && <button type="button" onClick={() => setListOpen(true)} className="h-10 rounded-lg bg-teal-700 px-4 text-sm font-semibold text-white">+ Add your first event type</button>}
         {activeTypes.map((t) => (
           <span key={t.id} draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', `type:${t.id}`)}
             className="cursor-grab rounded-lg px-3 py-1.5 text-sm font-semibold" style={{ background: COLOUR[t.colour].bg, color: COLOUR[t.colour].fg }}>{t.name}</span>
@@ -249,7 +263,7 @@ export function EventsView({ view }: { view: 'events' | 'talent' }) {
                         </button>
                       );
                     })}
-                    <button type="button" disabled={activeTypes.length === 0} onClick={() => openNew(d, row)}
+                    <button type="button" onClick={() => (activeTypes.length === 0 ? setListOpen(true) : openNew(d, row))}
                       className="mt-auto rounded-lg border border-dashed border-neutral-300 py-1.5 text-xs text-neutral-600 disabled:opacity-40">+ Add</button>
                   </div>
                 );
@@ -285,17 +299,21 @@ export function EventsView({ view }: { view: 'events' | 'talent' }) {
               {(edit.ev.lineup ?? []).length === 0 && <p className="text-xs text-neutral-600">No one yet.</p>}
               {(edit.ev.lineup ?? []).map((l, i) => (
                 <div key={i} className="mt-2 grid grid-cols-[1fr_90px_80px_32px] items-end gap-2">
-                  <label className={label}>Person
-                    <select className={input} value={l.talentId} onChange={(e) => {
-                      const p = talentOf.get(e.target.value);
-                      const lineup = [...(edit.ev.lineup ?? [])]; lineup[i] = { ...l, talentId: e.target.value };
-                      const lineText = { ...edit.lineText }; if (p && !lineText[i]) lineText[i] = fromCents(p.usualFeeCents);
-                      setEdit({ ev: { ...edit.ev, lineup }, lineText });
-                    }}>
-                      <option value="">Pick…</option>
-                      {week.talent.filter((p) => p.active || p.id === l.talentId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                    </select>
-                  </label>
+                  <div className={label}>Person
+                    <PersonPicker talent={week.talent} value={l.talentId} busy={busy}
+                      onPick={(id) => {
+                        const p = talentOf.get(id);
+                        const lineup = [...(edit.ev.lineup ?? [])]; lineup[i] = { ...l, talentId: id };
+                        const lineText = { ...edit.lineText }; if (p && !lineText[i]) lineText[i] = fromCents(p.usualFeeCents);
+                        setEdit({ ev: { ...edit.ev, lineup }, lineText });
+                      }}
+                      onAddNew={async (name) => {
+                        const made = await postFor<{ id: string }>('/talent', { name, colour: 'blue', active: true, kind: typeOf.get(edit.ev.typeId ?? '')?.name ?? '' });
+                        if (!made) return;
+                        const lineup = [...(edit.ev.lineup ?? [])]; lineup[i] = { ...l, talentId: made.id };
+                        setEdit({ ...edit, ev: { ...edit.ev, lineup } });
+                      }} />
+                  </div>
                   <label className={label}>Role<input className={input} value={l.role ?? ''} onChange={(e) => { const lineup = [...(edit.ev.lineup ?? [])]; lineup[i] = { ...l, role: e.target.value }; setEdit({ ...edit, ev: { ...edit.ev, lineup } }); }} /></label>
                   <label className={label}>Fee $<input className={input} inputMode="decimal" value={edit.lineText[i] ?? ''} onChange={(e) => setEdit({ ...edit, lineText: { ...edit.lineText, [i]: e.target.value } })} /></label>
                   <button type="button" aria-label="Remove" className="h-10 rounded-lg border border-neutral-300" onClick={() => {
@@ -305,9 +323,9 @@ export function EventsView({ view }: { view: 'events' | 'talent' }) {
                   }}>×</button>
                 </div>
               ))}
-              <button type="button" disabled={activeTalent.length === 0} onClick={() => setEdit({ ...edit, ev: { ...edit.ev, lineup: [...(edit.ev.lineup ?? []), { talentId: '', role: null, feeCents: null }] } })}
+              <button type="button" onClick={() => setEdit({ ...edit, ev: { ...edit.ev, lineup: [...(edit.ev.lineup ?? []), { talentId: '', role: null, feeCents: null }] } })}
                 className="mt-2 h-9 rounded-lg border border-neutral-300 px-3 text-sm font-semibold disabled:opacity-40">+ Add person</button>
-              {activeTalent.length === 0 && <p className="mt-1 text-xs text-neutral-600">Add people on the Talent page first.</p>}
+              <p className="mt-1 text-xs text-neutral-600">Type a name to find someone, or add a new person right here.</p>
               <p className="mt-2 text-xs text-neutral-600">Fees are planned only. Paying talent (drawer or later) comes after we talk to the event coordinator.</p>
             </div>
 
@@ -435,5 +453,52 @@ function TalentSheet({ t, busy, onClose, onSave }: { t: Partial<Talent>; busy: b
         )}
       </div>
     </Sheet>
+  );
+}
+
+/** Name or kind contains what was typed (case and accents ignored). */
+function matches(t: Talent, q: string): boolean {
+  const n = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const want = n(q.trim());
+  return !want || n(t.name).includes(want) || n(t.kind || '').includes(want);
+}
+
+/** Type to find a person (works with hundreds); if they aren't on the list, add them right here. */
+function PersonPicker({ talent, value, busy, onPick, onAddNew }: {
+  talent: Talent[]; value: string; busy: boolean; onPick: (id: string) => void; onAddNew: (name: string) => Promise<void>;
+}) {
+  const chosen = talent.find((p) => p.id === value);
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(!value);
+  if (chosen && !open) {
+    return (
+      <button type="button" onClick={() => { setQ(''); setOpen(true); }} className={`${input} flex items-center gap-2 text-left`}>
+        <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: COLOUR[chosen.colour].dot }} />
+        <span className="truncate font-semibold">{chosen.name}</span>
+        <span className="ml-auto text-xs text-neutral-500">change</span>
+      </button>
+    );
+  }
+  const list = talent.filter((p) => p.active && matches(p, q)).slice(0, 8);
+  const exact = talent.some((p) => p.name.trim().toLowerCase() === q.trim().toLowerCase());
+  return (
+    <div className="relative">
+      <input autoFocus className={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type a name…" aria-label="Find or add a person" />
+      <div className="absolute z-10 mt-1 w-72 max-w-[80vw] overflow-hidden rounded-lg border border-neutral-200 bg-white shadow-lg">
+        {list.map((p) => (
+          <button key={p.id} type="button" onClick={() => { onPick(p.id); setOpen(false); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-neutral-50">
+            <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: COLOUR[p.colour].dot }} />
+            <span className="font-semibold">{p.name}</span>
+            <span className="ml-auto text-xs text-neutral-500">{p.kind}{p.usualFeeCents ? ` · ${usd(p.usualFeeCents)}` : ''}</span>
+          </button>
+        ))}
+        {list.length === 0 && !q.trim() && <p className="px-3 py-2 text-xs text-neutral-500">Nobody on the list yet. Type a name to add them.</p>}
+        {list.length > 0 && q.trim() && !exact && <p className="border-t border-neutral-100 px-3 py-2 text-xs text-neutral-500">Not one of these? Type the full name to add a new person.</p>}
+        {q.trim() && !exact && list.length === 0 && (
+          <button type="button" disabled={busy} onClick={async () => { await onAddNew(q.trim()); setOpen(false); }}
+            className="w-full border-t border-neutral-100 px-3 py-2 text-left text-sm font-semibold text-teal-800 hover:bg-teal-50">+ Add “{q.trim()}” as a new person</button>
+        )}
+      </div>
+    </div>
   );
 }

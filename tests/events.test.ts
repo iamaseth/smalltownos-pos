@@ -119,6 +119,16 @@ async function main(): Promise<void> {
     const hist = (await api(baseUrl, `${P}/talent/${sok.id}/history`, { headers: O })).data.events;
     assertEqualOrThrow(hist.length, 2, 'talent history lists their events');
 
+    console.log('\n─── add a person from the event box, results by performer ───');
+    const added = (await post('/talent', { name: 'Dara Band', colour: 'blue', active: true, kind: 'Live music' })).data;
+    const dara = added.page.talent.find((x: any) => x.name === 'Dara Band');
+    assertOrThrow(!!dara && added.result?.id === dara.id, 'a new person comes back with their id, so the event box can pick them straight away');
+    const { promotionsReport } = require('../main/services/promotions-report');
+    const rep = promotionsReport({ from: '2026-12-14', to: '2026-12-20' });
+    const sokRow = rep.events.rows.find((e: any) => (e.talent || []).includes('Mr Sok'));
+    assertOrThrow(!!sokRow, 'report rows name the performer or teacher');
+    assertOrThrow(rep.events.byTalent.some((g: any) => g.name === 'Mr Sok' && g.count >= 1), 'report groups results by performer or teacher');
+
     console.log('\n✅ Events checks passed');
   } finally {
     server.close();

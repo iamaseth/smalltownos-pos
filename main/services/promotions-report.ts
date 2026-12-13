@@ -264,10 +264,14 @@ export function promotionsReport(input: { from: unknown; to: unknown }, db: Db =
 /** Sales while each event was on, compared with the average of the 4 same weekdays before at the same hours. */
 function eventResults(db: Db, from: string, to: string, clock: (u: string) => Clock, tz: string) {
   const hasEvents = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'events'").get();
-  if (!hasEvents) return { available: false, rows: [], byType: [] };
+  if (!hasEvents) return { available: false, rows: [], byType: [], byTalent: [] };
   const rows = db.prepare(`SELECT e.id, e.event_date, e.starts_at, e.ends_at, e.status, t.name AS type
     FROM events e LEFT JOIN event_types t ON t.id = e.type_id WHERE e.event_date >= ? AND e.event_date <= ? ORDER BY e.event_date DESC, e.starts_at DESC`).all(from, to) as { id: string; event_date: string; starts_at: string; ends_at: string | null; status: string; type: string | null }[];
   const fees = db.prepare('SELECT COALESCE(SUM(fee_cents), 0) AS c FROM event_lineup WHERE event_id = ?');
+  const hasTalent = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'event_talent'").get();
+  const lineup = db.prepare(hasTalent
+    ? 'SELECT t.name FROM event_lineup l JOIN event_talent t ON t.id = l.talent_id WHERE l.event_id = ? ORDER BY l.rowid'
+    : 'SELECT NULL AS name WHERE 0');
   const toUtc = (date: string, hm: string) => {
     // the UTC instant of a local wall-clock time on a date
     const [startUtc] = dayBoundsInTimezone(date, tz, hm);
@@ -292,10 +296,17 @@ function eventResults(db: Db, from: string, to: string, clock: (u: string) => Cl
     const feeD = Number((fees.get(e.id) as { c: number }).c) / 100;
     const freeV = Number((freeBetween.get(a, b) as { v: number }).v);
     const result = e.status === 'cancelled' ? 0 : Number(during.s) - normalAvg - feeD - freeV;
-    return { id: e.id, type: e.type ?? 'Event', date: e.event_date, start: e.starts_at, end, status: e.status, bills: Number(during.n), sales: r2(Number(during.s)), normal: r2(normalAvg), normalWeeks: n, fees: r2(feeD), freeItems: r2(freeV), result: r2(result) };
+    const talent = (lineup.all(e.id) as { name: string | null }[]).map((x) => x.name).filter((x): x is string => !!x);
+    return { id: e.id, type: e.type ?? 'Event', talent, date: e.event_date, start: e.starts_at, end, status: e.status, bills: Number(during.n), sales: r2(Number(during.s)), normal: r2(normalAvg), normalWeeks: n, fees: r2(feeD), freeItems: r2(freeV), result: r2(result) };
   });
   const byType = new Map<string, Group>();
-  for (const r of out) if (r.status !== 'cancelled') bump(byType, r.type, 1, r.result);
+  // By performer or teacher: each person gets the whole result of the events they were on.
+  const byTalent = new Map<string, Group>();
+  for (const r of out) {
+    if (r.status === 'cancelled') continue;
+    bump(byType, r.type, 1, r.result);
+    for (const name of r.talent.length ? r.talent : ['(no one on the line-up)']) bump(byTalent, name, 1, r.result);
+  }
   void clock;
-  return { available: true, rows: out, byType: sorted(byType) };
+  return { available: true, rows: out, byType: sorted(byType), byTalent: sorted(byTalent) };
 }

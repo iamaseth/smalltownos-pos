@@ -229,7 +229,7 @@ export function addSuggestedTypes(names: unknown): number {
 }
 
 /* ── talent ── */
-export function saveTalent(b: Record<string, unknown>): void {
+export function saveTalent(b: Record<string, unknown>): { id: string } {
   const d = db();
   const name = text(b.name, 60, 'Name', true) as string;
   const kind = text(b.kind, 40, 'Kind') ?? '';
@@ -245,10 +245,12 @@ export function saveTalent(b: Record<string, unknown>): void {
     const r = d.prepare(`UPDATE event_talent SET name = ?, kind = ?, colour = ?, usual_fee_cents = ?, fee_note = ?, free_food_note = ?, contact = ?, note = ?, active = ?, updated_at = ? WHERE id = ?`)
       .run(name, kind, c, fee, feeNote, food, contact, note, active, t, String(b.id));
     if (r.changes === 0) throw new EventsError(404, 'not_found', 'That person is gone.');
-    return;
+    return { id: String(b.id) };
   }
+  const id = randomUUID();
   d.prepare(`INSERT INTO event_talent (id, name, kind, colour, usual_fee_cents, fee_note, free_food_note, contact, note, active, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(randomUUID(), name, kind, c, fee, feeNote, food, contact, note, active, t, t);
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, name, kind, c, fee, feeNote, food, contact, note, active, t, t);
+  return { id };
 }
 export function talentHistory(id: unknown) {
   const d = db();
