@@ -21,7 +21,7 @@ interface Report {
   coupons: { code: string; name: string | null; active: boolean | null; uses: number; given: number; billTotals: number }[];
   freeItems: { count: number; amount: number; rows: { date: string; time: string; table: string; item: string; quantity: number; menuPrice: number; reason: string; approvedBy: string }[]; byReason: Group[]; byPerson: Group[]; byWeekday: Group[]; dayNight: Group[]; byItem: Group[] };
   removed: { count: number; amount: number; rows: { date: string; time: string; table: string; item: string; quantity: number; price: number; by: string; approvedBy: string | null; reason: string; minutesAfter: number }[]; byReason: Group[]; byPerson: Group[]; byWeekday: Group[]; afterOrdering: Group[] };
-  events: { available: boolean; rows: { id: string; type: string; date: string; start: string; end: string; status: string; bills: number; sales: number; normal: number; normalWeeks: number; fees: number; freeItems: number; result: number }[]; byType: Group[] };
+  events: { available: boolean; rows: { id: string; type: string; date: string; start: string; end: string; status: string; bills: number; sales: number; normal: number; normalWeeks: number; fees: number; freeItems: number; result: number; talent?: string[] }[]; byType: Group[]; byTalent?: Group[] };
 }
 
 const usd = (n: number) => `${n < 0 ? '−' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -111,6 +111,7 @@ export function PromotionsView() {
   const [discView, setDisc] = useState<'each' | 'weekday' | 'hour' | 'person' | 'reason'>('each');
   const [freeView, setFree] = useState<'each' | 'reason' | 'person' | 'weekday' | 'daynight' | 'item'>('each');
   const [remView, setRem] = useState<'each' | 'reason' | 'person' | 'after' | 'weekday'>('each');
+  const [evView, setEv] = useState<'type' | 'talent'>('type');
 
   useEffect(() => {
     let live = true;
@@ -220,8 +221,10 @@ export function PromotionsView() {
         {!data.events.available || data.events.rows.length === 0 ? <p className="text-sm text-neutral-600">No events in this period. Events put on Office → Events show here.</p> : (
           <>
             <Rows rows={data.events.rows} limit={30} head={['Event', 'When', 'Bills', 'Sales during it', 'Normal for that time', 'Talent fees', 'Free items', 'Result']}
-              cells={(e) => [e.status === 'cancelled' ? `${e.type} (cancelled)` : e.type, `${dayName(e.date)} ${e.start}–${e.end}`, e.bills, usd(e.sales), e.normalWeeks ? usd(e.normal) : 'no earlier weeks', usd(e.fees), usd(e.freeItems), usd(e.result)]} />
-            <GroupTable rows={data.events.byType} first="Event type" count="Events" />
+              cells={(e) => [`${e.status === 'cancelled' ? `${e.type} (cancelled)` : e.type}${e.talent?.length ? ` · ${e.talent.join(', ')}` : ''}`, `${dayName(e.date)} ${e.start}–${e.end}`, e.bills, usd(e.sales), e.normalWeeks ? usd(e.normal) : 'no earlier weeks', usd(e.fees), usd(e.freeItems), usd(e.result)]} />
+            <Chips value={evView} onChange={setEv} options={[['type', 'By event type'], ['talent', 'By performer or teacher']]} />
+            {evView === 'type' && <GroupTable rows={data.events.byType} first="Event type" count="Events" />}
+            {evView === 'talent' && <GroupTable rows={data.events.byTalent ?? []} first="Performer or teacher" count="Events" />}
           </>
         )}
       </Section>

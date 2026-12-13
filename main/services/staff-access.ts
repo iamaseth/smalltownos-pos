@@ -36,7 +36,7 @@ interface AppDef { key: AppKey; name: string; available: boolean; note?: string;
 export const APPS: AppDef[] = [
   { key: 'purchasing', name: 'Purchasing', available: true, path: '/purchasing', tokenKey: 'backstreet.buyPhone', on: ['purchasing.order'], any: ['purchasing.order', 'purchasing.receive', 'purchasing.vendors.manage'] },
   { key: 'payables', name: 'Payables', available: true, path: '/payables-app', tokenKey: 'backstreet.payPhone', on: ['payables.manage'], any: ['payables.manage'] },
-  { key: 'events', name: 'Events', available: false, note: 'Comes when Events is built' },
+  { key: 'events', name: 'Events', available: false, note: 'After the event coordinator questions' },
   { key: 'staffpay', name: 'Staff pay', available: false, note: 'No phone app yet' },
   { key: 'phone', name: 'POS on phone', available: false, note: 'Uses the shop phone card on the shop Wi-Fi' },
 ];
