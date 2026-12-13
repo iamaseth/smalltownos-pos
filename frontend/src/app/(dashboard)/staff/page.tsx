@@ -16,6 +16,7 @@ import { ROLE_ACCESS, ROLE_KEYS, OPERATIONAL_ROLES, hasRole } from '@shared/role
 import { ROLE_LABEL_KEYS } from '@/lib/i18n-enums';
 import { tenantCan } from '@/lib/permissions';
 import { SalariesCard, StaffPayCard } from '@/components/staff/StaffPay';
+import { StaffPayOwed } from '@/components/staff/StaffPayOwed';
 
 const VALID_ROLES = ROLE_KEYS;
 
@@ -271,6 +272,7 @@ export default function StaffPage() {
       {staff.length === 0 && <p className="text-center text-muted-foreground py-12">{t('empty')}</p>}
 
       {canPay && <SalariesCard />}
+      {canPay && <div className="rounded-2xl bg-neutral-50 p-3"><h2 className="mb-2 text-lg font-bold">Staff pay: still owed</h2><StaffPayOwed /></div>}
       {canPay && <StaffPayCard />}
 
       {canManagePermissions && <PermissionMatrix staff={staff} />}

@@ -85,6 +85,10 @@ function ensureTables(db: Db): void {
       UNIQUE(user_id, month)
     );
   `);
+  // Part payments of wages owed for a month (for_month) and the month wages are counted from.
+  const cols = (table: string) => new Set((db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
+  if (!cols('staff_advances').has('for_month')) db.exec('ALTER TABLE staff_advances ADD COLUMN for_month TEXT');
+  if (!cols('staff_pay').has('tracked_from')) db.exec('ALTER TABLE staff_pay ADD COLUMN tracked_from TEXT');
   ready.add(db);
 }
 
@@ -116,6 +120,8 @@ export interface Advance {
   note: string | null;
   givenBy: string | null;
   takenOffMonth: string | null;
+  /** Set when this is part of the wages owed for that month (not an advance). */
+  forMonth: string | null;
 }
 
 function text(value: unknown, max: number): string | null {
@@ -213,6 +219,13 @@ export function savePay(userId: string, input: Record<string, unknown>, actor: A
     id: input.papers && (input.papers as Record<string, unknown>).id ? 1 : 0,
     paperPermit: input.isForeign && input.papers && (input.papers as Record<string, unknown>).permit ? 1 : 0,
   };
+  // Wages are counted as owed from the month before the salary is first entered (that month is
+  // usually being paid now), unless older payments exist.
+  const before = db.prepare('SELECT salary_cents, tracked_from FROM staff_pay WHERE user_id = ?').get(userId) as { salary_cents: number; tracked_from: string | null } | undefined;
+  if (values.salary > 0 && !before?.tracked_from) {
+    const today = localDateInTimezone(new Date(), tenantTimezone()).slice(0, 7);
+    db.prepare('INSERT INTO staff_pay (user_id, tracked_from) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET tracked_from = excluded.tracked_from').run(userId, prevMonth(today));
+  }
   db.prepare(`
     INSERT INTO staff_pay (user_id, salary_cents, pay_day, phone, telegram, qr_label, is_foreign, permit_expires, paper_contract, paper_id, paper_permit, updated_at, updated_by_name)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -254,6 +267,7 @@ function toAdvance(r: Record<string, unknown>): Advance {
     id: Number(r.id), userId: String(r.user_id), amountCents: Number(r.amount_cents), givenOn: String(r.given_on),
     source: r.source as AdvanceSource, note: (r.note as string) ?? null, givenBy: (r.given_by_name as string) ?? null,
     takenOffMonth: (r.taken_off_month as string) ?? null,
+    forMonth: (r.for_month as string) ?? null,
   };
 }
 
@@ -262,7 +276,7 @@ export function listAdvances(userId: string, db: Db = getDatabase()): Advance[] 
   return (db.prepare('SELECT * FROM staff_advances WHERE user_id = ? AND removed_at IS NULL ORDER BY given_on DESC, id DESC LIMIT 50').all(userId) as Record<string, unknown>[]).map(toAdvance);
 }
 
-export function giveAdvance(input: { userId: unknown; amount: unknown; source: unknown; note?: unknown; on?: unknown }, actor: Actor, db: Db = getDatabase()): Advance {
+export function giveAdvance(input: { userId: unknown; amount: unknown; source: unknown; note?: unknown; on?: unknown; forMonth?: string | null }, actor: Actor, db: Db = getDatabase()): Advance {
   ensureTables(db);
   const userId = String(input.userId ?? '');
   const person = staffRow(db, userId);
@@ -279,12 +293,13 @@ export function giveAdvance(input: { userId: unknown; amount: unknown; source: u
       const session = getOpenSession(db);
       if (!session) throw new StaffPayError(409, 'no_shift', 'No shift is open, so nothing can come from the drawer. Choose ABA, ACLEDA or cash.');
       if (!actor.id) throw new StaffPayError(401, 'no_user', 'Sign in again.');
-      movementId = recordTillPayOut(db, { sessionId: session.id, usdCents: amount, khrRiel: 0, reason: `Staff advance · ${person.name}`.slice(0, 120), mediaId: null, userId: actor.id });
+      const what = input.forMonth ? `Staff wages ${input.forMonth}` : 'Staff advance';
+      movementId = recordTillPayOut(db, { sessionId: session.id, usdCents: amount, khrRiel: 0, reason: `${what} · ${person.name}`.slice(0, 120), mediaId: null, userId: actor.id });
     }
     const id = Number(db.prepare(`
-      INSERT INTO staff_advances (user_id, amount_cents, given_on, source, note, given_by, given_by_name, drawer_movement_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(userId, amount, on, source, note, actor.id, actor.name, movementId, now()).lastInsertRowid);
+      INSERT INTO staff_advances (user_id, amount_cents, given_on, source, note, given_by, given_by_name, drawer_movement_id, created_at, for_month)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(userId, amount, on, source, note, actor.id, actor.name, movementId, now(), input.forMonth ?? null).lastInsertRowid);
     return toAdvance(db.prepare('SELECT * FROM staff_advances WHERE id = ?').get(id) as Record<string, unknown>);
   });
 }
@@ -321,6 +336,25 @@ export interface SalaryMonth {
   totals: { salaryCents: number; advancesCents: number; toPayCents: number; paidCents: number; leftCents: number };
 }
 
+export function prevMonth(month: string): string {
+  const [y, m] = month.split('-').map(Number);
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+}
+export function nextMonth(month: string): string {
+  const [y, m] = month.split('-').map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+}
+
+/** Taken off this month's salary: parts paid for this month, and advances given up to the end of it
+ *  (an advance in December is taken off the December salary, never off November's). */
+function countedFor(db: Db, userId: string, month: string): { id: number; amount_cents: number; for_month: string | null }[] {
+  return db.prepare(`
+    SELECT id, amount_cents, for_month FROM staff_advances
+    WHERE user_id = ? AND removed_at IS NULL AND taken_off_month IS NULL
+      AND (for_month = ? OR (for_month IS NULL AND substr(given_on, 1, 7) <= ?))
+  `).all(userId, month, month) as { id: number; amount_cents: number; for_month: string | null }[];
+}
+
 function nextMonthDay(month: string, day: number): string {
   const [y, m] = month.split('-').map(Number);
   const ny = m === 12 ? y + 1 : y;
@@ -346,7 +380,7 @@ export function salaryMonth(month: string, db: Db = getDatabase()): SalaryMonth 
       continue;
     }
     if (p.salaryCents <= 0) continue;
-    const adv = p.openAdvancesCents;
+    const adv = countedFor(db, p.userId, month).reduce((a, r) => a + Number(r.amount_cents), 0);
     lines.push({
       userId: p.userId, name: p.name, salaryCents: p.salaryCents, advancesCents: adv, toPayCents: Math.max(0, p.salaryCents - adv),
       hasQr: p.hasQr, qrLabel: p.qrLabel, owesCents: Math.max(0, adv - p.salaryCents), permitExpires: p.permitExpires, paid: null,
@@ -389,7 +423,7 @@ export function paySalary(input: { userId: unknown; month: unknown; via: unknown
     }
     const pay = getPay(userId, db);
     if (pay.salaryCents <= 0) throw new StaffPayError(400, 'no_salary', 'Add the salary first.');
-    const advances = db.prepare('SELECT id, amount_cents FROM staff_advances WHERE user_id = ? AND removed_at IS NULL AND taken_off_month IS NULL').all(userId) as { id: number; amount_cents: number }[];
+    const advances = countedFor(db, userId, month);
     const adv = advances.reduce((a, r) => a + Number(r.amount_cents), 0);
     if (adv > pay.salaryCents) throw new StaffPayError(409, 'advance_too_big', `Advances are $${((adv - pay.salaryCents) / 100).toFixed(2)} more than the salary. Talk to the person first.`);
     db.prepare(`
@@ -420,4 +454,125 @@ export function salaryProof(userId: string, month: string, db: Db = getDatabase(
   const row = db.prepare('SELECT proof_photo FROM staff_salary_payments WHERE user_id = ? AND month = ?').get(userId, month) as { proof_photo: string | null } | undefined;
   if (!row?.proof_photo) throw new StaffPayError(404, 'no_picture', 'No screenshot.');
   return decode(row.proof_photo);
+}
+
+
+/* ── Staff pay mini app (Ly / Thida): what is still owed to each person, paying wages in parts,
+ * and advances. No limit on advances: Ly or Thida decide. ── */
+
+export interface OwedMonth { month: string; dueOn: string; daysLate: number; salaryCents: number; paidCents: number; advancesCents: number; owedCents: number }
+export interface OwedPerson {
+  userId: string; name: string; salaryCents: number; payDay: number;
+  months: OwedMonth[]; owedCents: number; oldestDaysLate: number;
+  /** Advances given this month (taken off this month's salary when it is due). */
+  advancesThisMonthCents: number;
+  /** Paid in full for the last month that is due. */
+  upToDate: boolean;
+}
+export interface OwedPage { today: string; month: string; totalOwedCents: number; people: OwedPerson[] }
+
+function daysBetween(a: string, b: string): number {
+  return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
+}
+
+function settled(db: Db, userId: string, month: string): boolean {
+  return Boolean(db.prepare('SELECT 1 FROM staff_salary_payments WHERE user_id = ? AND month = ?').get(userId, month));
+}
+
+function owedMonth(db: Db, p: StaffPay, month: string, today: string): OwedMonth {
+  const rows = countedFor(db, p.userId, month);
+  const paid = rows.filter((r) => r.for_month === month).reduce((a, r) => a + Number(r.amount_cents), 0);
+  const adv = rows.filter((r) => r.for_month !== month).reduce((a, r) => a + Number(r.amount_cents), 0);
+  const dueOn = nextMonthDay(month, p.payDay);
+  return { month, dueOn, daysLate: Math.max(0, daysBetween(dueOn, today)), salaryCents: p.salaryCents, paidCents: paid, advancesCents: adv, owedCents: p.salaryCents - paid - adv };
+}
+
+/** Months whose wages are due (worked months before this one), from when wages are tracked. */
+function dueMonths(db: Db, userId: string, current: string): string[] {
+  const row = db.prepare('SELECT tracked_from FROM staff_pay WHERE user_id = ?').get(userId) as { tracked_from: string | null } | undefined;
+  const firstPart = db.prepare('SELECT MIN(for_month) AS m FROM staff_advances WHERE user_id = ? AND for_month IS NOT NULL AND removed_at IS NULL').get(userId) as { m: string | null };
+  let from = [row?.tracked_from, firstPart.m].filter((x): x is string => !!x && MONTH.test(x)).sort()[0] ?? prevMonth(current);
+  const out: string[] = [];
+  for (let i = 0; from < current && i < 24; i++) { out.push(from); from = nextMonth(from); }
+  return out;
+}
+
+export function owedPage(today: string = localDateInTimezone(new Date(), tenantTimezone()), db: Db = getDatabase()): OwedPage {
+  ensureTables(db);
+  const current = today.slice(0, 7);
+  const people: OwedPerson[] = [];
+  for (const p of listPay(db)) {
+    if (p.salaryCents <= 0) continue;
+    const months = dueMonths(db, p.userId, current).filter((m) => !settled(db, p.userId, m)).map((m) => owedMonth(db, p, m, today));
+    const owed = months.reduce((a, m) => a + Math.max(0, m.owedCents), 0);
+    const advThis = (db.prepare(`SELECT COALESCE(SUM(amount_cents), 0) AS c FROM staff_advances WHERE user_id = ? AND removed_at IS NULL AND taken_off_month IS NULL AND for_month IS NULL AND substr(given_on, 1, 7) = ?`).get(p.userId, current) as { c: number }).c;
+    people.push({
+      userId: p.userId, name: p.name, salaryCents: p.salaryCents, payDay: p.payDay, months: months.filter((m) => m.owedCents !== 0),
+      owedCents: owed, oldestDaysLate: months.filter((m) => m.owedCents > 0).reduce((a, m) => Math.max(a, m.daysLate), 0),
+      advancesThisMonthCents: Number(advThis), upToDate: months.every((m) => m.owedCents <= 0),
+    });
+  }
+  people.sort((a, b) => b.oldestDaysLate - a.oldestDaysLate || b.owedCents - a.owedCents || a.name.localeCompare(b.name));
+  return { today, month: current, totalOwedCents: people.reduce((a, p) => a + p.owedCents, 0), people };
+}
+
+/** Pay someone: part of the wages owed for a month, or an advance. From the drawer it is also a
+ *  pay-out of the open shift. When a month's wages are fully paid, that month is marked paid. */
+export function payStaff(input: { userId: unknown; amount: unknown; source: unknown; kind: unknown; month?: unknown; note?: unknown }, actor: Actor, db: Db = getDatabase(), today: string = localDateInTimezone(new Date(), tenantTimezone())): { paid: Advance; page: OwedPage } {
+  ensureTables(db);
+  const userId = String(input.userId ?? '');
+  staffRow(db, userId);
+  const kind = String(input.kind ?? '');
+  if (kind !== 'wages' && kind !== 'advance') throw new StaffPayError(400, 'bad_kind', 'Wages owed or advance?');
+  if (kind === 'advance') {
+    const paid = giveAdvance({ userId, amount: input.amount, source: input.source, note: input.note, on: today }, actor, db);
+    return { paid, page: owedPage(today, db) };
+  }
+  const p = getPay(userId, db);
+  if (p.salaryCents <= 0) throw new StaffPayError(400, 'no_salary', 'The owner has to add this person\'s salary first.');
+  const due = dueMonths(db, userId, today.slice(0, 7)).filter((m) => !settled(db, userId, m)).map((m) => owedMonth(db, p, m, today)).filter((m) => m.owedCents > 0);
+  const month = input.month ? String(input.month) : due[0]?.month;
+  const target = due.find((m) => m.month === month);
+  if (!month || !target) throw new StaffPayError(409, 'nothing_owed', 'Nothing is owed for that month. Give an advance instead.');
+  const amount = cents(input.amount, 'Amount');
+  if (amount > target.owedCents) {
+    throw new StaffPayError(409, 'more_than_owed', `Only $${(target.owedCents / 100).toFixed(2)} is owed for ${monthName(month)}. Pay that, and give the rest as an advance.`);
+  }
+  const paid = withTxn(() => {
+    const made = giveAdvance({ userId, amount: input.amount, source: input.source, note: input.note, forMonth: month, on: today }, actor, db);
+    if (amount === target.owedCents) {
+      const rows = countedFor(db, userId, month);
+      const parts = rows.filter((r) => r.for_month === month).reduce((a, r) => a + Number(r.amount_cents), 0);
+      const adv = rows.filter((r) => r.for_month !== month).reduce((a, r) => a + Number(r.amount_cents), 0);
+      db.prepare(`
+        INSERT INTO staff_salary_payments (user_id, month, salary_cents, advances_cents, paid_cents, paid_via, proof_photo, paid_at, paid_by, paid_by_name)
+        VALUES (?, ?, ?, ?, ?, 'parts', NULL, ?, ?, ?)
+      `).run(userId, month, p.salaryCents, adv, parts, now(), actor.id, actor.name);
+      const mark = db.prepare('UPDATE staff_advances SET taken_off_month = ? WHERE id = ?');
+      for (const r of rows) mark.run(month, r.id);
+    }
+    return made;
+  });
+  return { paid, page: owedPage(today, db) };
+}
+
+export function monthName(month: string): string {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+/** One person's payments, newest first: wages parts, advances and months marked paid. */
+export interface PayHistoryItem { on: string; kind: 'wages' | 'advance' | 'month_paid'; month: string | null; amountCents: number; source: string; by: string | null; note: string | null }
+export function payHistory(userId: string, db: Db = getDatabase()): { name: string; items: PayHistoryItem[] } {
+  ensureTables(db);
+  const person = staffRow(db, userId);
+  const items: PayHistoryItem[] = (db.prepare('SELECT * FROM staff_advances WHERE user_id = ? AND removed_at IS NULL ORDER BY given_on DESC, id DESC LIMIT 60').all(userId) as Record<string, unknown>[]).map((r) => ({
+    on: String(r.given_on), kind: r.for_month ? 'wages' : 'advance', month: (r.for_month as string) ?? (r.taken_off_month as string) ?? null,
+    amountCents: Number(r.amount_cents), source: String(r.source), by: (r.given_by_name as string) ?? null, note: (r.note as string) ?? null,
+  }));
+  for (const s of db.prepare("SELECT * FROM staff_salary_payments WHERE user_id = ? ORDER BY month DESC LIMIT 12").all(userId) as Record<string, unknown>[]) {
+    items.push({ on: String(s.paid_at).slice(0, 10), kind: 'month_paid', month: String(s.month), amountCents: Number(s.paid_cents), source: String(s.paid_via), by: (s.paid_by_name as string) ?? null, note: null });
+  }
+  items.sort((a, b) => b.on.localeCompare(a.on));
+  return { name: person.name, items };
 }

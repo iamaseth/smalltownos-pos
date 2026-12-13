@@ -116,6 +116,57 @@ async function main() {
   const cash = await request(app).post('/api/staff-pay/salaries/paid').set('Authorization', owner).send({ userId: 'u-ly', month: '2026-12', via: 'cash' });
   assert(cash.status === 200 && cash.body.lines.find((l: any) => l.userId === 'u-ly').paid.via === 'cash', 'paid in cash');
 
+  console.log('\nStaff pay mini app: wages owed, paid in parts, advances');
+  const svc = require('../main/services/staff-pay');
+  const { payablesPhoneProblem, enrollForPerson } = require('../main/services/payables-phone');
+  add('u-hai', 'hai', 'server');
+  if (!db.prepare("SELECT 1 FROM cash_sessions WHERE status = 'open'").get()) db.prepare(`INSERT INTO cash_sessions (opened_by, opened_by_name, opened_at, status) VALUES ('u-owner', 'Owner', datetime('now'), 'open')`).run();
+  await request(app).put('/api/staff-pay/people/u-hai').set('Authorization', owner).send({ salary: 200, payDay: 1 });
+  db.prepare("UPDATE staff_pay SET tracked_from = '2026-11' WHERE user_id = 'u-hai'").run();
+  const TODAY = '2026-12-13';
+  const lyActor = { id: 'u-ly', name: 'ly' };
+  let o = svc.owedPage(TODAY).people.find((p: any) => p.userId === 'u-hai');
+  assert(o.owedCents === 20000 && o.months[0].month === '2026-11' && o.months[0].daysLate === 12, 'November wages $200 owed, 12 days late (due 1 Dec)');
+  svc.payStaff({ userId: 'u-hai', amount: 20, source: 'aba', kind: 'advance' }, lyActor, db, '2026-12-05');
+  const r1 = svc.payStaff({ userId: 'u-hai', amount: 60, source: 'drawer', kind: 'wages', month: '2026-11' }, lyActor, db, TODAY);
+  o = r1.page.people.find((p: any) => p.userId === 'u-hai');
+  assert(o.months[0].paidCents === 6000 && o.owedCents === 14000, 'paid $60 of November: $140 still owed');
+  assert(o.advancesThisMonthCents === 2000, 'the December advance is shown for December, not taken off November');
+  const wageMv = db.prepare("SELECT reason, amount_cents FROM cash_drawer_movements WHERE reason LIKE 'Staff wages%' ORDER BY id DESC LIMIT 1").get() as any;
+  assert(wageMv?.reason === 'Staff wages 2026-11 · hai' && wageMv.amount_cents === 6000, 'from the drawer it is a pay-out of the open shift');
+  let tooMuch: any = null; try { svc.payStaff({ userId: 'u-hai', amount: 200, source: 'aba', kind: 'wages', month: '2026-11' }, lyActor, db, TODAY); } catch (e) { tooMuch = e; }
+  assert(tooMuch?.code === 'more_than_owed', 'cannot pay more than is owed for the month (the rest is an advance)');
+  const r2 = svc.payStaff({ userId: 'u-hai', amount: 140, source: 'acleda', kind: 'wages', month: '2026-11' }, lyActor, db, TODAY);
+  o = r2.page.people.find((p: any) => p.userId === 'u-hai');
+  assert(o.owedCents === 0 && o.upToDate, 'paying the rest: November is paid');
+  const nov = svc.salaryMonth('2026-11').lines.find((l: any) => l.userId === 'u-hai');
+  assert(nov.paid?.via === 'parts' && nov.paid.cents === 20000, 'the November salary list says paid in parts, $200');
+  const decHai = svc.salaryMonth('2026-12').lines.find((l: any) => l.userId === 'u-hai');
+  assert(decHai.advancesCents === 2000 && decHai.toPayCents === 18000, 'December: the $20 advance comes off, $180 to pay');
+  let none: any = null; try { svc.payStaff({ userId: 'u-hai', amount: 5, source: 'aba', kind: 'wages' }, lyActor, db, TODAY); } catch (e) { none = e; }
+  assert(none?.code === 'nothing_owed', 'nothing owed: wages refused, give an advance instead');
+  const hist = (await request(app).get('/api/staff-pay/history/u-hai').set('Authorization', ly)).body.items;
+  assert(hist.filter((h: any) => h.kind === 'wages').length === 2 && hist.some((h: any) => h.kind === 'advance') && hist.some((h: any) => h.kind === 'month_paid'), 'history: two wage parts, the advance, November paid');
+  const viaRoute = await request(app).post('/api/staff-pay/pay').set('Authorization', ly).send({ userId: 'u-hai', amount: 10, source: 'aba', kind: 'advance' });
+  assert(viaRoute.status === 200 && viaRoute.body.page.people.some((p: any) => p.userId === 'u-hai'), 'Ly pays through the app');
+  assert((await request(app).post('/api/staff-pay/pay').set('Authorization', bobo).send({ userId: 'u-hai', amount: 10, source: 'aba', kind: 'advance' })).status === 403, 'a manager without Staff pay cannot');
+  const sneaky = await request(app).post('/api/staff-pay/advances').set('Authorization', owner).send({ userId: 'u-hai', amount: 1, source: 'aba', forMonth: '2026-10' });
+  assert(sneaky.status === 200 && sneaky.body.advance.forMonth === null, 'the old advance button cannot fake a wage part');
+
+  console.log('\nStaff pay on the Payables phone');
+  db.prepare("UPDATE users SET pin_hash = 'x' WHERE id = 'u-ly'").run(); // a phone needs a staff PIN
+  const phone = enrollForPerson('u-ly', 'Ly phone', 'test');
+  void phone;
+  const dev = (JSON.parse((db.prepare("SELECT value FROM settings WHERE key = 'payables_app_devices'").get() as any).value) as any[]).find((d) => d.user_id === 'u-ly');
+  assert(payablesPhoneProblem(dev.id, 'u-ly', 'GET', '/api/staff-pay/owed') === null, 'Ly\'s phone opens Staff pay');
+  assert(payablesPhoneProblem(dev.id, 'u-ly', 'POST', '/api/staff-pay/pay') === null, 'and can pay');
+  assert(payablesPhoneProblem(dev.id, 'u-ly', 'PUT', '/api/staff-pay/people/u-hai')?.statusCode === 403, 'but cannot change a salary from the phone');
+  assert(payablesPhoneProblem(dev.id, 'u-ly', 'GET', '/api/staff-pay/people/u-hai/qr')?.statusCode === 403, 'or see QR pictures');
+  assert(payablesPhoneProblem(dev.id, 'u-ly', 'GET', '/api/payees')?.statusCode === 403, 'Payables bills stay off unless "payables · manage" is on for her');
+  db.prepare("INSERT INTO user_permission_overrides (user_id, permission_id, effect, updated_by) VALUES ('u-ly', 'staff.pay', 'deny', 'u-owner') ON CONFLICT(user_id, permission_id) DO UPDATE SET effect = 'deny'").run();
+  require('../main/services/authorization').clearPermissionCache?.();
+  assert(payablesPhoneProblem(dev.id, 'u-ly', 'GET', '/api/staff-pay/owed')?.statusCode === 403, 'switch Staff pay off: the phone is refused at once');
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed === 0 ? 0 : 1);
 }
