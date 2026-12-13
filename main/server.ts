@@ -2,6 +2,7 @@ import express, { Express, Request, Response, NextFunction } from 'express';
 import { isDepositAppPath } from './routes/deposit-app';
 import { isPurchasingAppPath } from './routes/purchasing-app';
 import { isPayablesAppPath } from './routes/payables-app';
+import { isStaffJoinPath } from './routes/staff-access';
 import { payablesPhoneProblem } from './services/payables-phone';
 import { purchasingPhoneProblem } from './services/purchasing-phone';
 import cors from 'cors';
@@ -87,6 +88,8 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
   if (isPurchasingAppPath(req.method, req.path)) { next(); return; }
   // BackStreet Riverside Payables phones: approve / PIN steps only; the PIN session they give is checked below.
   if (isPayablesAppPath(req.method, req.path)) { next(); return; }
+  // BackStreet Riverside Staff access: a one-time setup code plus that person's own PIN (see staff-access.ts).
+  if (isStaffJoinPath(req.method, req.path)) { next(); return; }
   // BackStreet Register iPad: a device token, not a staff login. routes/mini.ts checks it on every request.
   if (req.path === '/api/mini' || req.path.startsWith('/api/mini/')) { next(); return; }
   // BackStreet: the laptop's daily backup fetch carries its own key (see backup-pull.ts).

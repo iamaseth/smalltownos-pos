@@ -18,6 +18,7 @@ import { payBill } from '../services/purchase-payments';
 import { SalesReportError, salesReport } from '../services/sales-report';
 import { PartnersError, addPartnerLoan, approveMonth, askPartners, partnersPage, removePartnerLoan, setReserve, undoMonth } from '../services/partners';
 import { cashierPerformance } from '../services/office-performance';
+import { ShiftDetailError, shiftDetail } from '../services/cashier-shifts';
 import { PAYER_KINDS, PayerError, accounts, addPayer, listPayers, removePayer, setAccountName } from '../services/office-payers';
 import { DepositError, depositsPage, receiptPhoto, saveDeposit, setDepositsStart, undoDeposit } from '../services/office-deposits';
 
@@ -111,6 +112,15 @@ router.get('/cashiers', (req: Request, res: Response) => {
     const month = typeof req.query.month === 'string' ? req.query.month : today.slice(0, 7);
     res.json(cashierPerformance(month, today));
   } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.get('/cashiers/shift/:id', (req: Request, res: Response) => {
+  try {
+    res.json(shiftDetail(Number(req.params.id), String(req.query.date || '')));
+  } catch (error) {
+    if (error instanceof ShiftDetailError) { res.status(error.statusCode).json({ error: error.message }); return; }
     fail(res, error);
   }
 });
