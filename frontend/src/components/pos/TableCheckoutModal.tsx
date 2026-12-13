@@ -20,7 +20,8 @@ import { ItemActionsPanel, NoteDialog, ChangeItemDialog, MoveItemsDialog, errorT
 import { usePrinterStore } from '@/hooks/usePrinter';
 import { usePosSettingsStore } from '@/store/pos-settings';
 import { showPrintWarningsToast } from '@/lib/printer/warnings-toast';
-import type { Product } from '@/lib/types';
+import type { Product, Addon } from '@/lib/types';
+import AddonModal from '@/components/pos/AddonModal';
 
 interface Props {
   table: Table;
@@ -41,6 +42,7 @@ interface Props {
 
 export default function TableCheckoutModal({
   table,
+  currency,
 
   cartItemCount,
   onClose,
@@ -66,6 +68,8 @@ export default function TableCheckoutModal({
   const [actionItem, setActionItem] = useState<OrderItem | null>(null);
   const [noteItem, setNoteItem] = useState<OrderItem | null>(null);
   const [changeItem, setChangeItem] = useState<OrderItem | null>(null);
+  // Change to an item with choices (a spirit with a mixer…): the choice window opens, then the swap finishes.
+  const [changeChoice, setChangeChoice] = useState<{ item: OrderItem; product: Product; note: string; pin: string } | null>(null);
   const [moveIds, setMoveIds] = useState<number[] | null>(null);
   const { printKot } = usePrinterStore();
   const { kotPrintingEnabled, autoPrintKot } = usePosSettingsStore();
@@ -252,15 +256,23 @@ export default function TableCheckoutModal({
 
   const changeTo = async (item: OrderItem, product: Product, note: string, pin: string) => {
     if (!order) return;
-    const mustChoose = (product.addon_groups || []).filter((g) => g.is_active && (g.is_required || g.min_selection > 0));
-    if (mustChoose.length > 0) {
-      toast.error(`${product.name} needs a choice (${mustChoose.map((g) => g.name).join(', ')}). Add it from the menu, then cancel ${item.product_name}.`);
-      return;
-    }
+    const hasChoices = (product.addon_groups || []).some((g) => g.is_active && (g.addons || []).some((a) => a.is_active !== false));
+    if (hasChoices) { setChangeChoice({ item, product, note, pin }); return; }
+    await finishChange(item, product, note, pin, [], item.quantity);
+  };
+
+  const finishChange = async (item: OrderItem, product: Product, note: string, pin: string, addons: Addon[], quantity: number) => {
+    if (!order) return;
+    const picked = addons.map((a) => a.name).join(', ');
+    const newName = picked ? `${product.name} (${picked})` : product.name;
     let added: OrderItem[] = [];
     try {
       const { data } = await api.post(`/orders/${order.id}/items`, {
-        items: [{ product_id: product.id, quantity: item.quantity, addons: null, special_instructions: note || null }],
+        items: [{
+          product_id: product.id, quantity,
+          addons: addons.length > 0 ? addons.map((a) => ({ id: a.id, name: a.name, price: a.price, quantity: a.quantity || 1 })) : null,
+          special_instructions: note || null,
+        }],
       }, { headers: { 'Idempotency-Key': crypto.randomUUID() } });
       const before = new Set((order.items || []).map((i) => Number(i.id)));
       added = ((data.order as Order).items || []).filter((i) => !before.has(Number(i.id)));
@@ -270,7 +282,7 @@ export default function TableCheckoutModal({
     }
     try {
       await api.patch(`/orders/${order.id}/items/${item.id}/cancel`, {
-        reason: 'changed_order', note: `Changed to ${product.name}`, changing: true, ...(pin && { override_pin: pin }),
+        reason: 'changed_order', note: `Changed to ${newName}`, changing: true, ...(pin && { override_pin: pin }),
       });
     } catch (error) {
       for (const extra of added) {
@@ -283,8 +295,9 @@ export default function TableCheckoutModal({
       { ...item, product_name: `CANCEL: ${item.product_name}`, special_instructions: null },
       ...added.map((n) => ({ ...n, product_name: `NEW: ${n.product_name}` })),
     ]);
-    toast.success(`${item.product_name} changed to ${product.name}`);
+    toast.success(`${item.product_name} changed to ${newName}`);
     setChangeItem(null);
+    setChangeChoice(null);
     await reloadOrder(order.id);
   };
 
@@ -588,6 +601,13 @@ export default function TableCheckoutModal({
     )}
     {noteItem && <NoteDialog item={noteItem} onClose={() => setNoteItem(null)} onSave={(note) => saveNote(noteItem, note)} />}
     {changeItem && <ChangeItemDialog item={changeItem} onClose={() => setChangeItem(null)} onChange={(product, note, pin) => changeTo(changeItem, product, note, pin)} />}
+    {changeChoice && (
+      <div className="relative z-[70]">{/* above the Change box */}
+      <AddonModal mode="edit" product={changeChoice.product} currency={currency} initialQuantity={changeChoice.item.quantity} initialInstructions={changeChoice.note}
+        onClose={() => setChangeChoice(null)}
+        onAdd={(product, quantity, addons, instructions) => { const c = changeChoice; void finishChange(c.item, product, instructions, c.pin, addons, quantity); }} />
+      </div>
+    )}
     {moveIds && (
       <MoveItemsDialog order={order} items={activeItems} currentTableId={table.id} tables={tables} initialIds={moveIds}
         onClose={() => setMoveIds(null)} onMove={(ids, target) => moveItems(ids, target, ids.length === activeItems.length)} />
