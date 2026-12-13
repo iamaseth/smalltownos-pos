@@ -294,6 +294,7 @@ export default function VendorsPage() {
                   <TelegramLink vendor={profile.vendor} button />
                   {profile.vendor.email && <a className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1" href={`mailto:${profile.vendor.email}`}><Mail size={14} /> {profile.vendor.email}</a>}
                   {profile.vendor.address && <span className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1"><MapPin size={14} /> {profile.vendor.address}</span>}
+                  <Link className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 font-semibold" href={`/vendors/price-sheet?vendor=${profile.vendor.id}`}>Price sheet</Link>
                   <Button variant="outline" size="sm" className="ms-auto" onClick={() => setEditing({ id: profile.vendor.id, form: formFrom(profile.vendor), active: Boolean(profile.vendor.is_active), notes: profile.vendor.notes ?? '' })}>
                     <Edit size={14} className="me-1" /> Edit vendor
                   </Button>

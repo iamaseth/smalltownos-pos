@@ -263,7 +263,7 @@ function costPerUnit(item: { box_price: number | null; holds_quantity?: number |
 }
 
 /** supply_vendors keeps one row per vendor: the vendor's cheapest listing for this ingredient. */
-function syncSupplyVendor(db: Db, supplyId: string, vendorId: string): void {
+export function syncSupplyVendor(db: Db, supplyId: string, vendorId: string): void {
   const listings = db.prepare(`
     SELECT * FROM vendor_catalog_items WHERE supply_id = ? AND vendor_id = ? AND is_active = 1
   `).all(supplyId, vendorId) as CatalogItem[];
