@@ -6,6 +6,7 @@ import { SalesReportView } from '@/components/office/SalesReport';
 import { PartnersView } from '@/components/office/Partners';
 import { StaffAccessView } from '@/components/office/StaffAccess';
 import { EventsView } from '@/components/office/Events';
+import { PromotionsView } from '@/components/office/Promotions';
 import { shrinkPhoto } from '@/lib/receipt-photo';
 import { SalariesCard } from '@/components/staff/StaffPay';
 import { WhoWePayCard } from '@/components/payables/WhoWePay';
@@ -189,7 +190,7 @@ const COPY = {
     fromList: 'from Known payers',
     change: 'Change',
   },
-  subs: { sales: 'Sales', pl: 'Profit and loss', phones: 'Deposit app', accounts: 'Accounts', bankrec: 'This month', bank: 'Add bank messages', deposits: 'Deposits', card: 'Card payouts', day: 'Day', week: 'Week', month: 'Month', events: 'Schedule', talent: 'Talent' } as Record<string, string>,
+  subs: { sales: 'Sales', pl: 'Profit and loss', phones: 'Deposit app', accounts: 'Accounts', bankrec: 'This month', bank: 'Add bank messages', deposits: 'Deposits', card: 'Card payouts', day: 'Day', week: 'Week', month: 'Month', events: 'Schedule', talent: 'Talent', promos: 'Promotions and free items' } as Record<string, string>,
   pl: {
     title: 'Profit and loss',
     sales: 'Sales', cost: 'Cost of food and drinks', expenses: 'Running costs', other: 'Other income and costs',
@@ -2097,9 +2098,9 @@ function PhonesView() {
 }
 
 type OfficePageKey = 'bankrec' | 'sales' | 'cashiers' | 'payables' | 'receivables' | 'partners' | 'reports' | 'tax' | 'accounting' | 'computers' | 'events' | 'access';
-type View = 'access' | 'events' | 'talent' | 'partners' | 'sales' | 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec' | 'phones' | 'accounts' | 'computers' | 'cashiers';
+type View = 'access' | 'events' | 'talent' | 'promos' | 'partners' | 'sales' | 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec' | 'phones' | 'accounts' | 'computers' | 'cashiers';
 const PAGES: OfficePageKey[] = ['sales', 'cashiers', 'bankrec', 'payables', 'receivables', 'partners', 'reports', 'tax', 'accounting', 'computers', 'events', 'access'];
-const PAGE_OF: Record<View, OfficePageKey> = { access: 'access', events: 'events', talent: 'events', partners: 'partners', sales: 'reports', cashiers: 'cashiers', computers: 'computers', accounts: 'bankrec', phones: 'bankrec', bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
+const PAGE_OF: Record<View, OfficePageKey> = { access: 'access', events: 'events', talent: 'events', promos: 'reports', partners: 'partners', sales: 'reports', cashiers: 'cashiers', computers: 'computers', accounts: 'bankrec', phones: 'bankrec', bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
 const FIRST_VIEW: Record<OfficePageKey, View> = { access: 'access', events: 'events', partners: 'partners', bankrec: 'bankrec', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'sales', tax: 'tax', accounting: 'books', computers: 'computers', cashiers: 'cashiers' };
 const monthLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
@@ -2120,7 +2121,7 @@ export default function OfficePage() {
   const subs: { id: string; active: boolean; go: () => void }[] =
     page === 'bankrec' ? (['bankrec', 'bank', 'deposits', 'card', 'accounts', 'phones'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
       : page === 'sales' ? (['day', 'week'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
-        : page === 'reports' ? (['sales', 'pl'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
+        : page === 'reports' ? (['sales', 'pl', 'promos'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
         : page === 'events' ? (['events', 'talent'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
         : page === 'accounting' ? (['day', 'month'] as const).map((v) => ({ id: v, active: booksPeriod === v, go: () => setBooksPeriod(v) }))
           : [];
@@ -2306,6 +2307,7 @@ export default function OfficePage() {
       {view === 'partners' && <PartnersView />}
       {view === 'access' && <StaffAccessView />}
       {(view === 'events' || view === 'talent') && <EventsView view={view} />}
+      {view === 'promos' && <PromotionsView />}
       {view === 'pl' && (pl && pl.from.slice(0, 7) === date.slice(0, 7) ? <PlView data={pl} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'receivables' && recv && <ReceivablesView data={recv} />}
       {view === 'phones' && <PhonesView />}

@@ -36,6 +36,20 @@ function Tile({ tone, icon, title, sub, onClick, badge }: { tone: string; icon: 
   );
 }
 
+const DENIED_TEXT = {
+  access: 'មិនមានសិទ្ធិ · You don’t have access to Purchasing. Ask a manager to turn it on for you.',
+  signin: 'សូមចូលម្តងទៀត · Your sign-in has ended. Go back to the POS, type your PIN, then open Purchasing again.',
+  offline: 'មិនអាចភ្ជាប់បាន · Couldn’t reach the till. Check the internet and try again.',
+} as const;
+
+/** 403 = really no permission; 401 = PIN session or sign-in ended; anything else = till not answering. */
+function whyDenied(error: unknown): 'access' | 'signin' | 'offline' {
+  const status = (error as { response?: { status?: number } })?.response?.status;
+  if (status === 403) return 'access';
+  if (status === 401) return 'signin';
+  return 'offline';
+}
+
 /** Owner/manager signed in on the POS, or a phone the owner approved (then just a PIN). */
 export default function PurchasingPage() {
   return <PhoneGate>{(phone) => <PurchasingApp phone={phone} />}</PhoneGate>;
@@ -43,13 +57,14 @@ export default function PurchasingPage() {
 
 function PurchasingApp({ phone }: { phone: PhoneMode | null }) {
   const [me, setMe] = useState<Me | null>(null);
-  const [denied, setDenied] = useState(false);
+  // Why /purchasing/me failed: no permission, sign-in ended, or the till didn't answer.
+  const [denied, setDenied] = useState<null | 'access' | 'signin' | 'offline'>(null);
   const [view, setView] = useState<View>({ name: 'home' });
   const [waiting, setWaiting] = useState<OrderSummary[]>([]);
   const [toCheck, setToCheck] = useState(0);
 
   const loadHome = useCallback(() => {
-    api.get('/purchasing/me').then(({ data }) => setMe(data)).catch(() => setDenied(true));
+    api.get('/purchasing/me').then(({ data }) => { setMe(data); setDenied(null); }).catch((error) => setDenied(whyDenied(error)));
     api.get('/purchasing/orders', { params: { status: 'ordered,confirmed', limit: 30 } })
       .then(({ data }) => setWaiting(data.orders || []))
       .catch(() => setWaiting([]));
@@ -71,7 +86,10 @@ function PurchasingApp({ phone }: { phone: PhoneMode | null }) {
   if (denied) {
     return (
       <Phone title="Purchasing">
-        <Card><p>មិនមានសិទ្ធិ · You don’t have access to Purchasing. Ask a manager to turn it on for you.</p></Card>
+        <Card><p>{DENIED_TEXT[denied]}</p></Card>
+        {denied !== 'access' && (
+          <button type="button" onClick={loadHome} className="block w-full rounded-xl bg-neutral-900 py-3 text-center font-semibold text-white">ព្យាយាមម្តងទៀត · Try again</button>
+        )}
         {phone
           ? <button type="button" onClick={phone.onLock} className="block w-full text-center text-sm underline">ចាក់សោ · Lock</button>
           : <Link href="/dashboard" className="block text-center text-sm underline">ត្រឡប់ទៅ POS · Back to the POS</Link>}

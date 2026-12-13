@@ -270,11 +270,11 @@ export default function TableCheckoutModal({
     }
     try {
       await api.patch(`/orders/${order.id}/items/${item.id}/cancel`, {
-        reason: 'customer_changed_mind', note: `Changed to ${product.name}`, changing: true, ...(pin && { override_pin: pin }),
+        reason: 'changed_order', note: `Changed to ${product.name}`, changing: true, ...(pin && { override_pin: pin }),
       });
     } catch (error) {
       for (const extra of added) {
-        await api.patch(`/orders/${order.id}/items/${extra.id}/cancel`, { reason: 'customer_changed_mind', changing: true }).catch(() => undefined);
+        await api.patch(`/orders/${order.id}/items/${extra.id}/cancel`, { reason: 'changed_order', changing: true }).catch(() => undefined);
       }
       toast.error(errorText(error, 'Could not change the item'));
       return;
