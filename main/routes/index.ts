@@ -39,6 +39,7 @@ import { ownerDeviceRoutes } from './owner-device';
 import { payeeRoutes } from './payees';
 import { paymentChangeRoutes } from './payment-change';
 import { staffPayRoutes } from './staff-pay';
+import { shiftProfitRoutes } from './shift-profit';
 import { appsRoutes } from './apps';
 import { depositRoutes } from './deposits';
 import { depositAppRoutes } from './deposit-app';
@@ -133,6 +134,7 @@ export function registerRoutes(app: Express): void {
   app.use('/api/payees', payeeRoutes);
   app.use('/api/payment-changes', paymentChangeRoutes);
   app.use('/api/staff-pay', staffPayRoutes);
+  app.use('/api/shift-profit', shiftProfitRoutes);
   app.use('/api/apps', appsRoutes);
   app.use('/api/deposits', depositRoutes);
   app.use('/api/deposit-app', depositAppRoutes);

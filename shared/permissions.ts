@@ -114,6 +114,7 @@ export const PERMISSION_DEFINITIONS = [
   { id: 'reports.daily-sales.export', area: 'reports', defaultRoles: OWNER, configurable: true, risk: 'sensitive' },
   { id: 'office.manage', area: 'reports', defaultRoles: OWNER, configurable: false, risk: 'sensitive' },
   { id: 'payables.manage', area: 'reports', defaultRoles: OWNER, configurable: true, risk: 'sensitive' },
+  { id: 'reports.shift', area: 'reports', defaultRoles: OWNER, configurable: true, risk: 'sensitive' },
 
   { id: 'staff.view', area: 'staff', defaultRoles: OWNER_MANAGER, configurable: true, risk: 'sensitive' },
   { id: 'schedule.view', area: 'staff', defaultRoles: ALL_STAFF, configurable: true, risk: 'standard' },
