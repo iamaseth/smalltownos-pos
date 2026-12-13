@@ -3,7 +3,7 @@ import rateLimit from 'express-rate-limit';
 import { getDatabase } from '../db';
 import { requirePermission } from '../services/authorization';
 import {
-  StaffPayError, getPay, giveAdvance, listAdvances, listPay, paySalary, qrPicture, removeAdvance, salaryMonth, salaryProof, savePay, setQr, undoSalary,
+  StaffPayError, getPay, giveAdvance, listAdvances, listPay, owedPage, payHistory, payStaff, paySalary, qrPicture, removeAdvance, salaryMonth, salaryProof, savePay, setQr, undoSalary,
   type Actor,
 } from '../services/staff-pay';
 
@@ -43,8 +43,12 @@ router.put('/people/:id/qr', (req, res) => { try { res.json(setQr(req.params.id,
 router.get('/people/:id/qr', (req, res) => { try { picture(res, qrPicture(req.params.id)); } catch (e) { fail(res, e); } });
 
 router.post('/advances', (req, res) => {
-  try { const a = giveAdvance(req.body ?? {}, actor(req)); res.json({ advance: a, pay: getPay(a.userId), advances: listAdvances(a.userId) }); } catch (e) { fail(res, e); }
+  try { const b = req.body ?? {}; const a = giveAdvance({ userId: b.userId, amount: b.amount, source: b.source, note: b.note, on: b.on }, actor(req)); res.json({ advance: a, pay: getPay(a.userId), advances: listAdvances(a.userId) }); } catch (e) { fail(res, e); }
 });
+// Staff pay mini app (also on the Payables phone): still owed, pay wages in parts or an advance, history.
+router.get('/owed', (_req, res) => { try { res.json(owedPage()); } catch (e) { fail(res, e); } });
+router.post('/pay', (req, res) => { try { const b = req.body ?? {}; res.json(payStaff({ userId: b.userId, amount: b.amount, source: b.source, kind: b.kind, month: b.month, note: b.note }, actor(req))); } catch (e) { fail(res, e); } });
+router.get('/history/:id', (req, res) => { try { res.json(payHistory(req.params.id)); } catch (e) { fail(res, e); } });
 router.post('/advances/:id/remove', (req, res) => { try { removeAdvance(Number(req.params.id), actor(req)); res.json({ ok: true }); } catch (e) { fail(res, e); } });
 
 router.get('/salaries', (req, res) => { try { res.json(salaryMonth(String(req.query.month ?? ''))); } catch (e) { fail(res, e); } });

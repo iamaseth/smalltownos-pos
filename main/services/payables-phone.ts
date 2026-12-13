@@ -18,7 +18,7 @@ import { createRegisterSession, revokeRegisterSession } from './register-session
 
 const DEVICES = 'payables_app_devices';
 const CODES = 'payables_app_codes';
-const PERMISSIONS = ['payables.manage'] as const;
+const PERMISSIONS = ['payables.manage', 'staff.pay'] as const;
 export const CODE_MINUTES = 10;
 const MAX_DEVICES = 30;
 const MAX_CODES = 10;
@@ -236,11 +236,18 @@ export function payablesPhoneProblem(deviceId: unknown, userId: unknown, method:
   if (d.user_id !== userId) return { statusCode: 401, code: 'pay_phone_unknown', message: 'This phone is not approved for you.' };
   if (typeof userId !== 'string' || !allowed(person(userId))) return { statusCode: 403, code: 'pay_not_allowed', message: 'Payables is not turned on for you. Ask the owner.' };
   const p = path.replace(/\/+$/, '');
-  if (!(p === '/api/payees' || p.startsWith('/api/payees/'))) {
-    return { statusCode: 403, code: 'pay_only', message: 'This phone can only be used for Payables.' };
+  if (p === '/api/payees' || p.startsWith('/api/payees/')) {
+    if (!hasPermission(userId, 'payables.manage')) return { statusCode: 403, code: 'pay_not_allowed', message: 'Payables is not turned on for you. Ask the owner.' };
+    return null;
   }
-  void method;
-  return null;
+  // Staff pay on the phone: only what is owed, paying, and history (salaries and QR stay on the till).
+  const staffPay = (method === 'GET' && (p === '/api/staff-pay/owed' || /^\/api\/staff-pay\/history\/[^/]+$/.test(p)))
+    || (method === 'POST' && p === '/api/staff-pay/pay');
+  if (staffPay) {
+    if (!hasPermission(userId, 'staff.pay')) return { statusCode: 403, code: 'pay_not_allowed', message: 'Staff pay is not turned on for you. Ask the owner.' };
+    return null;
+  }
+  return { statusCode: 403, code: 'pay_only', message: 'This phone can only be used for Payables and Staff pay.' };
 }
 
 /* ── Staff access (Office): long one-time codes are kept in services/staff-access.ts. After the code and
@@ -276,6 +283,9 @@ export function removePhonesOf(userId: string, ids?: string[]): number {
 }
 
 /** True when this device token may open the app right now (approved, and the person still allowed). */
-export function deviceCanOpen(token: unknown): boolean {
-  try { phonePeople(token); return true; } catch { return false; }
+export function deviceCanOpen(token: unknown, permission?: 'payables.manage' | 'staff.pay'): boolean {
+  try {
+    const people = phonePeople(token);
+    return !permission || people.people.some((p) => hasPermission(p.id, permission));
+  } catch { return false; }
 }

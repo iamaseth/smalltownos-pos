@@ -12,7 +12,7 @@
  *   payables-phone.ts, server.ts): switching an app off takes effect at once; "Remove phone" removes
  *   it from every app.
  * - Not here: the Office (owner only), the POS phone (shop card + open shift + shop Wi-Fi, on purpose),
- *   Events and Staff pay (no phone app yet). They show as "not available yet".
+ *   Events (no phone app yet) shows as "not available yet". Staff pay uses the Payables phone approval.
  * - Shared logins that are not a person (e.g. a shared void-approval PIN) can be hidden here. Hidden
  *   ones get no setup codes and no phones; they stay on the Staff page so their PIN can still change.
  */
@@ -37,7 +37,7 @@ export const APPS: AppDef[] = [
   { key: 'purchasing', name: 'Purchasing', available: true, path: '/purchasing', tokenKey: 'backstreet.buyPhone', on: ['purchasing.order'], any: ['purchasing.order', 'purchasing.receive', 'purchasing.vendors.manage'] },
   { key: 'payables', name: 'Payables', available: true, path: '/payables-app', tokenKey: 'backstreet.payPhone', on: ['payables.manage'], any: ['payables.manage'] },
   { key: 'events', name: 'Events', available: false, note: 'After the event coordinator questions' },
-  { key: 'staffpay', name: 'Staff pay', available: false, note: 'No phone app yet' },
+  { key: 'staffpay', name: 'Staff pay', available: true, path: '/payables-app?tab=staff', tokenKey: 'backstreet.payPhone', on: ['staff.pay'], any: ['staff.pay'] },
   { key: 'phone', name: 'POS on phone', available: false, note: 'Uses the shop phone card on the shop Wi-Fi' },
 ];
 const AVAILABLE = APPS.filter((a) => a.available);
@@ -294,6 +294,8 @@ export function myApps(rawTokens: unknown): AppKey[] {
   const tokens = (rawTokens && typeof rawTokens === 'object' ? rawTokens : {}) as Record<string, unknown>;
   const out: AppKey[] = [];
   if (typeof tokens.purchasing === 'string' && buy.deviceCanOpen(tokens.purchasing)) out.push('purchasing');
-  if (typeof tokens.payables === 'string' && pay.deviceCanOpen(tokens.payables)) out.push('payables');
+  if (typeof tokens.payables === 'string' && pay.deviceCanOpen(tokens.payables, 'payables.manage')) out.push('payables');
+  // Staff pay rides on the Payables phone (same phone approval, its own switch).
+  if (typeof tokens.payables === 'string' && pay.deviceCanOpen(tokens.payables, 'staff.pay')) out.push('staffpay');
   return out;
 }
