@@ -43,6 +43,7 @@ const PAGE_PERMISSIONS = [
   ['/schedule', 'schedule.view'],
   // BackStreet Riverside: same permission as their menu item, so a typed address doesn't open an empty page.
   ['/payables', 'payables.manage'],
+  ['/shift-report', 'reports.shift'],
   ['/purchase-orders', 'purchasing.order'],
 ] as const;
 
