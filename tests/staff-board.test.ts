@@ -78,6 +78,12 @@ async function main() {
   assert(sb.shiftWarning('stu', '2026-12-14', '17:00') === null, 'from 17:00 is fine');
   assert(sb.shiftWarning('stu', '2026-12-13', '17:00') === 'That is their usual day off.', 'Sunday: usual day off');
 
+  sb.addDayOff({ userId: 'stu', from: '2026-11-03', reason: 'old' }, 'mgr');
+  const realToday = new Date().toISOString().slice(0, 10);
+  if (realToday > '2026-11-03' && realToday < '2027-01-15') {
+    assert(sb.pastDaysOff().some((o: { reason: string }) => o.reason === 'old') && !sb.daysOff().some((o: { reason: string }) => o.reason === 'old'), 'a past day off moves to Past');
+  }
+
   console.log('who may do what');
   const app = express(); app.use(express.json());
   app.use((req: any, _res: any, next: any) => { try { req.user = jwt.verify(String(req.headers.authorization || '').replace('Bearer ', ''), getJWTSecret()); } catch { /* none */ } next(); });

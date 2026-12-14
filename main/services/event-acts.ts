@@ -477,13 +477,19 @@ interface PayRow extends BookingRow { act: string | null; drawer_movement_id: nu
 export function payList() {
   const d = actsDb();
   const v: Venue = 'riverside';
-  const today = localDateInTimezone(new Date(), tenantTimezone());
+  const tz = tenantTimezone();
+  const today = localDateInTimezone(new Date(), tz);
+  // The night we are in now (06:00 to 06:00) and its minute, so an act counts as played once it has started.
+  const night = localDateInTimezone(new Date(Date.now() - NIGHT_STARTS * 60_000), tz);
+  const hm = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
+  const nowM = mins(hm) < NIGHT_STARTS ? mins(hm) + 1440 : mins(hm);
+  const started = (date: string, start: string | null) => date < night || (date === night && !!start && nightSpan(start, null)[0] <= nowM);
   const files = d.prepare("SELECT id, booking_id, mime FROM event_booking_files WHERE kind = 'invoice'").all() as { id: string; booking_id: string; mime: string }[];
   const inv = new Map(files.map((f) => [f.booking_id, { id: f.id, mime: f.mime }]));
   const out = (b: PayRow) => ({
     id: b.id, act: b.act ?? 'Act', date: b.show_date, start: b.starts_at, end: b.ends_at, priceCents: b.price_cents, invoice: inv.get(b.id) ?? null,
     paid: b.paid_at ? { at: b.paid_at, by: b.paid_by_name, how: b.paid_how, howName: PAY_HOW_NAME[b.paid_how as PayHow] ?? b.paid_how, note: b.paid_note, fromDrawer: b.drawer_movement_id != null } : null,
-    done: b.show_date < today || (b.show_date === today),
+    done: started(b.show_date, b.starts_at),
   });
   const toPay = (d.prepare(`SELECT b.*, t.name AS act FROM event_bookings b LEFT JOIN event_talent t ON t.id = b.talent_id
     WHERE b.venue = ? AND b.paid_at IS NULL ORDER BY b.show_date, b.starts_at`).all(v) as PayRow[]).map(out);

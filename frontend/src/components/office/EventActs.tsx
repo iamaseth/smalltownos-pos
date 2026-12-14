@@ -392,7 +392,11 @@ export function ActsView({ view }: { view: 'acts' | 'posters' | 'posts' }) {
 type Mode = 'day' | 'week' | 'month';
 const MODE_NAME: Record<Mode, string> = { day: 'Day', week: 'Week', month: 'Month' };
 const MODE_KEY = 'backstreet.eventsView';
-function readMode(): Mode { try { const m = localStorage.getItem(MODE_KEY); return m === 'day' || m === 'month' ? m : 'week'; } catch { return 'week'; } }
+/** The last view used; the first time, Day on a phone (a week does not fit) and Week on an iPad or computer. */
+function readMode(): Mode {
+  const first: Mode = typeof window !== 'undefined' && window.innerWidth < 640 ? 'day' : 'week';
+  try { const m = localStorage.getItem(MODE_KEY); return m === 'day' || m === 'week' || m === 'month' ? m : first; } catch { return first; }
+}
 function keepMode(m: Mode) { try { localStorage.setItem(MODE_KEY, m); } catch { /* private mode */ } }
 function todayLocal(): string { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 function plusDays(d: string, n: number): string { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
@@ -475,9 +479,7 @@ function TimeGrid({ days, bookings, picked, busy, onDrop, onTapSlot, onOpen, onR
           const laneOf = list.map(({ s }) => { let k = lanes.findIndex((endAt) => endAt <= s[0]); if (k < 0) { k = lanes.length; lanes.push(s[1]); } else lanes[k] = s[1]; return k; });
           const n = Math.max(1, lanes.length);
           return (
-            <div key={d} className="relative border-l border-neutral-200" style={{ height: rows.length * ROW_H }}
-              onPointerMove={(e) => { if (grow) { const steps = Math.round((e.clientY - grow.y0) / ROW_H); setGrow({ ...grow, len: Math.max(30, Math.min(grow.len0 + steps * 30, LAST - grow.start)) }); } }}
-              onPointerUp={() => { if (grow) { const g = grow; setGrow(null); const b = bookings.find((x) => x.id === g.id); if (b && g.len !== g.len0) onResize(b, g.start + g.len); } }}>
+            <div key={d} className="relative border-l border-neutral-200" style={{ height: rows.length * ROW_H }}>
               {rows.map((m) => {
                 const key = `${d}|${m}`;
                 return (
@@ -503,7 +505,12 @@ function TimeGrid({ days, bookings, picked, busy, onDrop, onTapSlot, onOpen, onR
                     {warn && <span className="block truncate">Check times</span>}
                     <span aria-label="Drag to make longer or shorter" role="slider" aria-valuenow={len} tabIndex={-1}
                       onClick={(e) => e.stopPropagation()}
-                      onPointerDown={(e) => { if (busy) return; e.stopPropagation(); e.preventDefault(); setGrow({ id: b.id, y0: e.clientY, len0: s[1] - s[0], len: s[1] - s[0], start: s[0] }); }}
+                      // The handle holds the pointer while resizing, so letting go anywhere (even outside the day) finishes it.
+                      onPointerDown={(e) => { if (busy) return; e.stopPropagation(); e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); setGrow({ id: b.id, y0: e.clientY, len0: s[1] - s[0], len: s[1] - s[0], start: s[0] }); }}
+                      onPointerMove={(e) => { if (grow?.id === b.id) { const steps = Math.round((e.clientY - grow.y0) / ROW_H); setGrow({ ...grow, len: Math.max(30, Math.min(grow.len0 + steps * 30, LAST - grow.start)) }); } }}
+                      onPointerUp={(e) => { if (grow?.id === b.id) { e.currentTarget.releasePointerCapture(e.pointerId); const g = grow; setGrow(null); if (g.len !== g.len0) onResize(b, g.start + g.len); } }}
+                      onPointerCancel={() => setGrow(null)}
+                      onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }} draggable={false}
                       className="absolute inset-x-0 bottom-0 flex h-3 cursor-ns-resize touch-none items-center justify-center">
                       <span className="block h-1 w-7 rounded bg-pink-400" />
                     </span>

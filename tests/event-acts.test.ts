@@ -192,6 +192,11 @@ async function main() {
   assert(acts.payList().toPay.some((b: { id: string }) => b.id === bv), 'a bank payment can be undone');
   assert((db.prepare("SELECT COUNT(*) AS n FROM cash_drawer_movements WHERE reason LIKE 'Talent%'").get() as { n: number }).n === 1, 'only the drawer payment touched the drawer');
 
+  const tomorrow = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+  const fut = acts.saveBooking({ venue: 'riverside', talentId: kazId, date: tomorrow, start: '21:00' }, 'own').id;
+  const pl = acts.payList();
+  assert(pl.toPay.find((b: { id: string }) => b.id === fut).done === false && pl.toPay.find((b: { id: string }) => b.id === np).done === true, 'a coming act is not "played" yet; a past one is');
+
   console.log('who may pay');
   appx.use('/api/talent-pay', talentPayRoutes);
   addUser('ly', 'manager'); addUser('mong', 'server');

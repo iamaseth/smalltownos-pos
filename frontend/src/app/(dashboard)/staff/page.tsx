@@ -229,7 +229,12 @@ export default function StaffPage() {
       )}
       {canManageStaff && tab === 'staff' && (
         <StaffBoard canChangeRole={canManagePrivilegedStaff} onAdd={openAdd} reloadKey={boardKey}
-          onOpen={(id) => { const s = staff.find((x) => x.id === id); if (s) openEdit(s); else toast('Change this person on the Staff schedule (no till login).'); }}
+          onOpen={(id, role) => {
+            const s = staff.find((x) => x.id === id);
+            if (!s) { toast('Change this person on the Staff schedule (no till login).'); return; }
+            openEdit(s);
+            if (role) { setForm((f) => ({ ...f, role })); toast('A manager or owner needs an email and password: add them, then Save.', { duration: 6000 }); }
+          }}
           actions={(id) => {
             const s = staff.find((x) => x.id === id);
             if (!s || (!canManagePrivilegedStaff && hasRole(s.role, ROLE_ACCESS.ownerManager))) return null;

@@ -155,10 +155,11 @@ export function saveSalary(id: unknown, rawCents: unknown, byName: string, db: D
 
 /* ── days off ── */
 export interface DayOff { id: string; userId: string; name: string; from: string; to: string; reason: string | null; by: string | null }
+/** Days off between two dates; with nothing given, from today on. */
 export function daysOff(rawFrom?: unknown, rawTo?: unknown, db: Db = getDatabase()): DayOff[] {
   const d = tables(db);
   const today = localDateInTimezone(new Date(), tenantTimezone());
-  const from = rawFrom && DATE.test(String(rawFrom)) ? String(rawFrom) : addDays(today, -7);
+  const from = rawFrom && DATE.test(String(rawFrom)) ? String(rawFrom) : today;
   const to = rawTo && DATE.test(String(rawTo)) ? String(rawTo) : '9999-12-31';
   return (d.prepare(`SELECT o.*, u.name FROM staff_days_off o JOIN users u ON u.id = o.user_id WHERE o.to_date >= ? AND o.from_date <= ? ORDER BY o.from_date, u.name`).all(from, to) as { id: string; user_id: string; name: string; from_date: string; to_date: string; reason: string | null; created_by_name: string | null }[])
     .map((r) => ({ id: r.id, userId: r.user_id, name: r.name, from: r.from_date, to: r.to_date, reason: r.reason, by: r.created_by_name }));
@@ -178,6 +179,12 @@ export function addDayOff(input: Record<string, unknown>, byName: string, db: Db
 export function removeDayOff(id: unknown, db: Db = getDatabase()): void {
   const r = tables(db).prepare('DELETE FROM staff_days_off WHERE id = ?').run(String(id ?? ''));
   if (r.changes === 0) throw new StaffBoardError(404, 'not_found', 'That day off is gone.');
+}
+
+/** Days off that ended before today, the last three months, newest first. */
+export function pastDaysOff(db: Db = getDatabase()): DayOff[] {
+  const today = localDateInTimezone(new Date(), tenantTimezone());
+  return daysOff(addDays(today, -92), '9999-12-31', db).filter((o) => o.to < today).reverse();
 }
 
 /* ── the schedule: who is off, and who may only work from a time ── */
