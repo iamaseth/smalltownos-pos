@@ -168,15 +168,32 @@ async function main() {
   assert(list.toPay.some((b: { id: string }) => b.id === rv) && list.hows.some((h: { id: string }) => h.id === 'drawer'), 'Riverside: acts to pay, drawer offered');
   assert(!list.toPay.some((b: { id: string }) => b.id === bl), 'Bassac Lane acts are not in Payroll');
   for (const how of ['drawer', 'bank', 'other']) { threw = ''; try { acts.markPaid({ id: bl, how }, me); } catch (e) { threw = (e as { code: string }).code; } assert(threw === 'not_here', `Bassac Lane cannot be paid here (${how})`); }
+  acts.payInvoice({ id: rv, data: PNG }, me);
   threw = ''; try { acts.markPaid({ id: rv, how: 'drawer' }, me); } catch (e) { threw = (e as { code: string }).code; }
   assert(threw === 'no_shift', 'no open shift: nothing from the drawer');
   threw = ''; try { acts.markPaid({ id: np, how: 'bank' }, me); } catch (e) { threw = (e as { code: string }).code; }
   assert(threw === 'no_price', 'no price: cannot be paid');
   db.prepare(`INSERT INTO cash_sessions (opened_by, opened_by_name, opened_at, status) VALUES ('own', 'Owner', datetime('now'), 'open')`).run();
-  const r1 = acts.markPaid({ id: rv, how: 'drawer' }, me);
-  assert(r1.warnings[0]?.startsWith('Paid without an invoice'), 'paid without an invoice: a warning, not a block');
-  const mv = db.prepare("SELECT movement_type, amount_cents, reason FROM cash_drawer_movements ORDER BY id DESC LIMIT 1").get() as { movement_type: string; amount_cents: number; reason: string };
-  assert(mv.movement_type === 'pay_out' && mv.amount_cents === 9000 && mv.reason.startsWith('Talent · DJ Kazatet'), 'drawer: a $90 pay-out on the shift');
+  threw = ''; try { acts.markPaid({ id: bv, how: 'bank' }, me); } catch (e) { threw = (e as { code: string }).code; }
+  assert(threw === 'no_invoice', 'no invoice: cannot be paid (the performer must give one)');
+  const bcrypt = require('bcryptjs');
+  addUser('cash1', 'cashier'); addUser('srv2', 'server');
+  db.prepare('UPDATE users SET pin_hash = ? WHERE id = ?').run(bcrypt.hashSync('2468', 4), 'cash1');
+  db.prepare('UPDATE users SET pin_hash = ? WHERE id = ?').run(bcrypt.hashSync('1357', 4), 'srv2');
+  threw = ''; try { acts.markPaid({ id: rv, how: 'drawer' }, me); } catch (e) { threw = (e as { code: string }).code; }
+  assert(threw === 'no_pin', 'from the drawer: the cashier must type their PIN');
+  threw = ''; try { acts.markPaid({ id: rv, how: 'drawer', cashierPin: '9999' }, me); } catch (e) { threw = (e as { code: string }).code; }
+  assert(threw === 'wrong_pin', 'a wrong PIN is refused');
+  threw = ''; try { acts.markPaid({ id: rv, how: 'drawer', cashierPin: '1357' }, me); } catch (e) { threw = (e as Error).message; }
+  assert(threw.includes('cannot take cash'), "a server's PIN is refused (cannot take cash from the drawer)");
+  acts.markPaid({ id: rv, how: 'drawer', cashierPin: '2468' }, me);
+  const mv = db.prepare("SELECT id, movement_type, amount_cents, reason, created_by FROM cash_drawer_movements ORDER BY id DESC LIMIT 1").get() as { id: number; movement_type: string; amount_cents: number; reason: string; created_by: string };
+  assert(mv.movement_type === 'pay_out' && mv.amount_cents === 9000 && mv.reason.startsWith('Talent · DJ Kazatet') && mv.created_by === 'cash1', 'drawer: a $90 pay-out on the shift, by the cashier');
+  const rc = db.prepare("SELECT r.notes, m.kind FROM purchase_receipts r JOIN media_uploads m ON m.id = r.media_id ORDER BY r.id DESC LIMIT 1").get() as { notes: string; kind: string } | undefined;
+  assert(!!rc && rc.notes === `drawer-movement:${mv.id}` && rc.kind === 'purchase_receipt', "the invoice photo goes with the pay-out (today's spending at closing)");
+  assert(acts.payList().paid.find((b: { id: string }) => b.id === rv).paid.note.includes('cash given by cash1'), 'who handed over the cash is kept');
+  threw = ''; try { acts.saveFile({ bookingId: rv, kind: 'invoice', data: PNG }, 'own'); } catch (e) { threw = (e as { code: string }).code; }
+  assert(threw === 'paid', 'a paid invoice stays (it is with the payment)');
   threw = ''; try { acts.markPaid({ id: rv, how: 'bank' }, me); } catch (e) { threw = (e as { code: string }).code; }
   assert(threw === 'already_paid', 'paid once only');
   threw = ''; try { acts.undoPaid({ id: rv }, me); } catch (e) { threw = (e as { code: string }).code; }
@@ -184,7 +201,7 @@ async function main() {
   threw = ''; try { acts.saveBooking({ id: rv, priceCents: 5000 }, 'own'); } catch (e) { threw = (e as { code: string }).code; }
   assert(threw === 'paid', 'a paid price stays');
   acts.saveFile({ bookingId: bv, kind: 'invoice', data: PNG }, 'own');
-  assert(acts.markPaid({ id: bv, how: 'bank', note: 'ABA' }, me).warnings.length === 0, 'paid by bank, with its invoice');
+  acts.markPaid({ id: bv, how: 'bank', note: 'ABA' }, me);
   list = acts.payList();
   const pb = list.paid.find((b: { id: string }) => b.id === bv);
   assert(pb.paid.howName === 'Bank' && pb.paid.by === 'Owner' && pb.invoice, 'paid list: how, who, invoice');

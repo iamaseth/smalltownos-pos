@@ -132,9 +132,9 @@ Tip: the Events app opens only Events: no sales, bank, salaries or the rest of O
 Who: owner and the people she allows · Take me there: Payroll app
 1. The owner switches on Payroll: talent and events for the person in **Office** → **Staff access** (same setup code as the other apps). On a computer: **Office** → **Events** → **Talent pay**.
 2. Open **Payroll** → **Talent and events**. **To pay: played** comes first, then **Coming up**.
-3. Tap the invoice to check it, then **Pay** → **From the drawer**, **Bank (ABA / ACLEDA)** or **Other** → **Paid**.
-4. From the drawer it goes on the shift as a pay-out, so the cash count stays right. Only Riverside acts are here: Bassac Lane is only planned in Events.
-Tip: **Invoice missing** is only a warning: you can still pay, then ask for the invoice. A drawer payment stays; Bank or Other can be undone with **Undo**.
+3. Tap **Pay**. The performer must give an invoice first: **Take photo or upload**, then tap it to check it.
+4. Choose **From the drawer** (the cashier types their PIN), **Bank (ABA / ACLEDA)** or **Other** → **Paid**. From the drawer it goes on the shift as a pay-out with the invoice photo, so it shows in today's spending at closing. Only Riverside acts are here: Bassac Lane is only planned in Events.
+Tip: no invoice, no pay. A drawer payment stays; Bank or Other can be undone with **Undo**.
 
 ### 84. Send a receipt photo from a phone
 Who: cashier, manager · Take me there: Cash → Close shift
