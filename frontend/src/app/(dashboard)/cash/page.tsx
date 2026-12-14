@@ -103,7 +103,6 @@ type View =
   | { name: 'home' }
   | { name: 'open' }
   | { name: 'close'; sessionId: number }
-  | { name: 'handover'; sessionId: number }
   | { name: 'receive'; handoverId: number; fromCashier: string }
   | { name: 'takings'; sessionId: number; cashier: string }
   | { name: 'result'; sessionId: number; reconciliation: Reconciliation; needsExplanation: boolean }
@@ -239,9 +238,6 @@ export default function CashPage() {
         } else if (entry === 'close' && s && (s.is_mine || st.can_resolve || st.can_close)) {
           setFromPos(true);
           setView({ name: 'close', sessionId: s.id });
-        } else if (entry === 'handover' && s && (s.is_mine || st.can_resolve || st.can_close)) {
-          setFromPos(true);
-          setView({ name: 'handover', sessionId: s.id });
         }
       })
       .catch((error) => toast.error(errorText(error, 'Could not load cash status')));
@@ -444,32 +440,6 @@ export default function CashPage() {
             {tickets.length > 0 && <button type="button" className="text-sm underline" onClick={() => setOpenStep('bills')}>Back</button>}
           </>
         )}
-      </div>
-    );
-  }
-
-  if (view.name === 'handover') {
-    const sf = status.standard_float;
-    body = (
-      <div className="mx-auto w-full max-w-xl space-y-4">
-        {header('Hand over now')}
-        <div className="rounded-xl border border-orange-200 bg-orange-50 dark:bg-orange-950/50 p-4 text-sm text-orange-800 dark:text-orange-300">
-          1. Count out the float and leave it in the drawer: <b><Money usd={sf.usd_cents} khr={sf.khr_riel} /></b><br />
-          2. Take all the rest in a bag — you will count it on your phone later.<br />
-          3. Open tickets pass to the next cashier.
-        </div>
-        <div className="rounded-xl border border-emerald-300 bg-card p-3">
-          <CashCounter value={count} onChange={setCount} rate={rate} title="Float you are leaving" />
-        </div>
-        <BigButton tone="warning" disabled={busy || countIsEmpty} onClick={() => submit(async () => {
-          try {
-            await api.post(`/cash-handover/sessions/${view.sessionId}/handover-now`, { float_left: cashCountPayload(count), device: 'pos' });
-            toast.success('Handed over. Count your takings on your phone: Cash › Takings still to count.', { duration: 8000 });
-            if (fromPos) { router.push(returnTo); return; }
-            go({ name: 'home' });
-            await load();
-          } catch (error) { toast.error(errorText(error, 'Could not hand over')); }
-        })}>Hand over now</BigButton>
       </div>
     );
   }
