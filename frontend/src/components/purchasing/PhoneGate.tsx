@@ -22,6 +22,9 @@ export const PAYABLES_GATE: GateApp = {
   title: 'ការបង់ប្រាក់ · Payables', name: 'Payables', gone: ['pay_phone_unknown', 'pay_phone_removed'],
 };
 
+/** Events (the event coordinator's app) uses the Payables phone approval, with its own switch. */
+export const EVENTS_GATE: GateApp = { ...PAYABLES_GATE, title: 'ព្រឹត្តិការណ៍ · Events', name: 'Events' };
+
 type Stage = 'loading' | 'login' | 'setup' | 'pin' | 'open';
 type Person = { id: string; name: string };
 export interface PhoneMode { shared: boolean; onLock: () => void }

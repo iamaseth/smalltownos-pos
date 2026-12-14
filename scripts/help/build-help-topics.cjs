@@ -37,7 +37,7 @@ const NEEDS = {
   67: ['staff.operational.manage', 'staff.privileged.manage'], 68: ['authorization.manage'], 69: ['staff.operational.manage'],
   72: ['purchasing.order'], 75: ['purchasing.vendors.manage', 'supplies.manage'], 76: ['purchasing.vendors.manage', 'supplies.manage'],
   77: ['payables.manage', 'purchasing.receive'], 78: ['inventory.manage', 'supplies.manage'], 79: ['inventory.manage', 'supplies.manage'],
-  80: ['reports.view'], 81: ['reports.view'],
+  80: ['reports.view'], 81: ['reports.view'], 85: ['events.manage'],
 };
 
 // Extra search words, so broken English and names find the right topic.
@@ -83,6 +83,7 @@ const EXTRA_WORDS = {
   79: 'recipe ingredients dish cost',
   80: 'daily report close day telegram z report',
   82: 'phone app install setup code join',
+  85: 'event coordinator events app ipad phone schedule talent mong',
 };
 
 function hrefFor(takeMe) {
@@ -105,7 +106,7 @@ function hrefFor(takeMe) {
     'Kitchen screen': '/kds', 'Staff pay app': '/payables-app?tab=staff', 'Deposit app on the phone': '/deposit',
     Menu: '/products', 'Add-on groups': '/addon-groups', Tables: '/tables', 'Staff schedule': '/schedule', Settings: '/settings',
     'Purchasing app': '/purchasing', 'Vendor Catalogues': '/vendor-catalogues', 'Purchase Orders': '/purchase-orders',
-    Inventory: '/inventory', Reports: '/reports', Apps: '/home',
+    Inventory: '/inventory', Reports: '/reports', Apps: '/home', 'Events app': '/events-app',
   };
   return pages[first] ?? null;
 }

@@ -12,7 +12,7 @@
  *   payables-phone.ts, server.ts): switching an app off takes effect at once; "Remove phone" removes
  *   it from every app.
  * - Not here: the Office (owner only), the POS phone (shop card + open shift + shop Wi-Fi, on purpose),
- *   Events (no phone app yet) shows as "not available yet". Staff pay uses the Payables phone approval.
+ *   Events (the event coordinator's app) and Staff pay use the Payables phone approval, each with its own switch.
  * - Shared logins that are not a person (e.g. a shared void-approval PIN) can be hidden here. Hidden
  *   ones get no setup codes and no phones; they stay on the Staff page so their PIN can still change.
  */
@@ -36,7 +36,7 @@ interface AppDef { key: AppKey; name: string; available: boolean; note?: string;
 export const APPS: AppDef[] = [
   { key: 'purchasing', name: 'Purchasing', available: true, path: '/purchasing', tokenKey: 'backstreet.buyPhone', on: ['purchasing.order'], any: ['purchasing.order', 'purchasing.receive', 'purchasing.vendors.manage'] },
   { key: 'payables', name: 'Payables', available: true, path: '/payables-app', tokenKey: 'backstreet.payPhone', on: ['payables.manage'], any: ['payables.manage'] },
-  { key: 'events', name: 'Events', available: false, note: 'After the event coordinator questions' },
+  { key: 'events', name: 'Events', available: true, path: '/events-app', tokenKey: 'backstreet.payPhone', on: ['events.manage'], any: ['events.manage'] },
   { key: 'staffpay', name: 'Staff pay', available: true, path: '/payables-app?tab=staff', tokenKey: 'backstreet.payPhone', on: ['staff.pay'], any: ['staff.pay'] },
   { key: 'phone', name: 'POS on phone', available: false, note: 'Uses the shop phone card on the shop Wi-Fi' },
 ];
@@ -297,5 +297,7 @@ export function myApps(rawTokens: unknown): AppKey[] {
   if (typeof tokens.payables === 'string' && pay.deviceCanOpen(tokens.payables, 'payables.manage')) out.push('payables');
   // Staff pay rides on the Payables phone (same phone approval, its own switch).
   if (typeof tokens.payables === 'string' && pay.deviceCanOpen(tokens.payables, 'staff.pay')) out.push('staffpay');
+  // Events also rides on the Payables phone approval, with its own switch (events · manage).
+  if (typeof tokens.payables === 'string' && pay.deviceCanOpen(tokens.payables, 'events.manage')) out.push('events');
   return out;
 }

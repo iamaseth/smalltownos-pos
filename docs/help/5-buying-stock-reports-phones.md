@@ -1,4 +1,4 @@
-# BackStreet help, batch 5: buying, stock, reports and phones (topics 71–84)
+# BackStreet help, batch 5: buying, stock, reports and phones (topics 71–85)
 
 Version 1, 14 Dec 2026. Written from the till's code as it is now. English only.
 **Bold** = the exact words on the screen. *[check on demo]* = still to see on the demo screen.
@@ -110,6 +110,14 @@ Who: waiters · Take me there: Till
 1. Scan the BackStreet staff card with the phone's camera.
 2. The cashier or a manager types their PIN once to let the phone in.
 3. The phone must be on the same Wi-Fi as the till.
+
+### 85. The Events app (event coordinator)
+Who: event coordinator, owner · Take me there: Events app
+1. The owner adds the coordinator on **Staff** (role **Server**, own PIN), then **Office** → **Staff access** → switch on **Events** → **Make setup code**.
+2. On the iPad or phone: open the link or scan the QR, **Set up this phone**, type the code, then the PIN.
+3. Open **Events**: **Schedule** to plan the week, **Talent** for performers and teachers.
+4. **Lock** when you're done. Next time, only the PIN.
+Tip: the Events app opens only Events: no sales, bank, salaries or the rest of Office. Not on the staff schedule? Untick the person in **Staff schedule** → **Staff days & jobs ▾**.
 
 ### 84. Send a receipt photo from a phone
 Who: cashier, manager · Take me there: Cash → Close shift

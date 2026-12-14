@@ -96,6 +96,7 @@ Who: manager, owner · Take me there: Staff schedule
 3. Times: **Shift times ▾** → **Save times**.
 4. When it's ready: **Publish week**, so staff see it.
 Tip: someone who works but has no till login (security, cleaner): **+ Add person** (schedule only, no login).
+Tip: someone with a login who shouldn't be on the schedule (shared logins, the event coordinator): **Staff days & jobs ▾** → untick them. They stay greyed out there, so you can tick them back on.
 
 ---
 
