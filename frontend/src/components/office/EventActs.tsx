@@ -7,7 +7,7 @@ import api from '@/lib/api';
  * BackStreet Riverside — Events → Acts (the event coordinator's month timetable, like her December
  * sheet). Switch between Riverside and Bassac Lane; the acts bar is shared by both. Drag an act onto a
  * day (iPad: tap the act, then the day), then fill in the time, price, poster, invoice and posts.
- * Checks only warn. Bassac Lane is only kept here: it is not in Riverside's money or reports.
+ * Checks only warn. Bassac Lane is only planned here: never paid here, not in Riverside's money or reports.
  * Posters: every poster of the month, tap for full size. Posts to make: until Postiz is connected.
  */
 
@@ -229,7 +229,7 @@ export function ActsView({ view }: { view: 'acts' | 'posters' | 'posts' }) {
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         {([
           [`${page.venueName} acts ${shown === 'day' ? 'this day' : shown === 'week' ? 'this week' : 'this month'}`, money(venue === 'riverside' ? page.totals.riversideCents : page.totals.bassacCents)],
-          ['Still to pay', money(page.totals.toPayCents)],
+          ...(venue === 'riverside' ? [['Still to pay', money(page.totals.toPayCents)]] : []),
           ['Posts waiting', String(page.totals.postsWaiting)],
           ['Without a poster', String(page.totals.postersMissing)],
         ] as [string, string][]).map(([k, v]) => (
@@ -238,7 +238,7 @@ export function ActsView({ view }: { view: 'acts' | 'posters' | 'posts' }) {
           </div>
         ))}
       </div>
-      {venue === 'bassac' && <p className="rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900">Bassac Lane is only kept here: it is not in Riverside&apos;s drawer, sales or reports.</p>}
+      {venue === 'bassac' && <p className="rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900">Bassac Lane is only planned here: its acts are not paid here and are not in Riverside&apos;s drawer, sales or reports.</p>}
       {err && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{err}</p>}
       {warn.length > 0 && (
         <div role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -588,15 +588,15 @@ function BookingSheet({ b, page, busy, onClose, onSave, onRemove, onFile, onAddP
           </div>
         </div>
 
-        <div className="rounded-xl border border-neutral-200 p-3">
+        {b.venue === 'riverside' && <div className="rounded-xl border border-neutral-200 p-3">
           <p className="mb-2 text-sm font-bold">Invoice {!b.invoice && <span className="ml-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900">Invoice missing</span>}</p>
           <div className="flex flex-wrap items-center gap-2">
             {b.invoice && b.invoice.mime === 'application/pdf' && <button type="button" onClick={() => openPdf(b.invoice?.id ?? '')} className="h-10 rounded-lg border border-neutral-300 px-3 text-sm font-semibold">Open invoice (PDF)</button>}
             {b.invoice && invoiceUrl && <button type="button" onClick={() => setBigInvoice(true)}><img src={invoiceUrl} alt="Invoice" className="h-24 rounded-lg border border-neutral-200" /></button>}
             <PickFile text={b.invoice ? 'Change invoice' : 'Take photo or upload'} accept="image/*,application/pdf" busy={busy} onFile={(f) => onFile('invoice', f)} />
           </div>
-          <p className="mt-2 text-xs text-neutral-600">{b.paid ? `Paid${b.paid.by ? ` by ${b.paid.by}` : ''}.` : 'To pay.'}</p>
-        </div>
+          <p className="mt-2 text-xs text-neutral-600">{b.paid ? `Paid${b.paid.by ? ` by ${b.paid.by}` : ''}.` : 'To pay (Payroll → Talent and events).'}</p>
+        </div>}
 
         <div className="rounded-xl border border-neutral-200 p-3">
           <p className="text-sm font-bold">Posts</p>

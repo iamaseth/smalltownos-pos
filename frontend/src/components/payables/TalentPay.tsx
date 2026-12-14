@@ -4,22 +4,20 @@ import { useCallback, useEffect, useState } from 'react';
 import api from '@/lib/api';
 
 /**
- * BackStreet Riverside — Talent pay: the acts to pay, with their invoice. For the owner and whoever she
- * allows (events · pay), on the phone (Payables app → Talent pay) or in Office → Events → Talent pay.
- * Riverside can be paid from the drawer (also a pay-out on the shift); Bassac Lane only Bank or Other.
+ * BackStreet Riverside — Talent pay: Riverside's acts to pay, with their invoice. For the owner and whoever
+ * she allows (events · pay), on the phone (Payroll → Talent and events) or in Office → Events → Talent pay.
+ * From the drawer it is also a pay-out on the shift. Bassac Lane is only planned in Events, never paid here.
  */
 
-type Venue = 'riverside' | 'bassac';
 interface Row {
   id: string; act: string; date: string; start: string | null; end: string | null; priceCents: number | null; invoice: { id: string; mime: string } | null;
   paid: { at: string; by: string | null; how: string; howName: string; note: string | null; fromDrawer: boolean } | null; done: boolean;
 }
 interface Page {
-  venue: Venue; venueName: string; venues: { id: Venue; name: string }[]; today: string; hows: { id: string; name: string }[];
+  today: string; hows: { id: string; name: string }[];
   toPay: Row[]; paid: Row[]; totals: { playedNotPaidCents: number; playedNotPaid: number; comingCents: number; noInvoice: number };
 }
 
-const KEY = 'backstreet.talentPayVenue';
 const money = (c: number | null) => (c == null ? 'price?' : `$${(c / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}`);
 const day = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 const time = (r: Row) => (r.start ? `${r.start}${r.end ? `–${r.end}` : ''}` : '');
@@ -54,37 +52,29 @@ function Invoice({ inv, onBig }: { inv: Row['invoice']; onBig: (url: string) => 
 
 export function TalentPay() {
   const [page, setPage] = useState<Page | null>(null);
-  const [venue, setVenue] = useState<Venue>('riverside');
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [paying, setPaying] = useState<null | { row: Row; how: string; text: string }>(null);
   const [big, setBig] = useState<string | null>(null);
 
-  const load = useCallback((v: Venue) => {
-    api.get<Page>('/talent-pay', { params: { venue: v } }).then(({ data }) => { setPage(data); setErr(null); }).catch((x) => setErr(errText(x)));
+  const load = useCallback(() => {
+    api.get<Page>('/talent-pay').then(({ data }) => { setPage(data); setErr(null); }).catch((x) => setErr(errText(x)));
   }, []);
-  useEffect(() => {
-    void Promise.resolve().then(() => {
-      let v: Venue = 'riverside';
-      try { if (localStorage.getItem(KEY) === 'bassac') v = 'bassac'; } catch { /* private mode */ }
-      setVenue(v); load(v);
-    });
-  }, [load]);
-  const switchVenue = (v: Venue) => { setVenue(v); setPaying(null); setNote(null); try { localStorage.setItem(KEY, v); } catch { /* private mode */ } load(v); };
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const pay = async () => {
     if (!paying) return;
     setBusy(true);
     try {
-      const { data } = await api.post<{ page: Page; warnings: string[] }>('/talent-pay/paid', { id: paying.row.id, how: paying.how, note: paying.text, venue });
+      const { data } = await api.post<{ page: Page; warnings: string[] }>('/talent-pay/paid', { id: paying.row.id, how: paying.how, note: paying.text });
       setPage(data.page); setErr(null); setPaying(null);
       setNote([`${paying.row.act}: paid ${money(paying.row.priceCents)}.`, ...data.warnings].join(' '));
     } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   };
   const undo = async (r: Row) => {
     setBusy(true);
-    try { const { data } = await api.post<{ page: Page }>('/talent-pay/undo', { id: r.id, venue }); setPage(data.page); setErr(null); setNote(`${r.act}: back to “to pay”.`); }
+    try { const { data } = await api.post<{ page: Page }>('/talent-pay/undo', { id: r.id }); setPage(data.page); setErr(null); setNote(`${r.act}: back to “to pay”.`); }
     catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   };
 
@@ -108,17 +98,10 @@ export function TalentPay() {
 
   return (
     <section className="space-y-3" aria-label="Talent pay">
-      <div className="flex rounded-xl border border-neutral-300 bg-white p-1" role="radiogroup" aria-label="Place">
-        {page.venues.map((v) => (
-          <button key={v.id} type="button" role="radio" aria-checked={venue === v.id} onClick={() => switchVenue(v.id)}
-            className={`h-9 flex-1 rounded-lg px-4 text-sm font-semibold ${venue === v.id ? 'bg-neutral-900 text-white' : ''}`}>{v.name}</button>
-        ))}
-      </div>
       <div className="grid grid-cols-2 gap-2">
         <div className="rounded-xl border border-neutral-200 bg-white px-3 py-2"><p className="text-xs text-neutral-600">Played, not paid ({page.totals.playedNotPaid})</p><p className="text-xl font-bold">{money(page.totals.playedNotPaidCents)}</p></div>
         <div className="rounded-xl border border-neutral-200 bg-white px-3 py-2"><p className="text-xs text-neutral-600">Coming up</p><p className="text-xl font-bold">{money(page.totals.comingCents)}</p></div>
       </div>
-      {venue === 'bassac' && <p className="rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900">Bassac Lane is never paid from the Riverside drawer.</p>}
       {err && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{err}</p>}
       {note && <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">{note}</p>}
 
@@ -139,13 +122,13 @@ export function TalentPay() {
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center" onClick={() => setPaying(null)}>
           <div role="dialog" aria-label={`Pay ${paying.row.act}`} className="w-full max-w-md space-y-3 rounded-t-2xl bg-white p-4 sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
             <p className="text-lg font-bold">{paying.row.act} · {money(paying.row.priceCents)}</p>
-            <p className="text-sm text-neutral-600">{day(paying.row.date)} · {page.venueName}</p>
+            <p className="text-sm text-neutral-600">{day(paying.row.date)}</p>
             {!paying.row.invoice && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">No invoice yet. You can still pay; ask for the invoice.</p>}
             <div className="grid gap-2" role="radiogroup" aria-label="How">
               {page.hows.map((h) => (
                 <button key={h.id} type="button" role="radio" aria-checked={paying.how === h.id} onClick={() => setPaying({ ...paying, how: h.id })}
                   className={`h-11 rounded-xl border text-sm font-semibold ${paying.how === h.id ? 'border-neutral-900 bg-neutral-900 text-white' : 'border-neutral-300'}`}>
-                  {h.id === 'drawer' ? 'From the Riverside drawer' : h.id === 'bank' ? 'Bank (ABA / ACLEDA)' : 'Other'}
+                  {h.id === 'drawer' ? 'From the drawer' : h.id === 'bank' ? 'Bank (ABA / ACLEDA)' : 'Other'}
                 </button>
               ))}
             </div>

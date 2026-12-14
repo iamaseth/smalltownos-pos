@@ -29,7 +29,7 @@ function actor(req: Request): { id: string; name: string } {
   return { id, name: row?.name || user?.email || 'Owner' };
 }
 
-router.get('/', (req, res) => { try { res.json(payList(req.query.venue)); } catch (e) { fail(res, e); } });
+router.get('/', (req, res) => { try { res.json(payList()); } catch (e) { fail(res, e); } });
 router.get('/invoice/:id', (req, res) => {
   try {
     const f = invoiceFile(req.params.id);
@@ -39,10 +39,10 @@ router.get('/invoice/:id', (req, res) => {
   } catch (e) { fail(res, e); }
 });
 router.post('/paid', (req, res) => {
-  try { const b = (req.body ?? {}) as Record<string, unknown>; const r = markPaid(b, actor(req)); res.json({ ...r, page: payList(b.venue) }); } catch (e) { fail(res, e); }
+  try { const b = (req.body ?? {}) as Record<string, unknown>; const r = markPaid(b, actor(req)); res.json({ ...r, page: payList() }); } catch (e) { fail(res, e); }
 });
 router.post('/undo', (req, res) => {
-  try { const b = (req.body ?? {}) as Record<string, unknown>; undoPaid(b, actor(req)); res.json({ page: payList(b.venue) }); } catch (e) { fail(res, e); }
+  try { const b = (req.body ?? {}) as Record<string, unknown>; undoPaid(b, actor(req)); res.json({ page: payList() }); } catch (e) { fail(res, e); }
 });
 
 export const talentPayRoutes = router;
