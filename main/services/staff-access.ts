@@ -93,9 +93,9 @@ interface Person { id: string; name: string; role: string; is_active: number; pi
 function person(userId: string): Person | undefined {
   return getDatabase().prepare('SELECT id, name, role, is_active, pin_hash, email FROM users WHERE id = ?').get(userId) as Person | undefined;
 }
-/** Real staff: not the owner (the Office has its own login), not device accounts. */
+/** Real people with a till login, the owner too (her phone gets the apps, never the Office); not device accounts. */
 function isStaff(p: Person | undefined): p is Person {
-  return !!p && p.is_active === 1 && p.role !== 'owner' && !String(p.email || '').endsWith('@device.local') && p.id !== 'staff-phone';
+  return !!p && p.is_active === 1 && !String(p.email || '').endsWith('@device.local') && p.id !== 'staff-phone';
 }
 const HIDDEN = 'staff_access_hidden';
 function hiddenIds(): Set<string> {

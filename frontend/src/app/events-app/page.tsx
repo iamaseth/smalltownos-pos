@@ -6,15 +6,16 @@
  * their PIN. It rides on the Payables phone approval: the server lets this session reach only the
  * Events screens (/api/office/events), and only while "events · manage" is on for that person.
  * Signed in the normal way (owner on a computer)? It opens straight away.
- * Two tabs, the same as Office → Events: Schedule and Talent.
+ * The same tabs as Office → Events: Acts, Posters, Posts to make, Week schedule and Talent.
  */
 import { useState } from 'react';
 import { Lock } from 'lucide-react';
 import { EventsView } from '@/components/office/Events';
+import { ActsView } from '@/components/office/EventActs';
 import { EVENTS_GATE, PhoneGate } from '@/components/purchasing/PhoneGate';
 
 export default function EventsApp() {
-  const [tab, setTab] = useState<'events' | 'talent'>('events');
+  const [tab, setTab] = useState<'acts' | 'posters' | 'posts' | 'events' | 'talent'>('acts');
   const tabBtn = (on: boolean) => `h-10 flex-1 rounded-xl text-sm font-semibold ${on ? 'bg-neutral-900 text-white' : 'border border-neutral-300 bg-white'}`;
   return (
     <PhoneGate app={EVENTS_GATE}>
@@ -31,12 +32,13 @@ export default function EventsApp() {
               </button>
             )}
           </header>
-          <div className="flex max-w-md gap-2">
-            <button type="button" className={tabBtn(tab === 'events')} onClick={() => setTab('events')}>Schedule</button>
-            <button type="button" className={tabBtn(tab === 'talent')} onClick={() => setTab('talent')}>Talent</button>
+          <div className="flex gap-2 overflow-x-auto">
+            {([['acts', 'Acts'], ['posters', 'Posters'], ['posts', 'Posts to make'], ['events', 'Week schedule'], ['talent', 'Talent']] as const).map(([id, name]) => (
+              <button key={id} type="button" className={`${tabBtn(tab === id)} min-w-28 px-3`} onClick={() => setTab(id)}>{name}</button>
+            ))}
           </div>
           <div className="rounded-2xl bg-white p-3">
-            <EventsView view={tab} />
+            {tab === 'acts' || tab === 'posters' || tab === 'posts' ? <ActsView view={tab} /> : <EventsView view={tab} />}
           </div>
         </main>
       )}

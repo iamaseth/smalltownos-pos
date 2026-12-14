@@ -77,7 +77,7 @@ async function main(): Promise<void> {
     console.log('\n─── the page ───');
     let page = (await api(baseUrl, P, { headers: O })).data;
     const names = page.staff.map((s: any) => s.id);
-    assertOrThrow(names.includes('bobo') && names.includes('ly') && names.includes('nopin') && !names.includes('ipad') && !page.staff.some((s: any) => s.role === 'owner'), 'all staff with a login, not the owner, not device accounts');
+    assertOrThrow(names.includes('bobo') && names.includes('ly') && names.includes('nopin') && !names.includes('ipad') && page.staff.some((s: any) => s.role === 'owner'), 'all staff with a login and the owner, not device accounts');
     const bobo0 = page.staff.find((s: any) => s.id === 'bobo');
     assertOrThrow(bobo0.apps.map((a: any) => a.key).join() === 'purchasing,payables,events,staffpay,deposit,phone', 'six apps in card order');
     assertOrThrow(bobo0.apps.find((a: any) => a.key === 'events').available === true && bobo0.apps.find((a: any) => a.key === 'phone').available === true, 'Events and POS on phone can be switched');
@@ -143,6 +143,16 @@ async function main(): Promise<void> {
     await api(baseUrl, `${P}/app`, { method: 'POST', headers: O, body: { userId: 'mong', app: 'events', on: false } });
     assertEqualOrThrow((await api(baseUrl, '/api/office/events/week', { headers: bearer(mu.access_token) })).status, 403, 'switching Events off stops her open session at once');
     assertEqualOrThrow((await api(baseUrl, '/api/staff-join/my-apps', { method: 'POST', body: { tokens: mj.tokens } })).data.apps.length, 0, 'and it leaves My apps');
+
+    console.log('\n─── the owner on her own phone: the apps, never the Office ───');
+    db.prepare('UPDATE users SET pin_hash = ? WHERE id = ?').run(require('bcryptjs').hashSync('8642', 4), ownerId);
+    const oc = (await api(baseUrl, `${P}/codes`, { method: 'POST', headers: O, body: { userIds: [ownerId], days: 1 } })).data.made[0];
+    assertOrThrow(oc && oc.apps.includes('Events') && oc.apps.includes('Purchasing'), 'the owner is on Staff access, with all her apps');
+    const oj = (await api(baseUrl, '/api/staff-join/redeem', { method: 'POST', body: { code: oc.code, pin: '8642', label: 'Owner phone' } })).data;
+    const ou = (await api(baseUrl, '/api/payables-app/unlock', { method: 'POST', headers: dev(oj.tokens.payables), body: { pin: '8642' } })).data;
+    assertOrThrow(typeof ou.access_token === 'string', 'her phone opens the apps with her PIN');
+    assertEqualOrThrow((await api(baseUrl, '/api/office/events/week', { headers: bearer(ou.access_token) })).status, 200, 'Events on her phone');
+    assertEqualOrThrow((await api(baseUrl, '/api/office/day', { headers: bearer(ou.access_token) })).status, 403, 'but the phone never opens the rest of Office');
 
     console.log('\n─── POS on phone joins with the same code (no card to scan) ───');
     await api(baseUrl, `${P}/app`, { method: 'POST', headers: O, body: { userId: 'mong', app: 'phone', on: true } });

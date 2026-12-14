@@ -961,11 +961,11 @@
   {
    "id": "t54",
    "n": 54,
-   "title": "Events (schedule and talent)",
+   "title": "Events: acts for Riverside and Bassac Lane",
    "section": "Events, staff and computers",
    "who": "owner, event coordinator",
-   "takeMe": "Office → Events → Schedule",
-   "href": "/office?view=events",
+   "takeMe": "Office → Events → Acts",
+   "href": "/office?view=acts",
    "screens": [
     "/office"
    ],
@@ -974,8 +974,8 @@
    "needs": [
     "office.manage"
    ],
-   "words": "",
-   "body": "1. **+ Add your first event type** (or **+ New event type**): yoga, live music, quiz…\n2. **Add an event**: day, time, type, and the person from **Talent** (type their name; **+ Add person** if new). **Fee $** and **Free food and drinks**.\n3. **Copy last week** to repeat the same plan.\nNever write ID numbers, home addresses or bank details here."
+   "words": "event act band dj singer drag show bassac lane riverside calendar month book price invoice",
+   "body": "1. Pick the place at the top: **Riverside** or **Bassac Lane**. The acts are the same for both.\n2. **+ New act**: the name and the usual price → **Add act**.\n3. Drag the act onto a day. On an iPad: tap the act, then tap the day.\n4. Tap the act on the day: **Starts**, **Ends**, **Price $** for that night → **Save**.\n5. **Upload poster**, and the invoice: **Take photo or upload**.\n6. Yellow notes are only a warning: the act is booked twice that night, the times overlap, or there are less than 40 minutes between the two places.\nTip: a set after midnight (01:00 on Saturday) belongs to Saturday night. Bassac Lane is only kept here: it is not in Riverside's money or reports."
   },
   {
    "id": "t55",
@@ -1536,7 +1536,7 @@
     "events.manage"
    ],
    "words": "event coordinator events app ipad phone schedule talent mong",
-   "body": "1. The owner adds the coordinator on **Staff** (role **Server**, own PIN), then **Office** → **Staff access** → switch on **Events** → **Make setup code**.\n2. On the iPad or phone: open the link or scan the QR, **Set up this phone**, type the code, then the PIN.\n3. Open **Events**: **Schedule** to plan the week, **Talent** for performers and teachers.\n4. **Lock** when you're done. Next time, only the PIN.\nTip: the Events app opens only Events: no sales, bank, salaries or the rest of Office. Not on the staff schedule? Untick the person in **Staff schedule** → **Staff days & jobs ▾**."
+   "body": "1. The owner adds the coordinator on **Staff** (role **Server**, own PIN), then **Office** → **Staff access** → switch on **Events** → **Make setup code**.\n2. On the iPad or phone: open the link or scan the QR, **Set up this phone**, type the code, then the PIN.\n3. Open **Events**: **Acts** for the month at Riverside and Bassac Lane, **Posters**, **Posts to make**, **Week schedule** for classes, **Talent** for performers and teachers.\n4. **Lock** when you're done. Next time, only the PIN.\nTip: the Events app opens only Events: no sales, bank, salaries or the rest of Office. Not on the staff schedule? Untick the person in **Staff schedule** → **Staff days & jobs ▾**."
   },
   {
    "id": "t86",
@@ -1556,6 +1556,44 @@
    ],
    "words": "best seller top seller most sold popular slow seller count items profit",
    "body": "1. Tap **Top sellers** in the menu (or **Reports** → **Top sellers**).\n2. Choose the period (**Today**, **Last 7 days**, **Last 30 days**, **This month** or **Pick dates**) and **All food**, **All drinks** or one menu group.\n3. Sort by **Most sold**, **Most money** or **Most profit**. **Show all** for every item.\n4. **Print** or **Excel** to keep it. **Slow sellers** lists menu items sold 0–2 times.\nTip: happy hour counts with the normal item; untick **Count happy hour with the normal item** to see it apart. Profit shows only where the item has a recipe cost (\"no cost yet\" otherwise; \"check recipe\" when the cost looks wrong)."
+  },
+  {
+   "id": "t87",
+   "n": 87,
+   "title": "Event posters and posts",
+   "section": "Events, staff and computers",
+   "who": "owner, event coordinator",
+   "takeMe": "Office → Events → Posters",
+   "href": "/office?view=posters",
+   "screens": [
+    "/office"
+   ],
+   "area": "office",
+   "check": false,
+   "needs": [
+    "office.manage"
+   ],
+   "words": "poster photo advertising social facebook instagram tiktok telegram postiz post marketing",
+   "body": "1. **Posters** shows every poster of the month. Tap one to see it full size → **Looks right** or **Change photo**.\n2. Inside an act: **When** (for example 3 days before) and **At** (the time), tick **All** or each place to post → **+ Add post**. One post for each time.\n3. **Posts to make**: until Postiz is connected, **Copy text**, post it with the poster, then **Posted**.\nTip: change the act's time and its posts move with it."
+  },
+  {
+   "id": "t88",
+   "n": 88,
+   "title": "The week schedule (classes and other events)",
+   "section": "Events, staff and computers",
+   "who": "owner, event coordinator",
+   "takeMe": "Office → Events → Week schedule",
+   "href": "/office?view=events",
+   "screens": [
+    "/office"
+   ],
+   "area": "office",
+   "check": false,
+   "needs": [
+    "office.manage"
+   ],
+   "words": "yoga tai chi class quiz week schedule event type",
+   "body": "1. **+ Add your first event type** (or **+ New event type**): yoga, quiz…\n2. **Add an event**: day, time, type, and the person from **Talent** (type their name; **+ Add person** if new). **Fee $** and **Free food and drinks**.\n3. **Copy last week** to repeat the same plan.\nNever write ID numbers, home addresses or bank details here."
   }
  ]
 }

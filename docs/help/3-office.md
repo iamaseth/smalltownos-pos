@@ -119,9 +119,26 @@ Tip: the photo needs the Google AI key on Railway. Without it, type the numbers 
 
 ## Events, staff and computers
 
-### 54. Events (schedule and talent)
-Who: owner, event coordinator · Take me there: Office → Events → Schedule
-1. **+ Add your first event type** (or **+ New event type**): yoga, live music, quiz…
+### 54. Events: acts for Riverside and Bassac Lane
+Who: owner, event coordinator · Take me there: Office → Events → Acts
+1. Pick the place at the top: **Riverside** or **Bassac Lane**. The acts are the same for both.
+2. **+ New act**: the name and the usual price → **Add act**.
+3. Drag the act onto a day. On an iPad: tap the act, then tap the day.
+4. Tap the act on the day: **Starts**, **Ends**, **Price $** for that night → **Save**.
+5. **Upload poster**, and the invoice: **Take photo or upload**.
+6. Yellow notes are only a warning: the act is booked twice that night, the times overlap, or there are less than 40 minutes between the two places.
+Tip: a set after midnight (01:00 on Saturday) belongs to Saturday night. Bassac Lane is only kept here: it is not in Riverside's money or reports.
+
+### 87. Event posters and posts
+Who: owner, event coordinator · Take me there: Office → Events → Posters
+1. **Posters** shows every poster of the month. Tap one to see it full size → **Looks right** or **Change photo**.
+2. Inside an act: **When** (for example 3 days before) and **At** (the time), tick **All** or each place to post → **+ Add post**. One post for each time.
+3. **Posts to make**: until Postiz is connected, **Copy text**, post it with the poster, then **Posted**.
+Tip: change the act's time and its posts move with it.
+
+### 88. The week schedule (classes and other events)
+Who: owner, event coordinator · Take me there: Office → Events → Week schedule
+1. **+ Add your first event type** (or **+ New event type**): yoga, quiz…
 2. **Add an event**: day, time, type, and the person from **Talent** (type their name; **+ Add person** if new). **Fee $** and **Free food and drinks**.
 3. **Copy last week** to repeat the same plan.
 Never write ID numbers, home addresses or bank details here.
