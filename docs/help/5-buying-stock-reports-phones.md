@@ -94,6 +94,14 @@ Who: manager, owner · Take me there: Reports
 - **Refunds · Discounts · Voids**: everything taken off.
 Choose **Report period** and compare with the **Previous period**.
 
+### 86. Top sellers (best and slow sellers)
+Who: manager, owner · Take me there: Top sellers
+1. Tap **Top sellers** in the menu (or **Reports** → **Top sellers**).
+2. Choose the period (**Today**, **Last 7 days**, **Last 30 days**, **This month** or **Pick dates**) and **All food**, **All drinks** or one menu group.
+3. Sort by **Most sold**, **Most money** or **Most profit**. **Show all** for every item.
+4. **Print** or **Excel** to keep it. **Slow sellers** lists menu items sold 0–2 times.
+Tip: happy hour counts with the normal item; untick **Count happy hour with the normal item** to see it apart. Profit shows only where the item has a recipe cost ("no cost yet" otherwise; "check recipe" when the cost looks wrong).
+
 ---
 
 ## Phones and apps

@@ -1,5 +1,6 @@
 'use client';
 
+import { TopSellersView } from '@/components/reports/TopSellers';
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, Download, Minus, Printer } from 'lucide-react';
 import { useTranslations, type AppConfig } from 'use-intl';
@@ -39,8 +40,8 @@ interface PeriodReport {
 
 const BUILT_IN_PAYMENT_KEYS = { cash: 'methodCash', card: 'methodCard' } as const satisfies Record<'cash' | 'card', PosKey>;
 const TOP_ITEMS = 10;
-const TABS: { key: 'summary' | DayView; label: string }[] = [
-  { key: 'summary', label: 'Summary' }, { key: 'daily', label: 'Daily report' }, { key: 'shifts', label: 'Shifts' },
+const TABS: { key: 'summary' | 'top' | DayView; label: string }[] = [
+  { key: 'summary', label: 'Summary' }, { key: 'top', label: 'Top sellers' }, { key: 'daily', label: 'Daily report' }, { key: 'shifts', label: 'Shifts' },
   { key: 'tables', label: 'Tables' }, { key: 'payments', label: 'Payments' }, { key: 'items', label: 'Items' },
 ];
 
@@ -95,7 +96,7 @@ function FullReports() {
   const businessName = useAuthStore((s) => s.currentTenant?.business_name);
   const currentTenant = useAuthStore((s) => s.currentTenant);
   const canSendTelegram = tenantCan(currentTenant, 'settings.manage') && tenantCan(currentTenant, 'reports.financial.view');
-  const [tab, setTab] = useState<'summary' | DayView>('summary');
+  const [tab, setTab] = useState<'summary' | 'top' | DayView>('summary');
   const [preset, setPreset] = useState<Preset>('thisWeek');
   const [range, setRange] = useState<[string, string]>(() => presetRange('thisWeek'));
   const [result, setResult] = useState<{ key: string; report: PeriodReport | null; failed: boolean } | null>(null);
@@ -187,7 +188,7 @@ function FullReports() {
           </button>
         ))}
       </div>
-      {tab !== 'summary' ? <DayReports view={tab} canSendTelegram={canSendTelegram} /> : (<>
+      {tab === 'top' ? <TopSellersView /> : tab !== 'summary' ? <DayReports view={tab} canSendTelegram={canSendTelegram} /> : (<>
       {report && (
         <div className="mb-4 hidden border-b-2 border-border pb-3 print:block">
           {businessName && <p className="text-sm font-semibold">{businessName}</p>}

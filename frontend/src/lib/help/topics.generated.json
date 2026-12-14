@@ -1537,6 +1537,25 @@
    ],
    "words": "event coordinator events app ipad phone schedule talent mong",
    "body": "1. The owner adds the coordinator on **Staff** (role **Server**, own PIN), then **Office** → **Staff access** → switch on **Events** → **Make setup code**.\n2. On the iPad or phone: open the link or scan the QR, **Set up this phone**, type the code, then the PIN.\n3. Open **Events**: **Schedule** to plan the week, **Talent** for performers and teachers.\n4. **Lock** when you're done. Next time, only the PIN.\nTip: the Events app opens only Events: no sales, bank, salaries or the rest of Office. Not on the staff schedule? Untick the person in **Staff schedule** → **Staff days & jobs ▾**."
+  },
+  {
+   "id": "t86",
+   "n": 86,
+   "title": "Top sellers (best and slow sellers)",
+   "section": "Reports",
+   "who": "manager, owner",
+   "takeMe": "Top sellers",
+   "href": "/top-sellers",
+   "screens": [
+    "/top-sellers"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "reports.view"
+   ],
+   "words": "best seller top seller most sold popular slow seller count items profit",
+   "body": "1. Tap **Top sellers** in the menu (or **Reports** → **Top sellers**).\n2. Choose the period (**Today**, **Last 7 days**, **Last 30 days**, **This month** or **Pick dates**) and **All food**, **All drinks** or one menu group.\n3. Sort by **Most sold**, **Most money** or **Most profit**. **Show all** for every item.\n4. **Print** or **Excel** to keep it. **Slow sellers** lists menu items sold 0–2 times.\nTip: happy hour counts with the normal item; untick **Count happy hour with the normal item** to see it apart. Profit shows only where the item has a recipe cost (\"no cost yet\" otherwise; \"check recipe\" when the cost looks wrong)."
   }
  ]
 }
