@@ -46,6 +46,7 @@ async function main(): Promise<void> {
   seedPerson(db, 'alex', 'cashier', '3691');
   seedPerson(db, 'nopin', 'server', null);
   seedPerson(db, 'ipad', 'server', null, 'register-ipad@device.local');
+  seedPerson(db, 'mong', 'server', '5791');
 
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -57,6 +58,8 @@ async function main(): Promise<void> {
   app.use('/api/staff-join', staffJoinRoutes);
   app.get('/api/staff-joinx', (_req: any, res: any) => res.json({ ok: true }));
   app.get('/api/payees', (_req: any, res: any) => res.json({ ok: true }));
+  app.use('/api/office/events', require('../main/routes/events').eventsRoutes);
+  app.get('/api/office/day', (_req: any, res: any) => res.json({ ok: true }));
   const { baseUrl, server } = await startServer(app);
   const dev = (token: string) => ({ Authorization: `Device ${token}` });
   const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -74,11 +77,11 @@ async function main(): Promise<void> {
     assertOrThrow(names.includes('bobo') && names.includes('ly') && names.includes('nopin') && !names.includes('ipad') && !page.staff.some((s: any) => s.role === 'owner'), 'all staff with a login, not the owner, not device accounts');
     const bobo0 = page.staff.find((s: any) => s.id === 'bobo');
     assertOrThrow(bobo0.apps.map((a: any) => a.key).join() === 'purchasing,payables,events,staffpay,phone', 'five apps in card order');
-    assertOrThrow(bobo0.apps.find((a: any) => a.key === 'events').available === false && bobo0.apps.find((a: any) => a.key === 'phone').available === false, 'Events and POS on phone shown as not available yet');
+    assertOrThrow(bobo0.apps.find((a: any) => a.key === 'events').available === true && bobo0.apps.find((a: any) => a.key === 'phone').available === false, 'Events can be switched; POS on phone shown as not available yet');
     assertEqualOrThrow(page.staff.find((s: any) => s.id === 'nopin').hasPin, false, 'no PIN shows');
 
     console.log('\n─── switches are the permissions ───');
-    assertEqualOrThrow((await api(baseUrl, `${P}/app`, { method: 'POST', headers: O, body: { userId: 'bobo', app: 'events', on: true } })).data.code, 'bad_app', 'Events cannot be switched yet');
+    assertEqualOrThrow((await api(baseUrl, `${P}/app`, { method: 'POST', headers: O, body: { userId: 'bobo', app: 'phone', on: true } })).data.code, 'bad_app', 'POS on phone cannot be switched here');
     page = (await api(baseUrl, `${P}/app`, { method: 'POST', headers: O, body: { userId: 'bobo', app: 'purchasing', on: true } })).data;
     assertOrThrow(page.staff.find((s: any) => s.id === 'bobo').apps.find((a: any) => a.key === 'purchasing').on, 'Purchasing on for Bobo');
     assertEqualOrThrow(db.prepare("SELECT effect FROM user_permission_overrides WHERE user_id='bobo' AND permission_id='purchasing.order'").get().effect, 'allow', 'written as his till permission');
@@ -119,6 +122,24 @@ async function main(): Promise<void> {
     page = (await api(baseUrl, P, { headers: O })).data;
     const bobo = page.staff.find((s: any) => s.id === 'bobo');
     assertOrThrow(bobo.phones.length === 1 && bobo.phones[0].label === 'Bobo iPhone' && bobo.phones[0].apps.length === 2 && !bobo.code && bobo.lastJoinedAt, 'the page shows one phone (in both apps) and no open code');
+
+    console.log('\n─── Events app (the event coordinator, a server) ───');
+    page = (await api(baseUrl, `${P}/app`, { method: 'POST', headers: O, body: { userId: 'mong', app: 'events', on: true } })).data;
+    assertOrThrow(page.staff.find((s: any) => s.id === 'mong').apps.find((a: any) => a.key === 'events').on, 'Events on for Mong');
+    assertEqualOrThrow(db.prepare("SELECT effect FROM user_permission_overrides WHERE user_id='mong' AND permission_id='events.manage'").get().effect, 'allow', 'written as her till permission (events · manage)');
+    const mc = (await api(baseUrl, `${P}/codes`, { method: 'POST', headers: O, body: { userIds: ['mong'], days: 1 } })).data.made[0];
+    assertOrThrow(mc && mc.apps.join() === 'Events', 'a setup code for Mong with Events');
+    const mj = (await api(baseUrl, '/api/staff-join/redeem', { method: 'POST', body: { code: mc.code, pin: '5791', label: 'Mong iPad' } })).data;
+    assertEqualOrThrow((await api(baseUrl, '/api/staff-join/my-apps', { method: 'POST', body: { tokens: mj.tokens } })).data.apps.join(), 'events', 'My apps on her iPad: Events only');
+    const mu = (await api(baseUrl, '/api/payables-app/unlock', { method: 'POST', headers: dev(mj.tokens.payables), body: { pin: '5791' } })).data;
+    assertOrThrow(typeof mu.access_token === 'string', 'Events opens with her PIN');
+    assertEqualOrThrow((await api(baseUrl, '/api/office/events/week', { headers: bearer(mu.access_token) })).status, 200, 'she can open the events week');
+    assertEqualOrThrow((await api(baseUrl, '/api/office/day', { headers: bearer(mu.access_token) })).status, 403, 'but not the rest of Office (Sales check)');
+    assertEqualOrThrow((await api(baseUrl, '/api/payees', { headers: bearer(mu.access_token) })).status, 403, 'nor Payables');
+    assertEqualOrThrow((await api(baseUrl, '/api/office/events/week', { headers: M })).status, 403, 'a manager without events · manage cannot open Events');
+    await api(baseUrl, `${P}/app`, { method: 'POST', headers: O, body: { userId: 'mong', app: 'events', on: false } });
+    assertEqualOrThrow((await api(baseUrl, '/api/office/events/week', { headers: bearer(mu.access_token) })).status, 403, 'switching Events off stops her open session at once');
+    assertEqualOrThrow((await api(baseUrl, '/api/staff-join/my-apps', { method: 'POST', body: { tokens: mj.tokens } })).data.apps.length, 0, 'and it leaves My apps');
 
     console.log('\n─── wrong PINs, new code, remove ───');
     for (let i = 0; i < 4; i += 1) await api(baseUrl, '/api/staff-join/redeem', { method: 'POST', body: { code: lc.code, pin: '0000' } });

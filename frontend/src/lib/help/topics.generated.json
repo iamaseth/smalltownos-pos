@@ -1240,7 +1240,7 @@
     "staff.operational.manage"
    ],
    "words": "schedule roster shift plan week",
-   "body": "1. Go to **Staff schedule**. Drag each person onto a day and shift (**Drop staff here**).\n2. **Copy last week ▾** to start from last week's plan.\n3. Times: **Shift times ▾** → **Save times**.\n4. When it's ready: **Publish week**, so staff see it.\nTip: someone who works but has no till login (security, cleaner): **+ Add person** (schedule only, no login)."
+   "body": "1. Go to **Staff schedule**. Drag each person onto a day and shift (**Drop staff here**).\n2. **Copy last week ▾** to start from last week's plan.\n3. Times: **Shift times ▾** → **Save times**.\n4. When it's ready: **Publish week**, so staff see it.\nTip: someone who works but has no till login (security, cleaner): **+ Add person** (schedule only, no login).\nTip: someone with a login who shouldn't be on the schedule (shared logins, the event coordinator): **Staff days & jobs ▾** → untick them. They stay greyed out there, so you can tick them back on."
   },
   {
    "id": "t70",
@@ -1518,6 +1518,25 @@
    "needs": [],
    "words": "",
    "body": "1. On the till, where it asks for a receipt photo, tap **Scan with your phone**.\n2. Scan the code, take the photo, tap **Send**.\n3. The photo appears on the till."
+  },
+  {
+   "id": "t85",
+   "n": 85,
+   "title": "The Events app (event coordinator)",
+   "section": "Phones and apps",
+   "who": "event coordinator, owner",
+   "takeMe": "Events app",
+   "href": "/events-app",
+   "screens": [
+    "/events-app"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "events.manage"
+   ],
+   "words": "event coordinator events app ipad phone schedule talent mong",
+   "body": "1. The owner adds the coordinator on **Staff** (role **Server**, own PIN), then **Office** → **Staff access** → switch on **Events** → **Make setup code**.\n2. On the iPad or phone: open the link or scan the QR, **Set up this phone**, type the code, then the PIN.\n3. Open **Events**: **Schedule** to plan the week, **Talent** for performers and teachers.\n4. **Lock** when you're done. Next time, only the PIN.\nTip: the Events app opens only Events: no sales, bank, salaries or the rest of Office. Not on the staff schedule? Untick the person in **Staff schedule** → **Staff days & jobs ▾**."
   }
  ]
 }

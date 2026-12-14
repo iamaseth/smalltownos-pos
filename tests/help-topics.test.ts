@@ -103,7 +103,7 @@ test('Office topics show only in Office; staff topics show on their screen', () 
 test('every page in the till menu and every phone app has help', () => {
   const sidebar = fs.readFileSync(path.join(FRONT, 'components', 'layout', 'Sidebar.tsx'), 'utf8');
   const pages = new Set([...sidebar.matchAll(/href: '(\/[a-z0-9-]+)'/g)].map((m) => m[1]));
-  for (const p of ['/cash', '/kds', '/office', '/purchasing', '/payables-app', '/deposit', '/home', '/addon-groups']) pages.add(p);
+  for (const p of ['/cash', '/kds', '/office', '/purchasing', '/payables-app', '/deposit', '/home', '/addon-groups', '/events-app']) pages.add(p);
   // Not covered on purpose, with the reason.
   const NOT_YET: Record<string, string> = {
     '/customers': 'customer list: ask the owner how it is used before writing help',
