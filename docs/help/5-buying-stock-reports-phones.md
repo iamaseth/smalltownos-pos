@@ -107,9 +107,10 @@ Who: everyone with a phone app · Take me there: Apps
 
 ### 83. Take orders on a phone (Phone POS)
 Who: waiters · Take me there: Till
-1. Scan the BackStreet staff card with the phone's camera.
-2. The cashier or a manager types their PIN once to let the phone in.
-3. The phone must be on the same Wi-Fi as the till.
+1. First time: the owner switches on **POS on phone** for you in **Office** → **Staff access** and gives you a setup code (or you scan the BackStreet staff card).
+2. Each shift: the cashier or a manager types their PIN once to let the phone in.
+3. Then type your own PIN. The phone must be on the same Wi-Fi as the till.
+Tip: "POS on phone is not turned on for you" = ask the owner to switch it on in Staff access.
 
 ### 85. The Events app (event coordinator)
 Who: event coordinator, owner · Take me there: Events app

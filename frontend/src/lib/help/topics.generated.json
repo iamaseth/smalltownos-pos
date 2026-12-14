@@ -1500,7 +1500,7 @@
    "check": false,
    "needs": [],
    "words": "",
-   "body": "1. Scan the BackStreet staff card with the phone's camera.\n2. The cashier or a manager types their PIN once to let the phone in.\n3. The phone must be on the same Wi-Fi as the till."
+   "body": "1. First time: the owner switches on **POS on phone** for you in **Office** → **Staff access** and gives you a setup code (or you scan the BackStreet staff card).\n2. Each shift: the cashier or a manager types their PIN once to let the phone in.\n3. Then type your own PIN. The phone must be on the same Wi-Fi as the till.\nTip: \"POS on phone is not turned on for you\" = ask the owner to switch it on in Staff access."
   },
   {
    "id": "t84",

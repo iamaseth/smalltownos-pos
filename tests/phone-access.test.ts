@@ -208,6 +208,12 @@ async function main(): Promise<void> {
     assertEqual(r.status, 403, 'a phone cannot see the card');
 
     console.log('\n─── after the waiter PIN ───');
+    // POS on phone switched off for Baptiste (Office → Staff access): his PIN is refused on the phone.
+    db.prepare(`INSERT INTO user_permission_overrides (user_id, permission_id, effect, updated_by, created_at, updated_at) VALUES ('u-bap', 'pos.phone', 'deny', 'u-mgr', datetime('now'), datetime('now'))`).run();
+    const offPhone = await call(baseUrl, 'POST', '/api/register-access/unlock', { token: phoneToken, body: { pin: '1111' } });
+    assertEqual(offPhone.status, 403, 'POS on phone switched off: the waiter PIN is refused on the phone');
+    assertEqual(offPhone.data.code, 'phone_not_allowed', 'with a clear reason');
+    db.prepare(`DELETE FROM user_permission_overrides WHERE user_id = 'u-bap' AND permission_id = 'pos.phone'`).run();
     const waiter = await call(baseUrl, 'POST', '/api/register-access/unlock', { token: phoneToken, body: { pin: '1111' } });
     assertEqual(waiter.status, 200, 'the waiter unlocks the phone with their own PIN');
     const waiterToken = waiter.data.access_token;

@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import { PAYABLES_GATE, PURCHASING_GATE } from '@/components/purchasing/PhoneGate';
 import { setRegisterSessionToken } from '@/lib/api';
 
-const KEYS = { purchasing: 'backstreet.buyPhone', payables: 'backstreet.payPhone', deposit: 'backstreet.depositPhone' } as const;
+const KEYS = { purchasing: 'backstreet.buyPhone', payables: 'backstreet.payPhone', deposit: 'backstreet.depositPhone', phone: 'flo.phoneCard' } as const;
 const GATES = { purchasing: { gate: PURCHASING_GATE, path: '/purchasing' }, payables: { gate: PAYABLES_GATE, path: '/payables-app' } } as const;
 
 async function call<T>(path: string, body: unknown): Promise<T> {
