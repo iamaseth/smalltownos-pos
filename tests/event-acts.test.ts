@@ -66,6 +66,18 @@ async function main() {
   assert(acts.postSendAt({ date: '2026-12-12', start: '00:30' }, '1h', null) === '2026-12-12 23:30', '1 hour before 00:30 is 23:30 that night');
   assert(acts.postSendAt({ date: '2026-12-12', start: null }, 'same', '12:00') === null, 'no time yet: not scheduled');
 
+  console.log('one calendar: the old week schedule moves in once');
+  events.weekPage('2026-12-14');
+  db.prepare(`INSERT INTO event_types (id, name, colour, default_start, active, created_at, updated_at) VALUES ('ty1', 'Tai chi', 'green', '06:30', 1, datetime('now'), datetime('now'))`).run();
+  db.prepare(`INSERT INTO events (id, type_id, event_date, starts_at, status, created_by, created_at, updated_by, updated_at) VALUES ('ev1', 'ty1', '2026-12-14', '06:30', 'planned', 'own', datetime('now'), 'own', datetime('now'))`).run();
+  db.prepare(`INSERT INTO events (id, type_id, event_date, starts_at, status, created_by, created_at, updated_by, updated_at) VALUES ('ev2', 'ty1', '2026-12-15', '06:30', 'cancelled', 'own', datetime('now'), 'own', datetime('now'))`).run();
+  const moved = acts.actsMonth('2026-12', 'riverside').bookings.filter((b: { act: string }) => b.act === 'Tai chi');
+  assert(moved.length === 1 && moved[0].start === '06:30' && moved[0].end === '07:30' && moved[0].date === '2026-12-14', 'Tai chi (no one on it) became a Riverside act, 1 hour');
+  assert((db.prepare("SELECT status FROM events WHERE id = 'ev1'").get() as { status: string }).status === 'moved', 'the old row is kept, marked moved');
+  assert(acts.riversideShows('2026-12-01', '2026-12-31').length === 1, 'the reports read Riverside acts (the cancelled one is not moved)');
+  const wk = acts.actsMonth(null, 'riverside', '2026-12-14', '2026-12-20');
+  assert(wk.days.length === 7 && wk.days[0] === '2026-12-14' && wk.bookings.length === 1, 'a week view loads just that week');
+
   console.log('bookings');
   const addUser = (id: string, role: string) => db.prepare(`INSERT OR IGNORE INTO users (id, name, email, password, role, is_active, created_at, updated_at) VALUES (?, ?, ?, 'x', ?, 1, datetime('now'), datetime('now'))`).run(id, id, `${id}@ea.test`, role);
   addUser('own', 'owner'); addUser('srv', 'server');

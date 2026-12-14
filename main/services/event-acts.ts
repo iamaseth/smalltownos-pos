@@ -115,8 +115,50 @@ export function actsDb(): Db {
       CREATE INDEX IF NOT EXISTS idx_event_posts_booking ON event_posts(booking_id);
     `);
     ready.add(d);
+    moveWeekScheduleOnce(d);
   }
   return d;
+}
+
+/**
+ * One calendar: the old week schedule (event types + line-up) moves into bookings once, at Riverside.
+ * Each planned event becomes a booking per person on its line-up (with their fee), or, with no one on
+ * it, a booking of an act named after the event type. The old rows are kept, marked 'moved'.
+ */
+function moveWeekScheduleOnce(d: Db): void {
+  const has = (t: string) => !!d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
+  if (!has('events') || !has('event_lineup') || !has('event_types')) return;
+  const rows = d.prepare("SELECT e.*, t.name AS type_name FROM events e LEFT JOIN event_types t ON t.id = e.type_id WHERE e.status = 'planned'").all() as { id: string; event_date: string; starts_at: string; ends_at: string | null; note: string | null; type_name: string | null; created_by: string }[];
+  if (rows.length === 0) return;
+  const t = now();
+  const actFor = (name: string): string => {
+    const hit = d.prepare('SELECT id FROM event_talent WHERE lower(name) = lower(?)').get(name) as { id: string } | undefined;
+    if (hit) return hit.id;
+    const id = randomUUID();
+    d.prepare(`INSERT INTO event_talent (id, name, kind, colour, active, created_at, updated_at) VALUES (?, ?, '', 'pink', 1, ?, ?)`).run(id, name, t, t);
+    return id;
+  };
+  withTxn(() => {
+    const ins = d.prepare(`INSERT INTO event_bookings (id, venue, talent_id, show_date, starts_at, ends_at, price_cents, note, created_by, created_at, updated_by, updated_at)
+      VALUES (?, 'riverside', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const e of rows) {
+      const lineup = d.prepare('SELECT talent_id, fee_cents FROM event_lineup WHERE event_id = ? ORDER BY sort_order').all(e.id) as { talent_id: string; fee_cents: number | null }[];
+      const end = e.ends_at ?? hhmm(mins(e.starts_at) + 60);
+      const who = lineup.length ? lineup : [{ talent_id: actFor(e.type_name ?? 'Event'), fee_cents: null }];
+      for (const l of who) ins.run(randomUUID(), l.talent_id, e.event_date, e.starts_at, end, l.fee_cents, e.note, e.created_by || 'system', t, e.created_by || 'system', t);
+      d.prepare("UPDATE events SET status = 'moved', updated_at = ? WHERE id = ?").run(t, e.id);
+    }
+  });
+}
+
+/** Riverside's acts between two dates, for the shift report and Promotions (Bassac Lane is never in them). */
+export function riversideShows(from: string, to: string): { id: string; date: string; start: string | null; end: string | null; act: string; feeCents: number; paidFromDrawer: boolean }[] {
+  const d = actsDb();
+  return (d.prepare(`SELECT b.id, b.show_date AS date, b.starts_at AS start, b.ends_at AS "end", COALESCE(t.name, 'Act') AS act, COALESCE(b.price_cents, 0) AS feeCents,
+      b.drawer_movement_id IS NOT NULL AS paidFromDrawer
+    FROM event_bookings b LEFT JOIN event_talent t ON t.id = b.talent_id WHERE b.venue = 'riverside' AND b.show_date >= ? AND b.show_date <= ? ORDER BY b.show_date, b.starts_at`)
+    .all(from, to) as { id: string; date: string; start: string | null; end: string | null; act: string; feeCents: number; paidFromDrawer: number }[])
+    .map((r) => ({ ...r, paidFromDrawer: !!r.paidFromDrawer }));
 }
 
 /* ── small checks ── */
@@ -226,10 +268,15 @@ function monthBounds(raw: unknown): { month: string; from: string; to: string } 
 }
 
 /* ── the page ── */
-export function actsMonth(rawMonth: unknown, rawVenue: unknown) {
+export function actsMonth(rawMonth: unknown, rawVenue: unknown, rawFrom?: unknown, rawTo?: unknown) {
   const d = actsDb();
   const v = rawVenue ? venue(rawVenue) : 'riverside';
-  const { month, from, to } = monthBounds(rawMonth);
+  let { month, from, to } = monthBounds(rawMonth);
+  if (rawFrom && rawTo) {
+    from = date(rawFrom); to = date(rawTo);
+    if (to < from || addDays(from, 42) < to) bad('Pick up to six weeks.');
+    month = from.slice(0, 7);
+  }
   const talent = (d.prepare('SELECT id, name, kind, colour, usual_fee_cents, active FROM event_talent ORDER BY active DESC, name COLLATE NOCASE').all() as TalentRow[])
     .map((t) => ({ id: t.id, name: t.name, kind: t.kind, colour: t.colour, usualFeeCents: t.usual_fee_cents, active: t.active === 1 }));
   const nameOf = new Map(talent.map((t) => [t.id, t.name]));

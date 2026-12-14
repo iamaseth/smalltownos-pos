@@ -130,52 +130,69 @@ function BigPoster({ b, busy, onClose, onChange }: { b: Booking; busy: boolean; 
 export function ActsView({ view }: { view: 'acts' | 'posters' | 'posts' }) {
   const [page, setPage] = useState<Month | null>(null);
   const [venue, setVenue] = useState<Venue>('riverside');
-  const [month, setMonth] = useState<string | null>(null);
+  const [mode, setMode] = useState<Mode>('week');
+  const [anchor, setAnchor] = useState<string>(todayLocal());
   const [err, setErr] = useState<string | null>(null);
   const [warn, setWarn] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
-  const [over, setOver] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [bigId, setBigId] = useState<string | null>(null);
   const [newAct, setNewAct] = useState<null | { name: string; price: string }>(null);
+  const shown: Mode = view === 'acts' ? mode : 'month';
+  const query = useMemo(() => rangeOf(shown, anchor), [shown, anchor]);
 
-  const load = useCallback((m: string | null, v: Venue) => {
-    api.get<Month>('/office/events/acts/month', { params: { venue: v, ...(m ? { month: m } : {}) } })
-      .then(({ data }) => { setPage(data); setMonth(data.month); setErr(null); })
+  const load = useCallback((q: Record<string, string>, v: Venue) => {
+    api.get<Month>('/office/events/acts/month', { params: { venue: v, ...q } })
+      .then(({ data }) => { setPage(data); setErr(null); })
       .catch((x) => setErr(errText(x)));
   }, []);
   // After the first paint, so the page renders the same on the server and in the browser.
-  useEffect(() => { void Promise.resolve().then(() => { const v = readVenue(); setVenue(v); load(null, v); }); }, [load]);
+  useEffect(() => { void Promise.resolve().then(() => { const v = readVenue(); setVenue(v); setMode(readMode()); }); }, []);
+  useEffect(() => { void Promise.resolve().then(() => load(query, venue)); }, [load, query, venue]);
 
   const post = useCallback(async <R,>(p: string, body: Record<string, unknown>): Promise<R | null | false> => {
     setBusy(true);
     try {
-      const { data } = await api.post<{ page: Month; result: R }>(`/office/events/acts${p}`, { month, venue, ...body });
+      const { data } = await api.post<{ page: Month; result: R }>(`/office/events/acts${p}`, { ...query, venue, ...body });
       setPage(data.page); setErr(null);
       return data.result;
     } catch (x) { setErr(errText(x)); return false; } finally { setBusy(false); }
-  }, [month, venue]);
+  }, [query, venue]);
 
-  const switchVenue = (v: Venue) => { setVenue(v); keepVenue(v); setOpenId(null); setPicked(null); load(month, v); };
+  const switchVenue = (v: Venue) => { setVenue(v); keepVenue(v); setOpenId(null); setPicked(null); };
+  const switchMode = (m: Mode) => { setMode(m); keepMode(m); };
   const actOf = useMemo(() => new Map((page?.talent ?? []).map((t) => [t.id, t])), [page]);
   const open = page?.bookings.find((b) => b.id === openId) ?? null;
   const big = page?.bookings.find((b) => b.id === bigId) ?? null;
+  const shownWarn = (w: string[]) => setWarn(w.filter((x) => !x.startsWith('No time yet')));
 
-  const book = async (talentId: string, date: string) => {
-    setPicked(null); setOver(null);
-    const r = await post<{ id: string; warnings: string[] }>('/booking', { booking: { venue, talentId, date } });
-    if (r) { setWarn(r.warnings.filter((w) => !w.startsWith('No time yet'))); setOpenId(r.id); }
+  /** A new booking: on a day (Month), or on a time (Day / Week: 1 hour, then drag its edge). */
+  const book = async (talentId: string, date: string, startMin: number | null) => {
+    setPicked(null);
+    const times = startMin == null ? {} : { start: hhmm(startMin), end: hhmm(startMin + 60) };
+    const r = await post<{ id: string; warnings: string[] }>('/booking', { booking: { venue, talentId, date, ...times } });
+    if (r) { shownWarn(r.warnings); if (startMin == null) setOpenId(r.id); }
   };
-  const move = async (id: string, date: string) => {
-    setOver(null);
-    const r = await post<{ id: string; warnings: string[] }>('/booking', { booking: { id, date } });
-    if (r && r.warnings.length) setWarn(r.warnings.filter((w) => !w.startsWith('No time yet')));
+  /** Move a booking to another day (Month) or another day and time (Day / Week), keeping its length. */
+  const move = async (b: Booking, date: string, startMin: number | null) => {
+    const fields: Record<string, unknown> = { id: b.id, date };
+    if (startMin != null) {
+      const len = b.start ? span(b.start, b.end)[1] - span(b.start, b.end)[0] : 60;
+      fields.start = hhmm(startMin); fields.end = hhmm(startMin + len);
+    }
+    const r = await post<{ id: string; warnings: string[] }>('/booking', { booking: fields });
+    if (r) shownWarn(r.warnings);
   };
-  const drop = (date: string, data: string) => {
+  const resize = async (b: Booking, endMin: number) => {
+    const r = await post<{ id: string; warnings: string[] }>('/booking', { booking: { id: b.id, end: hhmm(endMin) } });
+    if (r) shownWarn(r.warnings);
+  };
+  const drop = (date: string, startMin: number | null, data: string) => {
     const [kind, id] = data.split(':');
-    if (kind === 'act' && id) void book(id, date);
-    if (kind === 'booking' && id) void move(id, date);
+    if (kind === 'act' && id) void book(id, date, startMin);
+    const b = kind === 'booking' ? page?.bookings.find((x) => x.id === id) : undefined;
+    if (b) void move(b, date, startMin);
   };
   const upload = async (b: Booking, kind: 'poster' | 'invoice', f: File) => {
     setBusy(true);
@@ -194,15 +211,24 @@ export function ActsView({ view }: { view: 'acts' | 'posters' | 'posts' }) {
               className={`h-9 rounded-lg px-4 text-sm font-semibold ${venue === v.id ? 'bg-neutral-900 text-white' : ''}`}>{v.name}</button>
           ))}
         </div>
+        {view === 'acts' && (
+          <div className="flex rounded-xl border border-neutral-300 bg-white p-1" role="radiogroup" aria-label="View">
+            {(['day', 'week', 'month'] as Mode[]).map((m) => (
+              <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => switchMode(m)}
+                className={`h-9 rounded-lg px-4 text-sm font-semibold ${mode === m ? 'bg-neutral-900 text-white' : ''}`}>{MODE_NAME[m]}</button>
+            ))}
+          </div>
+        )}
         <div className="flex h-10 items-center rounded-lg border border-neutral-200 bg-white">
-          <button type="button" aria-label="Previous month" className="h-10 w-10 text-lg" onClick={() => load(shiftMonth(page.month, -1), venue)}>‹</button>
-          <span className="min-w-36 text-center font-bold">{monthTitle(page.month)}</span>
-          <button type="button" aria-label="Next month" className="h-10 w-10 text-lg" onClick={() => load(shiftMonth(page.month, 1), venue)}>›</button>
+          <button type="button" aria-label="Back" className="h-10 w-10 text-lg" onClick={() => setAnchor(step(shown, anchor, -1))}>‹</button>
+          <span className="min-w-40 px-1 text-center font-bold">{rangeTitle(shown, anchor)}</span>
+          <button type="button" aria-label="Forward" className="h-10 w-10 text-lg" onClick={() => setAnchor(step(shown, anchor, 1))}>›</button>
         </div>
+        <button type="button" onClick={() => setAnchor(todayLocal())} className="h-10 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold">Today</button>
       </div>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         {([
-          [`${page.venueName} acts this month`, money(venue === 'riverside' ? page.totals.riversideCents : page.totals.bassacCents)],
+          [`${page.venueName} acts ${shown === 'day' ? 'this day' : shown === 'week' ? 'this week' : 'this month'}`, money(venue === 'riverside' ? page.totals.riversideCents : page.totals.bassacCents)],
           ['Still to pay', money(page.totals.toPayCents)],
           ['Posts waiting', String(page.totals.postsWaiting)],
           ['Without a poster', String(page.totals.postersMissing)],
@@ -312,7 +338,7 @@ export function ActsView({ view }: { view: 'acts' | 'posters' | 'posts' }) {
     <section className="space-y-3" aria-label="Acts">
       {top}
       <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-2xl border border-neutral-200 bg-white p-3 shadow-sm">
-        <span className="text-sm font-semibold">Acts: drag onto a day</span>
+        <span className="text-sm font-semibold">{shown === 'month' ? 'Acts: drag onto a day' : 'Acts: drag onto a time'}</span>
         {acts.map((t) => (
           <button key={t.id} type="button" draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', `act:${t.id}`)}
             onClick={() => setPicked((p) => (p === t.id ? null : t.id))} aria-pressed={picked === t.id}
@@ -321,41 +347,18 @@ export function ActsView({ view }: { view: 'acts' | 'posters' | 'posts' }) {
           </button>
         ))}
         <button type="button" onClick={() => setNewAct({ name: '', price: '' })} className="h-9 rounded-lg border border-dashed border-neutral-400 px-3 text-sm font-semibold">+ New act</button>
-        {picked && <p className="w-full text-sm text-teal-900">Now tap a day for <b>{actOf.get(picked)?.name}</b>. Tap the act again to cancel.</p>}
+        {picked && <p className="w-full text-sm text-teal-900">Now tap {shown === 'month' ? 'a day' : 'a time'} for <b>{actOf.get(picked)?.name}</b>. Tap the act again to cancel.</p>}
       </div>
 
-      <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
-        {page.days.map((d) => {
-          const list = mine.filter((b) => b.date === d);
-          return (
-            <div key={d}
-              onDragOver={(e) => { e.preventDefault(); setOver(d); }} onDragLeave={() => setOver((k) => (k === d ? null : k))}
-              onDrop={(e) => { e.preventDefault(); drop(d, e.dataTransfer.getData('text/plain')); }}
-              onClick={() => { if (picked) void book(picked, d); }}
-              className={`grid grid-cols-[72px_1fr] gap-2 border-t border-neutral-100 p-1.5 first:border-t-0 ${over === d ? 'bg-teal-50' : isWeekend(d) ? 'bg-slate-50' : ''} ${picked ? 'cursor-pointer' : ''}`}>
-              <span className="pt-2 text-sm font-semibold text-neutral-700">{dayName(d)}</span>
-              <div className="flex min-h-11 flex-wrap items-start gap-2">
-                {list.map((b) => (
-                  <button key={b.id} type="button" draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', `booking:${b.id}`)}
-                    onClick={(e) => { e.stopPropagation(); setPicked(null); setOpenId(b.id); }}
-                    className="flex min-w-44 items-center gap-2 rounded-xl border border-neutral-300 bg-white p-1.5 text-left hover:border-teal-700">
-                    {b.poster ? <Thumb id={b.poster.id} alt="" className="h-10 w-8 rounded" /> : <span className="flex h-10 w-8 items-center justify-center rounded border border-dashed border-neutral-300 text-xs text-neutral-500">+</span>}
-                    <span className="flex-1 leading-tight">
-                      <span className="block text-sm font-bold">{b.act}</span>
-                      <span className="block text-xs text-neutral-600">{timeText(b)} · {money(b.priceCents)}</span>
-                      {(b.warnings.some((w) => !w.startsWith('No time yet')) || !b.invoice) && (
-                        <span className="block text-xs text-amber-800">{b.warnings.some((w) => !w.startsWith('No time yet')) ? 'Check times' : 'Invoice missing'}</span>
-                      )}
-                    </span>
-                    <span className={`rounded-md px-1.5 py-0.5 text-xs font-semibold ${b.paid ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>{b.paid ? 'Paid' : 'To pay'}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <p className="text-xs text-neutral-600">Tap an act to change its time, price, poster, invoice and posts. Drag it to move it to another day. Times after midnight belong to that night (01:00 on Sat is Saturday night).</p>
+      {shown === 'month'
+        ? <MonthGrid days={page.days} bookings={mine} picked={picked} onDrop={(d, data) => drop(d, null, data)} onTapDay={(d) => { if (picked) void book(picked, d, null); else { setAnchor(d); switchMode('day'); } }} onOpen={(id) => { setPicked(null); setOpenId(id); }} />
+        : <TimeGrid days={page.days} bookings={mine} picked={picked} busy={busy}
+            onDrop={(d, m, data) => drop(d, m, data)} onTapSlot={(d, m) => { if (picked) void book(picked, d, m); }}
+            onOpen={(id) => { setPicked(null); setOpenId(id); }} onResize={(b, endMin) => void resize(b, endMin)}
+            onDayName={(d) => { setAnchor(d); switchMode('day'); }} />}
+      <p className="text-xs text-neutral-600">{shown === 'month'
+        ? 'Drop an act on a day, then add the time in Day or Week. Tap a day to open it.'
+        : 'Drop an act on a time: it starts there, 1 hour long. Drag its bottom edge to make it longer or shorter (30 minutes at a time). Drag the act to move it. Tap it for price, poster, invoice and posts. Times after midnight belong to that night.'}</p>
 
       {newAct && (
         <Sheet title="New act" onClose={() => setNewAct(null)}>
@@ -373,6 +376,167 @@ export function ActsView({ view }: { view: 'acts' | 'posters' | 'posts' }) {
       )}
       {bigView}{sheet}
     </section>
+  );
+}
+
+/* ── the calendar: Day, Week and Month ── */
+type Mode = 'day' | 'week' | 'month';
+const MODE_NAME: Record<Mode, string> = { day: 'Day', week: 'Week', month: 'Month' };
+const MODE_KEY = 'backstreet.eventsView';
+function readMode(): Mode { try { const m = localStorage.getItem(MODE_KEY); return m === 'day' || m === 'month' ? m : 'week'; } catch { return 'week'; } }
+function keepMode(m: Mode) { try { localStorage.setItem(MODE_KEY, m); } catch { /* private mode */ } }
+function todayLocal(): string { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function plusDays(d: string, n: number): string { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
+function mondayOf(d: string): string { return plusDays(d, -((new Date(`${d}T12:00:00Z`).getUTCDay() + 6) % 7)); }
+function rangeOf(m: Mode, a: string): Record<string, string> {
+  if (m === 'month') return { month: a.slice(0, 7) };
+  if (m === 'day') return { from: a, to: a };
+  const mon = mondayOf(a);
+  return { from: mon, to: plusDays(mon, 6) };
+}
+function step(m: Mode, a: string, n: number): string {
+  if (m === 'day') return plusDays(a, n);
+  if (m === 'week') return plusDays(a, 7 * n);
+  return `${shiftMonth(a.slice(0, 7), n)}-01`;
+}
+function rangeTitle(m: Mode, a: string): string {
+  if (m === 'month') return monthTitle(a.slice(0, 7));
+  if (m === 'day') return longDay(a);
+  const mon = mondayOf(a); const sun = plusDays(mon, 6);
+  const f = (d: string, o: Intl.DateTimeFormatOptions) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { ...o, timeZone: 'UTC' });
+  return `${f(mon, { day: 'numeric', month: 'short' })} – ${f(sun, { day: 'numeric', month: 'short' })}`;
+}
+/** Minutes from midnight of the night's date: 01:00 after midnight is 25:00 of that night. */
+const NIGHT = 6 * 60;
+const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const nightMin = (t: string) => { const m = toMin(t); return m < NIGHT ? m + 1440 : m; };
+function span(start: string, end: string | null): [number, number] {
+  const a = nightMin(start);
+  if (!end) return [a, a + 60];
+  let b = nightMin(end);
+  if (b <= a) b += 1440;
+  return [a, b];
+}
+const hhmm = (m: number) => { const x = ((m % 1440) + 1440) % 1440; return `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`; };
+const ROW_H = 26;
+const FIRST = NIGHT; const LAST = 27 * 60; // 06:00 to 03:00
+const FOLD_FROM = 10 * 60; const FOLD_TO = 17 * 60; // the quiet middle of the day, folded unless used
+
+function TimeGrid({ days, bookings, picked, busy, onDrop, onTapSlot, onOpen, onResize, onDayName }: {
+  days: string[]; bookings: Booking[]; picked: string | null; busy: boolean;
+  onDrop: (d: string, m: number, data: string) => void; onTapSlot: (d: string, m: number) => void; onOpen: (id: string) => void;
+  onResize: (b: Booking, endMin: number) => void; onDayName: (d: string) => void;
+}) {
+  const [showDay, setShowDay] = useState(false);
+  const [over, setOver] = useState<string | null>(null);
+  const [grow, setGrow] = useState<null | { id: string; y0: number; len0: number; len: number; start: number }>(null);
+  const timed = bookings.filter((b) => b.start);
+  const usesDay = timed.some((b) => { const [a, z] = span(b.start as string, b.end); return a < FOLD_TO && z > FOLD_FROM; });
+  const open = showDay || usesDay;
+  const rows: number[] = [];
+  for (let m = FIRST; m < LAST; m += 30) if (open || m < FOLD_FROM || m >= FOLD_TO) rows.push(m);
+  const yOf = (m: number) => {
+    let i = rows.findIndex((r) => r + 30 > m);
+    if (i < 0) i = rows.length;
+    const r = rows[i];
+    return i * ROW_H + (r != null && m > r ? ((m - r) / 30) * ROW_H : 0);
+  };
+  const untimed = bookings.filter((b) => !b.start);
+  return (
+    <div className="overflow-x-auto rounded-2xl border border-neutral-200 bg-white">
+      <div className="grid" style={{ gridTemplateColumns: `52px repeat(${days.length}, minmax(${days.length > 1 ? 110 : 200}px, 1fr))` }}>
+        <div className="border-b border-neutral-200" />
+        {days.map((d) => (
+          <div key={d} className="border-b border-l border-neutral-200 px-2 py-1.5">
+            <button type="button" onClick={() => onDayName(d)} className="text-sm font-bold hover:underline">{dayName(d)}</button>
+            {untimed.filter((b) => b.date === d).map((b) => (
+              <button key={b.id} type="button" draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', `booking:${b.id}`)} onClick={() => onOpen(b.id)}
+                className="mt-1 block w-full truncate rounded-md border border-dashed border-pink-300 bg-pink-50 px-1.5 py-0.5 text-left text-xs text-pink-900">{b.act} · time?</button>
+            ))}
+          </div>
+        ))}
+        <div className="relative">
+          {rows.map((m, i) => (
+            <div key={m} style={{ height: ROW_H }} className={`border-b border-neutral-100 pr-1 text-right text-[11px] text-neutral-500 ${i > 0 && rows[i - 1] + 30 !== m ? 'border-t-2 border-t-neutral-300' : ''}`}>{m % 60 === 0 ? hhmm(m) : ''}</div>
+          ))}
+        </div>
+        {days.map((d) => {
+          const list = timed.filter((b) => b.date === d).map((b) => ({ b, s: span(b.start as string, b.end) })).sort((x, y) => x.s[0] - y.s[0]);
+          const lanes: number[] = [];
+          const laneOf = list.map(({ s }) => { let k = lanes.findIndex((endAt) => endAt <= s[0]); if (k < 0) { k = lanes.length; lanes.push(s[1]); } else lanes[k] = s[1]; return k; });
+          const n = Math.max(1, lanes.length);
+          return (
+            <div key={d} className="relative border-l border-neutral-200" style={{ height: rows.length * ROW_H }}
+              onPointerMove={(e) => { if (grow) { const steps = Math.round((e.clientY - grow.y0) / ROW_H); setGrow({ ...grow, len: Math.max(30, Math.min(grow.len0 + steps * 30, LAST - grow.start)) }); } }}
+              onPointerUp={() => { if (grow) { const g = grow; setGrow(null); const b = bookings.find((x) => x.id === g.id); if (b && g.len !== g.len0) onResize(b, g.start + g.len); } }}>
+              {rows.map((m) => {
+                const key = `${d}|${m}`;
+                return (
+                  <div key={m} style={{ height: ROW_H }}
+                    onDragOver={(e) => { e.preventDefault(); setOver(key); }} onDragLeave={() => setOver((k) => (k === key ? null : k))}
+                    onDrop={(e) => { e.preventDefault(); setOver(null); onDrop(d, m, e.dataTransfer.getData('text/plain')); }}
+                    onClick={() => onTapSlot(d, m)}
+                    className={`border-b ${m % 60 === 0 ? 'border-neutral-100' : 'border-dashed border-neutral-100'} ${over === key ? 'bg-teal-100' : ''} ${picked ? 'cursor-pointer hover:bg-teal-50' : ''}`} />
+                );
+              })}
+              {list.map(({ b, s }, i) => {
+                const len = grow?.id === b.id ? grow.len : s[1] - s[0];
+                const top = yOf(s[0]);
+                const height = Math.max(ROW_H - 2, yOf(s[0] + len) - top - 2);
+                const warn = b.warnings.some((w) => !w.startsWith('No time yet'));
+                return (
+                  <div key={b.id} draggable={!grow} onDragStart={(e) => e.dataTransfer.setData('text/plain', `booking:${b.id}`)}
+                    onClick={(e) => { e.stopPropagation(); onOpen(b.id); }} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(b.id); }}
+                    className={`absolute cursor-pointer overflow-hidden rounded-lg border px-1.5 py-0.5 text-xs leading-tight ${warn ? 'border-amber-400 bg-amber-50 text-amber-900' : 'border-pink-300 bg-pink-50 text-pink-900'}`}
+                    style={{ top: top + 1, height, left: `calc(${(i < laneOf.length ? laneOf[i] : 0) * (100 / n)}% + 2px)`, width: `calc(${100 / n}% - 4px)` }}>
+                    <span className="block truncate font-bold">{b.act}</span>
+                    <span className="block truncate">{hhmm(s[0])}–{hhmm(s[0] + len)} · {money(b.priceCents)}{b.paid ? ' · paid' : ''}</span>
+                    {warn && <span className="block truncate">Check times</span>}
+                    <span aria-label="Drag to make longer or shorter" role="slider" aria-valuenow={len} tabIndex={-1}
+                      onClick={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => { if (busy) return; e.stopPropagation(); e.preventDefault(); setGrow({ id: b.id, y0: e.clientY, len0: s[1] - s[0], len: s[1] - s[0], start: s[0] }); }}
+                      className="absolute inset-x-0 bottom-0 flex h-3 cursor-ns-resize touch-none items-center justify-center">
+                      <span className="block h-1 w-7 rounded bg-pink-400" />
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+      {!usesDay && (
+        <button type="button" onClick={() => setShowDay((x) => !x)} className="w-full border-t border-neutral-200 py-1.5 text-xs font-semibold text-neutral-600">
+          {showDay ? 'Hide 10:00 – 17:00' : 'Show 10:00 – 17:00'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function MonthGrid({ days, bookings, picked, onDrop, onTapDay, onOpen }: {
+  days: string[]; bookings: Booking[]; picked: string | null; onDrop: (d: string, data: string) => void; onTapDay: (d: string) => void; onOpen: (id: string) => void;
+}) {
+  const [over, setOver] = useState<string | null>(null);
+  const pad = days.length ? (new Date(`${days[0]}T12:00:00Z`).getUTCDay() + 6) % 7 : 0;
+  return (
+    <div className="grid grid-cols-7 overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+      {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((w) => <div key={w} className="border-b border-neutral-200 bg-neutral-50 px-2 py-1 text-xs font-semibold text-neutral-600">{w}</div>)}
+      {Array.from({ length: pad }, (_, i) => <div key={`p${i}`} className="border-b border-l border-neutral-100 bg-neutral-50" />)}
+      {days.map((d) => (
+        <div key={d} onDragOver={(e) => { e.preventDefault(); setOver(d); }} onDragLeave={() => setOver((k) => (k === d ? null : k))}
+          onDrop={(e) => { e.preventDefault(); setOver(null); onDrop(d, e.dataTransfer.getData('text/plain')); }}
+          onClick={() => onTapDay(d)}
+          className={`min-h-24 cursor-pointer border-b border-l border-neutral-100 p-1 ${over === d ? 'bg-teal-100' : isWeekend(d) ? 'bg-slate-50' : ''} ${picked ? 'hover:bg-teal-50' : ''}`}>
+          <span className="text-xs font-semibold text-neutral-600">{Number(d.slice(8))}</span>
+          {bookings.filter((b) => b.date === d).map((b) => (
+            <button key={b.id} type="button" draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', `booking:${b.id}`)}
+              onClick={(e) => { e.stopPropagation(); onOpen(b.id); }}
+              className="mt-0.5 block w-full truncate rounded bg-pink-50 px-1 text-left text-[11px] text-pink-900">{b.start ?? 'time?'} {b.act}</button>
+          ))}
+        </div>
+      ))}
+    </div>
   );
 }
 

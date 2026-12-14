@@ -212,7 +212,7 @@ const COPY = {
     fromList: 'from Known payers',
     change: 'Change',
   },
-  subs: { sales: 'Sales', pl: 'Profit and loss', phones: 'Deposit app', accounts: 'Accounts', bankrec: 'This month', bank: 'Add bank messages', deposits: 'Deposits', card: 'Card payouts', day: 'Day', week: 'Week', month: 'Month', acts: 'Acts', posters: 'Posters', posts: 'Posts to make', pay: 'Talent pay', events: 'Week schedule', talent: 'Talent', promos: 'Promotions and free items', shifts: 'By shift' } as Record<string, string>,
+  subs: { sales: 'Sales', pl: 'Profit and loss', phones: 'Deposit app', accounts: 'Accounts', bankrec: 'This month', bank: 'Add bank messages', deposits: 'Deposits', card: 'Card payouts', day: 'Day', week: 'Week', month: 'Month', acts: 'Calendar', posters: 'Posters', posts: 'Posts to make', pay: 'Talent pay', events: 'Calendar', talent: 'Talent', promos: 'Promotions and free items', shifts: 'By shift' } as Record<string, string>,
   pl: {
     title: 'Profit and loss',
     sales: 'Sales', cost: 'Cost of food and drinks', expenses: 'Running costs', other: 'Other income and costs',
@@ -2185,7 +2185,7 @@ export default function OfficePage() {
     page === 'bankrec' ? (['bankrec', 'bank', 'deposits', 'card', 'accounts', 'phones'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
       : page === 'sales' ? (['day', 'week'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
         : page === 'reports' ? (['sales', 'pl', 'promos', 'shifts'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
-        : page === 'events' ? (['acts', 'posters', 'posts', 'pay', 'events', 'talent'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
+        : page === 'events' ? (['acts', 'posters', 'posts', 'pay', 'talent'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
         : page === 'accounting' ? (['day', 'month'] as const).map((v) => ({ id: v, active: booksPeriod === v, go: () => setBooksPeriod(v) }))
           : [];
   const bookMonth = (view === 'books' && booksPeriod === 'month') || view === 'pl' || view === 'tax' || view === 'bankrec';
@@ -2369,9 +2369,9 @@ export default function OfficePage() {
       {view === 'sales' && today && <SalesReportView today={today} />}
       {view === 'partners' && <PartnersView />}
       {view === 'access' && <StaffAccessView />}
-      {(view === 'acts' || view === 'posters' || view === 'posts') && <ActsView view={view} />}
+      {(view === 'acts' || view === 'events' || view === 'posters' || view === 'posts') && <ActsView view={view === 'events' ? 'acts' : view} />}
       {view === 'pay' && <div className="max-w-2xl"><TalentPay /></div>}
-      {(view === 'events' || view === 'talent') && <EventsView view={view} />}
+      {view === 'talent' && <EventsView view="talent" />}
       {view === 'promos' && <PromotionsView />}
       {view === 'shifts' && <ShiftProfitView />}
       {view === 'help' && <HelpUsageView />}

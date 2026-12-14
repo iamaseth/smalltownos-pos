@@ -91,7 +91,7 @@ Who: owner · Take me there: Office → Reports → Promotions and free items
 Who: owner · Take me there: Staff → the person → Salary
 1. Type each person's monthly salary and pay day. Only you enter salaries.
 2. Mark months already paid, so they don't show as owed.
-3. Switch on **Staff pay** for Ly and Thida (Staff access, topic 55) so they can pay wages from their phones.
+3. Switch on Payroll: staff for the people who pay wages (Staff access, topic 55), so they can pay from their phones.
 *[check on demo]*
 
 ### 52. By shift (is the morning overstaffed?)
@@ -119,15 +119,15 @@ Tip: the photo needs the Google AI key on Railway. Without it, type the numbers 
 
 ## Events, staff and computers
 
-### 54. Events: acts for Riverside and Bassac Lane
-Who: owner, event coordinator · Take me there: Office → Events → Acts
-1. Pick the place at the top: **Riverside** or **Bassac Lane**. The acts are the same for both.
-2. **+ New act**: the name and the usual price → **Add act**.
-3. Drag the act onto a day. On an iPad: tap the act, then tap the day.
-4. Tap the act on the day: **Starts**, **Ends**, **Price $** for that night → **Save**.
-5. **Upload poster**, and the invoice: **Take photo or upload**.
+### 54. Events calendar (Riverside and Bassac Lane)
+Who: owner, event coordinator · Take me there: Office → Events → Calendar
+1. Pick the place at the top: **Riverside** or **Bassac Lane**, and **Day**, **Week** or **Month**. The acts are the same for both places.
+2. **+ New act** for a new band, DJ or class (yoga, tai chi…): the name and the usual price → **Add act**.
+3. **Week** or **Day**: drag the act onto a time. It starts there, 1 hour long. Drag its bottom edge to make it longer or shorter, 30 minutes at a time. Drag the act to move it. On an iPad: tap the act, then tap the time.
+4. **Month**: drag the act onto a day, then add the time in **Day** or **Week**.
+5. Tap the act: **Price $** for that night, **Upload poster**, the invoice (**Take photo or upload**) and posts.
 6. Yellow notes are only a warning: the act is booked twice that night, the times overlap, or there are less than 40 minutes between the two places.
-Tip: a set after midnight (01:00 on Saturday) belongs to Saturday night. Bassac Lane is only kept here: it is not in Riverside's money or reports.
+Tip: a set after midnight (01:00 on Saturday) belongs to Saturday night. **Show 10:00 – 17:00** opens the middle of the day. Bassac Lane is only kept here: it is not in Riverside's money or reports.
 
 ### 87. Event posters and posts
 Who: owner, event coordinator · Take me there: Office → Events → Posters
@@ -136,16 +136,9 @@ Who: owner, event coordinator · Take me there: Office → Events → Posters
 3. **Posts to make**: until Postiz is connected, **Copy text**, post it with the poster, then **Posted**.
 Tip: change the act's time and its posts move with it.
 
-### 88. The week schedule (classes and other events)
-Who: owner, event coordinator · Take me there: Office → Events → Week schedule
-1. **+ Add your first event type** (or **+ New event type**): yoga, quiz…
-2. **Add an event**: day, time, type, and the person from **Talent** (type their name; **+ Add person** if new). **Fee $** and **Free food and drinks**.
-3. **Copy last week** to repeat the same plan.
-Never write ID numbers, home addresses or bank details here.
-
 ### 55. Staff access (phones and apps)
 Who: owner · Take me there: Office → Staff access
-1. Choose the person and switch on their apps (Staff pay, Purchasing…).
+1. Choose the person and switch on their apps (Payroll, Purchasing…).
 2. **Make setup code** → **Print codes** or **Copy link for Telegram**. They scan the QR with their phone camera.
 3. **Remove phone** if a phone is lost or the person leaves.
 Tip: the person needs a till PIN first (Staff page). A setup code is private: never post it in a group.

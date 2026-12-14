@@ -18,6 +18,7 @@
  * Who: Office, and managers with "reports · shift". Each person's daily cost only with "staff · pay".
  * Times in the database are UTC; shifts are cut in the shop's time zone.
  */
+import { riversideShows } from './event-acts';
 import { getDatabase, getSettingValue, tenantBusinessDayStartTime, upsertSettings, dayBoundsInTimezone } from '../db';
 import { tenantTimezone } from '../routes/cash-closures';
 
@@ -222,7 +223,8 @@ export function shiftProfit(input: { from: unknown; to: unknown; withPeople?: bo
   const hourly = new Map<string, number>();
   const events: ShiftProfit['events'] = [];
   const hasMoves = hasTable(db, 'cash_drawer_movements');
-  const hasEvents = hasTable(db, 'events') && hasTable(db, 'event_lineup') && hasTable(db, 'event_types');
+  // Riverside's acts from the Events calendar (Bassac Lane is never in this report).
+  const shows = riversideShows(from, to);
 
   const days: ShiftDay[] = [];
   for (const date of dates) {
@@ -248,6 +250,8 @@ export function shiftProfit(input: { from: unknown; to: unknown; withPeople?: bo
       for (const m of db.prepare(`SELECT created_at, amount_cents, reason FROM cash_drawer_movements WHERE movement_type = 'pay_out' AND voided_at IS NULL AND created_at >= ? AND created_at < ?`).all(startUtc, endUtc) as { created_at: string; amount_cents: number; reason: string | null }[]) {
         const why = String(m.reason || '');
         if (/^tip jar/i.test(why) || /^staff (wages|advance)/i.test(why)) continue;
+        // Talent pay from the drawer: the act's fee is already counted from the calendar below.
+        if (/^talent · /i.test(why)) continue;
         const sh = shiftOf(m.created_at);
         const usd = (Number(m.amount_cents) || 0) / 100;
         if (/staff/i.test(why)) n[sh].staffFood += usd;
@@ -255,16 +259,11 @@ export function shiftProfit(input: { from: unknown; to: unknown; withPeople?: bo
         else n[sh].marketPayouts += usd;
       }
     }
-    if (hasEvents) {
-      for (const e of db.prepare(`
-        SELECT e.starts_at, COALESCE(t.name, 'Event') AS type, COALESCE((SELECT SUM(fee_cents) FROM event_lineup l WHERE l.event_id = e.id), 0) AS fee
-        FROM events e LEFT JOIN event_types t ON t.id = e.type_id WHERE e.event_date = ? AND e.status != 'cancelled'
-      `).all(date) as { starts_at: string; type: string; fee: number }[]) {
-        const sh: Shift = inMorning(e.starts_at) ? 'morning' : 'evening';
-        const fees = (Number(e.fee) || 0) / 100;
-        n[sh].events += fees;
-        events.push({ date, shift: sh, type: e.type, fees: r2(fees) });
-      }
+    for (const e of shows.filter((x) => x.date === date)) {
+      const sh: Shift = e.start && inMorning(e.start) ? 'morning' : 'evening';
+      const fees = e.feeCents / 100;
+      n[sh].events += fees;
+      events.push({ date, shift: sh, type: e.act, fees: r2(fees) });
     }
     for (const p of people) {
       if (!p.dailyCost || p.shift === 'off' || p.daysOff.includes(wd)) continue;

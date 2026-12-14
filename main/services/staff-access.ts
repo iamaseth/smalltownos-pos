@@ -39,8 +39,8 @@ export const APPS: AppDef[] = [
   { key: 'purchasing', name: 'Purchasing', available: true, path: '/purchasing', tokenKey: 'backstreet.buyPhone', on: ['purchasing.order'], any: ['purchasing.order', 'purchasing.receive', 'purchasing.vendors.manage'] },
   { key: 'payables', name: 'Payables', available: true, path: '/payables-app', tokenKey: 'backstreet.payPhone', on: ['payables.manage'], any: ['payables.manage'] },
   { key: 'events', name: 'Events', available: true, path: '/events-app', tokenKey: 'backstreet.payPhone', on: ['events.manage'], any: ['events.manage'] },
-  { key: 'talentpay', name: 'Talent pay', available: true, path: '/payables-app?tab=talent', tokenKey: 'backstreet.payPhone', on: ['events.pay'], any: ['events.pay'] },
-  { key: 'staffpay', name: 'Staff pay', available: true, path: '/payables-app?tab=staff', tokenKey: 'backstreet.payPhone', on: ['staff.pay'], any: ['staff.pay'] },
+  { key: 'talentpay', name: 'Payroll: talent and events', available: true, path: '/payables-app?tab=talent', tokenKey: 'backstreet.payPhone', on: ['events.pay'], any: ['events.pay'] },
+  { key: 'staffpay', name: 'Payroll: staff', available: true, path: '/payables-app?tab=staff', tokenKey: 'backstreet.payPhone', on: ['staff.pay'], any: ['staff.pay'] },
   // Bank deposits: the Deposit app (deposit-app.ts) with its own phone token, joined with the same code.
   { key: 'deposit', name: 'Deposit', available: true, path: '/deposit', tokenKey: 'backstreet.depositPhone', on: ['cash.bank-deposits'], any: ['cash.bank-deposits'] },
   // POS on phone: the setup code also gives the phone the shop card, so no card to scan. Each shift the
