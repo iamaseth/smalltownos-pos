@@ -11,7 +11,9 @@
  *   between the two places, no time yet. Times after midnight belong to the night they start in.
  * - Posts: the coordinator adds each post time herself (no defaults) and ticks the channels. Until
  *   Postiz is connected they wait here as "Posts to make" with the poster and text to copy.
- * - Paid / to pay: columns are here; marking paid comes with Talent pay.
+ * - Talent pay (events · pay: the owner, and whoever she allows): the acts to pay with their invoice;
+ *   Paid from the Riverside drawer (also a drawer pay-out on the shift, so the cash count stays right),
+ *   the bank or other. Bassac Lane is never paid from the Riverside drawer. A missing invoice only warns.
  *
  * Tables are made here with CREATE TABLE IF NOT EXISTS (no numbered migration), like Events.
  * Files (posters, invoices) live on the data volume, never in SQLite.
@@ -20,7 +22,10 @@ import { randomUUID, createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { app } from 'electron';
-import { getDatabase, now, withTxn } from '../db';
+import { getDatabase, localDateInTimezone, now, withTxn } from '../db';
+import { tenantTimezone } from '../routes/cash-closures';
+import { getOpenSession } from './shift-session-gate';
+import { recordTillPayOut } from './till-payout';
 
 type Db = ReturnType<typeof getDatabase>;
 
@@ -110,8 +115,50 @@ export function actsDb(): Db {
       CREATE INDEX IF NOT EXISTS idx_event_posts_booking ON event_posts(booking_id);
     `);
     ready.add(d);
+    moveWeekScheduleOnce(d);
   }
   return d;
+}
+
+/**
+ * One calendar: the old week schedule (event types + line-up) moves into bookings once, at Riverside.
+ * Each planned event becomes a booking per person on its line-up (with their fee), or, with no one on
+ * it, a booking of an act named after the event type. The old rows are kept, marked 'moved'.
+ */
+function moveWeekScheduleOnce(d: Db): void {
+  const has = (t: string) => !!d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
+  if (!has('events') || !has('event_lineup') || !has('event_types')) return;
+  const rows = d.prepare("SELECT e.*, t.name AS type_name FROM events e LEFT JOIN event_types t ON t.id = e.type_id WHERE e.status = 'planned'").all() as { id: string; event_date: string; starts_at: string; ends_at: string | null; note: string | null; type_name: string | null; created_by: string }[];
+  if (rows.length === 0) return;
+  const t = now();
+  const actFor = (name: string): string => {
+    const hit = d.prepare('SELECT id FROM event_talent WHERE lower(name) = lower(?)').get(name) as { id: string } | undefined;
+    if (hit) return hit.id;
+    const id = randomUUID();
+    d.prepare(`INSERT INTO event_talent (id, name, kind, colour, active, created_at, updated_at) VALUES (?, ?, '', 'pink', 1, ?, ?)`).run(id, name, t, t);
+    return id;
+  };
+  withTxn(() => {
+    const ins = d.prepare(`INSERT INTO event_bookings (id, venue, talent_id, show_date, starts_at, ends_at, price_cents, note, created_by, created_at, updated_by, updated_at)
+      VALUES (?, 'riverside', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const e of rows) {
+      const lineup = d.prepare('SELECT talent_id, fee_cents FROM event_lineup WHERE event_id = ? ORDER BY sort_order').all(e.id) as { talent_id: string; fee_cents: number | null }[];
+      const end = e.ends_at ?? hhmm(mins(e.starts_at) + 60);
+      const who = lineup.length ? lineup : [{ talent_id: actFor(e.type_name ?? 'Event'), fee_cents: null }];
+      for (const l of who) ins.run(randomUUID(), l.talent_id, e.event_date, e.starts_at, end, l.fee_cents, e.note, e.created_by || 'system', t, e.created_by || 'system', t);
+      d.prepare("UPDATE events SET status = 'moved', updated_at = ? WHERE id = ?").run(t, e.id);
+    }
+  });
+}
+
+/** Riverside's acts between two dates, for the shift report and Promotions (Bassac Lane is never in them). */
+export function riversideShows(from: string, to: string): { id: string; date: string; start: string | null; end: string | null; act: string; feeCents: number; paidFromDrawer: boolean }[] {
+  const d = actsDb();
+  return (d.prepare(`SELECT b.id, b.show_date AS date, b.starts_at AS start, b.ends_at AS "end", COALESCE(t.name, 'Act') AS act, COALESCE(b.price_cents, 0) AS feeCents,
+      b.drawer_movement_id IS NOT NULL AS paidFromDrawer
+    FROM event_bookings b LEFT JOIN event_talent t ON t.id = b.talent_id WHERE b.venue = 'riverside' AND b.show_date >= ? AND b.show_date <= ? ORDER BY b.show_date, b.starts_at`)
+    .all(from, to) as { id: string; date: string; start: string | null; end: string | null; act: string; feeCents: number; paidFromDrawer: number }[])
+    .map((r) => ({ ...r, paidFromDrawer: !!r.paidFromDrawer }));
 }
 
 /* ── small checks ── */
@@ -221,10 +268,15 @@ function monthBounds(raw: unknown): { month: string; from: string; to: string } 
 }
 
 /* ── the page ── */
-export function actsMonth(rawMonth: unknown, rawVenue: unknown) {
+export function actsMonth(rawMonth: unknown, rawVenue: unknown, rawFrom?: unknown, rawTo?: unknown) {
   const d = actsDb();
   const v = rawVenue ? venue(rawVenue) : 'riverside';
-  const { month, from, to } = monthBounds(rawMonth);
+  let { month, from, to } = monthBounds(rawMonth);
+  if (rawFrom && rawTo) {
+    from = date(rawFrom); to = date(rawTo);
+    if (to < from || addDays(from, 42) < to) bad('Pick up to six weeks.');
+    month = from.slice(0, 7);
+  }
   const talent = (d.prepare('SELECT id, name, kind, colour, usual_fee_cents, active FROM event_talent ORDER BY active DESC, name COLLATE NOCASE').all() as TalentRow[])
     .map((t) => ({ id: t.id, name: t.name, kind: t.kind, colour: t.colour, usualFeeCents: t.usual_fee_cents, active: t.active === 1 }));
   const nameOf = new Map(talent.map((t) => [t.id, t.name]));
@@ -272,6 +324,11 @@ export function actsMonth(rawMonth: unknown, rawVenue: unknown) {
   };
 }
 
+/** An end before the start only makes sense after midnight (before 06:00), e.g. 23:40–02:40. */
+function checkEnd(start: string, end: string): void {
+  if (mins(end) <= mins(start) && mins(end) >= NIGHT_STARTS) bad(`It ends (${end}) before it starts (${start}). Check the end time.`, 'end_before_start');
+}
+
 /* ── bookings ── */
 function bookingOrFail(d: Db, id: unknown): BookingRow {
   const b = d.prepare('SELECT * FROM event_bookings WHERE id = ?').get(String(id ?? '')) as BookingRow | undefined;
@@ -294,11 +351,13 @@ export function saveBooking(b: Record<string, unknown>, actor: string): { id: st
     const start = 'start' in b ? time(b.start, 'Start') : cur.starts_at;
     const end = 'end' in b ? time(b.end, 'End') : cur.ends_at;
     if (end && !start) bad('Put the start time first.');
+    if (start && end) checkEnd(start, end);
     const price = 'priceCents' in b ? cents(b.priceCents, 'Price') : cur.price_cents;
     const note = 'note' in b ? text(b.note, 300, 'Note') : cur.note;
     const day = 'date' in b ? date(b.date) : cur.show_date;
     const v = 'venue' in b ? venue(b.venue) : cur.venue;
     if (cur.paid_at && v !== cur.venue) bad('This act is already paid, so it stays at its place.', 'paid');
+    if (cur.paid_at && price !== cur.price_cents) bad('This act is already paid, so the price stays.', 'paid');
     d.prepare('UPDATE event_bookings SET venue = ?, show_date = ?, starts_at = ?, ends_at = ?, price_cents = ?, note = ?, updated_by = ?, updated_at = ? WHERE id = ?')
       .run(v, day, start, end, price, note, actor, t, cur.id);
     return { id: cur.id, warnings: warningsFor(d, cur.id) };
@@ -310,6 +369,7 @@ export function saveBooking(b: Record<string, unknown>, actor: string): { id: st
   const day = date(b.date);
   const start = time(b.start, 'Start');
   const end = time(b.end, 'End');
+  if (start && end) checkEnd(start, end);
   const price = 'priceCents' in b && b.priceCents !== undefined ? cents(b.priceCents, 'Price') : lastPrice(d, (talent as { id: string }).id, v);
   const id = randomUUID();
   d.prepare(`INSERT INTO event_bookings (id, venue, talent_id, show_date, starts_at, ends_at, price_cents, note, created_by, created_at, updated_by, updated_at)
@@ -405,4 +465,77 @@ export function markPost(b: Record<string, unknown>, actorName: string): void {
   const r = actsDb().prepare('UPDATE event_posts SET status = ?, done_by_name = ?, done_at = ? WHERE id = ?')
     .run(done ? 'done' : 'waiting', done ? actorName : null, done ? now() : null, String(b.id ?? ''));
   if (r.changes === 0) throw new ActsError(404, 'not_found', 'That post is gone.');
+}
+
+/* ── Talent pay ── */
+export const PAY_HOW = ['drawer', 'bank', 'other'] as const;
+export type PayHow = typeof PAY_HOW[number];
+const PAY_HOW_NAME: Record<PayHow, string> = { drawer: 'Riverside drawer', bank: 'Bank', other: 'Other' };
+interface PayRow extends BookingRow { act: string | null; drawer_movement_id: number | null }
+
+/** Acts to pay (all dates, oldest first) and the last ones paid, for one place. */
+export function payList(rawVenue: unknown) {
+  const d = actsDb();
+  const v = rawVenue ? venue(rawVenue) : 'riverside';
+  const today = localDateInTimezone(new Date(), tenantTimezone());
+  const files = d.prepare("SELECT id, booking_id, mime FROM event_booking_files WHERE kind = 'invoice'").all() as { id: string; booking_id: string; mime: string }[];
+  const inv = new Map(files.map((f) => [f.booking_id, { id: f.id, mime: f.mime }]));
+  const out = (b: PayRow) => ({
+    id: b.id, act: b.act ?? 'Act', date: b.show_date, start: b.starts_at, end: b.ends_at, priceCents: b.price_cents, invoice: inv.get(b.id) ?? null,
+    paid: b.paid_at ? { at: b.paid_at, by: b.paid_by_name, how: b.paid_how, howName: PAY_HOW_NAME[b.paid_how as PayHow] ?? b.paid_how, note: b.paid_note, fromDrawer: b.drawer_movement_id != null } : null,
+    done: b.show_date < today || (b.show_date === today),
+  });
+  const toPay = (d.prepare(`SELECT b.*, t.name AS act FROM event_bookings b LEFT JOIN event_talent t ON t.id = b.talent_id
+    WHERE b.venue = ? AND b.paid_at IS NULL ORDER BY b.show_date, b.starts_at`).all(v) as PayRow[]).map(out);
+  const paid = (d.prepare(`SELECT b.*, t.name AS act FROM event_bookings b LEFT JOIN event_talent t ON t.id = b.talent_id
+    WHERE b.venue = ? AND b.paid_at IS NOT NULL ORDER BY b.paid_at DESC LIMIT 60`).all(v) as PayRow[]).map(out);
+  const sum = (x: { priceCents: number | null }[]) => x.reduce((s, b) => s + (b.priceCents ?? 0), 0);
+  const played = toPay.filter((b) => b.done);
+  return {
+    venue: v, venueName: VENUE_NAME[v], venues: VENUES.map((x) => ({ id: x, name: VENUE_NAME[x] })), today,
+    hows: PAY_HOW.filter((h) => v === 'riverside' || h !== 'drawer').map((h) => ({ id: h, name: PAY_HOW_NAME[h] })),
+    toPay, paid,
+    totals: { playedNotPaidCents: sum(played), playedNotPaid: played.length, comingCents: sum(toPay.filter((b) => !b.done)), noInvoice: toPay.filter((b) => !b.invoice).length },
+  };
+}
+
+/** Mark an act paid. From the drawer: Riverside only, needs an open shift, and goes on the shift as a pay-out. */
+export function markPaid(b: Record<string, unknown>, actor: { id: string; name: string }): { warnings: string[] } {
+  const d = actsDb();
+  const cur = bookingOrFail(d, b.id) as PayRow;
+  if (cur.paid_at) throw new ActsError(409, 'already_paid', 'This act is already paid.');
+  const how = (PAY_HOW as readonly string[]).includes(String(b.how)) ? (b.how as PayHow) : bad('Choose how it was paid.');
+  if (how === 'drawer' && cur.venue !== 'riverside') bad('Bassac Lane is not paid from the Riverside drawer. Choose Bank or Other.', 'not_riverside');
+  if (!cur.price_cents) bad('Put the price first (in Events → Acts).', 'no_price');
+  const note = text(b.note, 120, 'Note');
+  if (!actor.id) throw new ActsError(401, 'no_user', 'Sign in again.');
+  const act = (d.prepare('SELECT name FROM event_talent WHERE id = ?').get(cur.talent_id) as { name: string } | undefined)?.name ?? 'Act';
+  const hasInvoice = !!d.prepare("SELECT 1 FROM event_booking_files WHERE booking_id = ? AND kind = 'invoice'").get(cur.id);
+  withTxn(() => {
+    let movementId: number | null = null;
+    if (how === 'drawer') {
+      const session = getOpenSession(d);
+      if (!session) throw new ActsError(409, 'no_shift', 'No shift is open, so nothing can come from the drawer. Choose Bank or Other.');
+      movementId = recordTillPayOut(d, { sessionId: session.id, usdCents: cur.price_cents as number, khrRiel: 0, reason: `Talent · ${act} · ${cur.show_date}`.slice(0, 120), mediaId: null, userId: actor.id });
+    }
+    const r = d.prepare('UPDATE event_bookings SET paid_at = ?, paid_by = ?, paid_by_name = ?, paid_how = ?, paid_note = ?, drawer_movement_id = ?, updated_by = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL')
+      .run(now(), actor.id, actor.name, how, note, movementId, actor.id, now(), cur.id);
+    if (r.changes === 0) throw new ActsError(409, 'already_paid', 'This act is already paid.');
+  });
+  return { warnings: hasInvoice ? [] : ['Paid without an invoice. Add the invoice in Events when it comes.'] };
+}
+
+/** A mistake can be undone, except from the drawer: that cash really left, and it is on the shift report. */
+export function undoPaid(b: Record<string, unknown>, actor: { id: string; name: string }): void {
+  const d = actsDb();
+  const cur = bookingOrFail(d, b.id) as PayRow;
+  if (!cur.paid_at) bad('This act is not paid.');
+  if (cur.drawer_movement_id != null) throw new ActsError(409, 'from_drawer', 'This was paid from the drawer and is on the shift report, so it stays.');
+  d.prepare('UPDATE event_bookings SET paid_at = NULL, paid_by = NULL, paid_by_name = NULL, paid_how = NULL, paid_note = NULL, updated_by = ?, updated_at = ? WHERE id = ?').run(actor.id, now(), cur.id);
+}
+/** The invoice of a booking, for the person paying. */
+export function invoiceFile(id: unknown): { path: string; mime: string } {
+  const f = actsDb().prepare("SELECT file_path, mime FROM event_booking_files WHERE id = ? AND kind = 'invoice'").get(String(id ?? '')) as { file_path: string; mime: string } | undefined;
+  if (!f || !fs.existsSync(f.file_path)) throw new ActsError(404, 'not_found', 'That invoice is gone.');
+  return { path: f.file_path, mime: f.mime };
 }

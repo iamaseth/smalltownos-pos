@@ -649,7 +649,7 @@
     "cash.movements.manage"
    ],
    "words": "pay out payout supplier market ice gas receipt expense",
-   "body": "1. **Add something paid from the drawer**.\n2. **1. Receipt photo** (take it, or **Scan with your phone** and take it there).\n3. **2. What for?** (supplier, market, ice, gas…).\n4. **3. How much?** → save.\nTip: staff wages and advances go through **Staff pay** (topic 39), so they're counted as paid to that person."
+   "body": "1. **Add something paid from the drawer**.\n2. **1. Receipt photo** (take it, or **Scan with your phone** and take it there).\n3. **2. What for?** (supplier, market, ice, gas…).\n4. **3. How much?** → save.\nTip: staff wages and advances go through **Payroll** → **Staff** (topic 39), so they're counted as paid to that person."
   },
   {
    "id": "t38",
@@ -673,11 +673,11 @@
   {
    "id": "t39",
    "n": 39,
-   "title": "Pay staff wages or an advance (Staff pay)",
+   "title": "Pay staff wages or an advance (Payroll)",
    "section": "Money in and out of the drawer",
-   "who": "manager with Staff pay switched on",
-   "takeMe": "Staff pay app (phone) or Payables → Staff pay",
-   "href": "/payables-app?tab=staff",
+   "who": "manager with Payroll: staff switched on",
+   "takeMe": "Payroll app (phone)",
+   "href": "/payables-app?tab=payroll",
    "screens": [
     "/payables-app"
    ],
@@ -687,7 +687,7 @@
     "staff.pay"
    ],
    "words": "salary wages advance pay staff ly thida",
-   "body": "1. Open **Staff pay**. Each person shows what's owed, oldest late first.\n2. Tap the person → **Wages owed** or **Advance**.\n3. Type the amount (part payments are fine) and where the money came from (drawer, bank…). Save.\nTip: the app won't let you pay more than is owed. There's no advance limit: Ly or Thida decide."
+   "body": "1. Open **Payroll** → **Staff**. Each person shows what's owed, oldest late first.\n2. Tap the person → **Wages owed** or **Advance**.\n3. Type the amount (part payments are fine) and where the money came from (drawer, bank…). Save.\nTip: the app won't let you pay more than is owed. There's no advance limit: Ly or Thida decide."
   },
   {
    "id": "t40",
@@ -915,7 +915,7 @@
     "office.manage"
    ],
    "words": "",
-   "body": "1. Type each person's monthly salary and pay day. Only you enter salaries.\n2. Mark months already paid, so they don't show as owed.\n3. Switch on **Staff pay** for Ly and Thida (Staff access, topic 55) so they can pay wages from their phones."
+   "body": "1. Type each person's monthly salary and pay day. Only you enter salaries.\n2. Mark months already paid, so they don't show as owed.\n3. Switch on Payroll: staff for the people who pay wages (Staff access, topic 55), so they can pay from their phones."
   },
   {
    "id": "t52",
@@ -961,10 +961,10 @@
   {
    "id": "t54",
    "n": 54,
-   "title": "Events: acts for Riverside and Bassac Lane",
+   "title": "Events calendar (Riverside and Bassac Lane)",
    "section": "Events, staff and computers",
    "who": "owner, event coordinator",
-   "takeMe": "Office → Events → Acts",
+   "takeMe": "Office → Events → Calendar",
    "href": "/office?view=acts",
    "screens": [
     "/office"
@@ -974,8 +974,8 @@
    "needs": [
     "office.manage"
    ],
-   "words": "event act band dj singer drag show bassac lane riverside calendar month book price invoice",
-   "body": "1. Pick the place at the top: **Riverside** or **Bassac Lane**. The acts are the same for both.\n2. **+ New act**: the name and the usual price → **Add act**.\n3. Drag the act onto a day. On an iPad: tap the act, then tap the day.\n4. Tap the act on the day: **Starts**, **Ends**, **Price $** for that night → **Save**.\n5. **Upload poster**, and the invoice: **Take photo or upload**.\n6. Yellow notes are only a warning: the act is booked twice that night, the times overlap, or there are less than 40 minutes between the two places.\nTip: a set after midnight (01:00 on Saturday) belongs to Saturday night. Bassac Lane is only kept here: it is not in Riverside's money or reports."
+   "words": "event act band dj singer drag show yoga tai chi class bassac lane riverside calendar day week month book time price invoice",
+   "body": "1. Pick the place at the top: **Riverside** or **Bassac Lane**, and **Day**, **Week** or **Month**. The acts are the same for both places.\n2. **+ New act** for a new band, DJ or class (yoga, tai chi…): the name and the usual price → **Add act**.\n3. **Week** or **Day**: drag the act onto a time. It starts there, 1 hour long. Drag its bottom edge to make it longer or shorter, 30 minutes at a time. Drag the act to move it. On an iPad: tap the act, then tap the time.\n4. **Month**: drag the act onto a day, then add the time in **Day** or **Week**.\n5. Tap the act: **Price $** for that night, **Upload poster**, the invoice (**Take photo or upload**) and posts.\n6. Yellow notes are only a warning: the act is booked twice that night, the times overlap, or there are less than 40 minutes between the two places.\nTip: a set after midnight (01:00 on Saturday) belongs to Saturday night. **Show 10:00 – 17:00** opens the middle of the day. Bassac Lane is only kept here: it is not in Riverside's money or reports."
   },
   {
    "id": "t55",
@@ -994,7 +994,7 @@
     "office.manage"
    ],
    "words": "",
-   "body": "1. Choose the person and switch on their apps (Staff pay, Purchasing…).\n2. **Make setup code** → **Print codes** or **Copy link for Telegram**. They scan the QR with their phone camera.\n3. **Remove phone** if a phone is lost or the person leaves.\nTip: the person needs a till PIN first (Staff page). A setup code is private: never post it in a group."
+   "body": "1. Choose the person and switch on their apps (Payroll, Purchasing…).\n2. **Make setup code** → **Print codes** or **Copy link for Telegram**. They scan the QR with their phone camera.\n3. **Remove phone** if a phone is lost or the person leaves.\nTip: the person needs a till PIN first (Staff page). A setup code is private: never post it in a group."
   },
   {
    "id": "t56",
@@ -1536,7 +1536,7 @@
     "events.manage"
    ],
    "words": "event coordinator events app ipad phone schedule talent mong",
-   "body": "1. The owner adds the coordinator on **Staff** (role **Server**, own PIN), then **Office** → **Staff access** → switch on **Events** → **Make setup code**.\n2. On the iPad or phone: open the link or scan the QR, **Set up this phone**, type the code, then the PIN.\n3. Open **Events**: **Acts** for the month at Riverside and Bassac Lane, **Posters**, **Posts to make**, **Week schedule** for classes, **Talent** for performers and teachers.\n4. **Lock** when you're done. Next time, only the PIN.\nTip: the Events app opens only Events: no sales, bank, salaries or the rest of Office. Not on the staff schedule? Untick the person in **Staff schedule** → **Staff days & jobs ▾**."
+   "body": "1. The owner adds the coordinator on **Staff** (role **Server**, own PIN), then **Office** → **Staff access** → switch on **Events** → **Make setup code**.\n2. On the iPad or phone: open the link or scan the QR, **Set up this phone**, type the code, then the PIN.\n3. Open **Events**: **Calendar** (Day, Week, Month) for Riverside and Bassac Lane, **Posters**, **Posts to make**, **Talent** for performers and teachers.\n4. **Lock** when you're done. Next time, only the PIN.\nTip: the Events app opens only Events: no sales, bank, salaries or the rest of Office. Not on the staff schedule? Untick the person in **Staff schedule** → **Staff days & jobs ▾**."
   },
   {
    "id": "t86",
@@ -1577,23 +1577,23 @@
    "body": "1. **Posters** shows every poster of the month. Tap one to see it full size → **Looks right** or **Change photo**.\n2. Inside an act: **When** (for example 3 days before) and **At** (the time), tick **All** or each place to post → **+ Add post**. One post for each time.\n3. **Posts to make**: until Postiz is connected, **Copy text**, post it with the poster, then **Posted**.\nTip: change the act's time and its posts move with it."
   },
   {
-   "id": "t88",
-   "n": 88,
-   "title": "The week schedule (classes and other events)",
-   "section": "Events, staff and computers",
-   "who": "owner, event coordinator",
-   "takeMe": "Office → Events → Week schedule",
-   "href": "/office?view=events",
+   "id": "t89",
+   "n": 89,
+   "title": "Pay the acts (Payroll → Talent and events)",
+   "section": "Phones and apps",
+   "who": "owner and the people she allows",
+   "takeMe": "Payroll app",
+   "href": "/payables-app?tab=payroll",
    "screens": [
-    "/office"
+    "/payables-app"
    ],
-   "area": "office",
+   "area": "staff",
    "check": false,
    "needs": [
-    "office.manage"
+    "events.pay"
    ],
-   "words": "yoga tai chi class quiz week schedule event type",
-   "body": "1. **+ Add your first event type** (or **+ New event type**): yoga, quiz…\n2. **Add an event**: day, time, type, and the person from **Talent** (type their name; **+ Add person** if new). **Fee $** and **Free food and drinks**.\n3. **Copy last week** to repeat the same plan.\nNever write ID numbers, home addresses or bank details here."
+   "words": "pay band dj act talent performer invoice fee paid drawer bank",
+   "body": "1. The owner switches on Payroll: talent and events for the person in **Office** → **Staff access** (same setup code as the other apps). On a computer: **Office** → **Events** → **Talent pay**.\n2. Open **Payroll** → **Talent and events**, pick **Riverside** or **Bassac Lane**. **To pay: played** comes first, then **Coming up**.\n3. Tap the invoice to check it, then **Pay** → **From the Riverside drawer**, **Bank (ABA / ACLEDA)** or **Other** → **Paid**.\n4. From the drawer it goes on the shift as a pay-out, so the cash count stays right. Bassac Lane is never paid from the Riverside drawer.\nTip: **Invoice missing** is only a warning: you can still pay, then ask for the invoice. A drawer payment stays; Bank or Other can be undone with **Undo**."
   }
  ]
 }

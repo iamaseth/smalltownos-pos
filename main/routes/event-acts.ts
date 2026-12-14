@@ -26,7 +26,7 @@ const body = (req: Request) => (req.body ?? {}) as Record<string, unknown>;
 const router = Router();
 router.use(requireAnyPermission('office.manage', 'events.manage'));
 
-router.get('/month', (req, res) => { try { res.json(actsMonth(req.query.month, req.query.venue)); } catch (e) { fail(res, e); } });
+router.get('/month', (req, res) => { try { res.json(actsMonth(req.query.month, req.query.venue, req.query.from, req.query.to)); } catch (e) { fail(res, e); } });
 router.get('/file/:id', (req, res) => {
   try {
     const f = fileFor(req.params.id);
@@ -41,7 +41,7 @@ const change = (p: string, run: (b: Record<string, unknown>, who: { id: string; 
     try {
       const b = body(req);
       const out = run(b, actor(req));
-      res.json({ result: out ?? null, page: actsMonth(b.month, b.venue) });
+      res.json({ result: out ?? null, page: actsMonth(b.month, b.venue, b.from, b.to) });
     } catch (e) { fail(res, e); }
   });
 };
