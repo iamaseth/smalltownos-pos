@@ -551,6 +551,7 @@
     "importHelp": "Kies een CSV-bestand met de kolommen: name, name_km, base_unit, pack_size, pack_label, pack_price. name_km (Khmer-naam) is optioneel, dus oude bestanden met vijf kolommen werken nog. pack_price is de prijs van de hele verpakking; de kosten per eenheid worden daaruit berekend. Voorraad wordt niet geïmporteerd en bestaande ingrediënten worden nooit gewijzigd.",
     "importVendor": "Leverancier voor alle items (optioneel)",
     "importNew": "{count} nieuwe ingrediënten",
+    "importUpdate": "{count} ingredients will be updated (name, Khmer or category)",
     "importSkipped": "{count} staan al in je lijst (overgeslagen)",
     "importErrors": "{count} rijen hebben problemen",
     "importConfirm": "{count} ingrediënten importeren",
@@ -585,6 +586,7 @@
     "reasonSimilar": "vergelijkbare naam",
     "inThisFile": "in dit bestand",
     "importAsNew": "Als nieuw importeren",
+    "importTickAll": "Alles aanvinken",
     "perUnitCost": "{cost} voor elke {unit}",
     "findIngredient": "Ingrediënt zoeken"
   },

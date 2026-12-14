@@ -551,6 +551,7 @@
     "importHelp": "ان کالموں والی CSV فائل منتخب کریں: name, name_km, base_unit, pack_size, pack_label, pack_price۔ name_km (خمیر نام) اختیاری ہے، اس لیے پرانی پانچ کالم والی فائلیں بھی چلتی ہیں۔ pack_price پورے پیک کی قیمت ہے؛ فی اکائی لاگت اسی سے نکالی جاتی ہے۔ اسٹاک درآمد نہیں ہوتا اور فہرست میں پہلے سے موجود اجزاء کبھی تبدیل نہیں کیے جاتے۔",
     "importVendor": "تمام اشیاء کے لیے سپلائر (اختیاری)",
     "importNew": "{count} نئے اجزاء",
+    "importUpdate": "{count} ingredients will be updated (name, Khmer or category)",
     "importSkipped": "{count} پہلے سے فہرست میں ہیں (چھوڑ دیے گئے)",
     "importErrors": "{count} قطاروں میں مسئلہ ہے",
     "importConfirm": "{count} اجزاء درآمد کریں",
@@ -585,6 +586,7 @@
     "reasonSimilar": "ملتا جلتا نام",
     "inThisFile": "اس فائل میں",
     "importAsNew": "نئے کے طور پر درآمد کریں",
+    "importTickAll": "سب پر نشان لگائیں",
     "perUnitCost": "فی {unit} {cost}",
     "findIngredient": "جزو تلاش کریں"
   },

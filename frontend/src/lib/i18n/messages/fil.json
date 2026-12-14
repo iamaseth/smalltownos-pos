@@ -551,6 +551,7 @@
     "importHelp": "Pumili ng CSV file na may mga column na: name, name_km, base_unit, pack_size, pack_label, pack_price. Opsyonal ang name_km (pangalan sa Khmer), kaya gumagana pa rin ang mga lumang file na limang column. Ang pack_price ay presyo ng buong pack; dito kinukuwenta ang gastos bawat unit. Hindi ini-import ang stock at hindi kailanman binabago ang mga sangkap na nasa listahan na.",
     "importVendor": "Supplier para sa lahat ng item (opsyonal)",
     "importNew": "{count} bagong sangkap",
+    "importUpdate": "{count} ingredients will be updated (name, Khmer or category)",
     "importSkipped": "{count} nasa listahan na (nilaktawan)",
     "importErrors": "{count} hanay ang may problema",
     "importConfirm": "I-import ang {count} sangkap",
@@ -585,6 +586,7 @@
     "reasonSimilar": "magkahawig na pangalan",
     "inThisFile": "sa file na ito",
     "importAsNew": "I-import bilang bago",
+    "importTickAll": "Tsekan lahat",
     "perUnitCost": "{cost} bawat {unit}",
     "findIngredient": "Hanapin ang sangkap"
   },

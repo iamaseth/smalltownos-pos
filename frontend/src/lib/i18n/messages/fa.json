@@ -551,6 +551,7 @@
     "importHelp": "یک فایل CSV با این ستون‌ها انتخاب کنید: name, name_km, base_unit, pack_size, pack_label, pack_price. ستون name_km (نام خمری) اختیاری است، پس فایل‌های قدیمی پنج‌ستونی هم کار می‌کنند. pack_price قیمت کل بسته است و هزینه هر واحد از آن محاسبه می‌شود. موجودی وارد نمی‌شود و مواد موجود در فهرست هرگز تغییر نمی‌کنند.",
     "importVendor": "تأمین‌کننده برای همه اقلام (اختیاری)",
     "importNew": "{count} ماده جدید",
+    "importUpdate": "{count} ingredients will be updated (name, Khmer or category)",
     "importSkipped": "{count} مورد از قبل در فهرست شما هست (نادیده گرفته شد)",
     "importErrors": "{count} ردیف مشکل دارد",
     "importConfirm": "وارد کردن {count} ماده",
@@ -585,6 +586,7 @@
     "reasonSimilar": "نام مشابه",
     "inThisFile": "در این فایل",
     "importAsNew": "وارد کردن به عنوان جدید",
+    "importTickAll": "انتخاب همه",
     "perUnitCost": "{cost} برای هر {unit}",
     "findIngredient": "یافتن ماده"
   },

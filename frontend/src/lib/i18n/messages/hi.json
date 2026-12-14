@@ -551,6 +551,7 @@
     "importHelp": "इन कॉलम वाली CSV फ़ाइल चुनें: name, name_km, base_unit, pack_size, pack_label, pack_price। name_km (ख्मेर नाम) वैकल्पिक है, इसलिए पुरानी पाँच कॉलम वाली फ़ाइलें भी चलती हैं। pack_price पूरे पैक की कीमत है; प्रति इकाई लागत इसी से निकाली जाती है। स्टॉक आयात नहीं होता और सूची में पहले से मौजूद सामग्री कभी नहीं बदली जाती।",
     "importVendor": "सभी आइटम के लिए विक्रेता (वैकल्पिक)",
     "importNew": "{count} नई सामग्री",
+    "importUpdate": "{count} ingredients will be updated (name, Khmer or category)",
     "importSkipped": "{count} पहले से सूची में हैं (छोड़ी गईं)",
     "importErrors": "{count} पंक्तियों में समस्या है",
     "importConfirm": "{count} सामग्री आयात करें",
@@ -585,6 +586,7 @@
     "reasonSimilar": "मिलता-जुलता नाम",
     "inThisFile": "इस फ़ाइल में",
     "importAsNew": "नए के रूप में आयात करें",
+    "importTickAll": "सभी पर टिक करें",
     "perUnitCost": "प्रति {unit} {cost}",
     "findIngredient": "सामग्री खोजें"
   },
