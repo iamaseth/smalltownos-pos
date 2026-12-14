@@ -16,7 +16,7 @@ interface Act { id: string; name: string; usualFeeCents: number | null; active: 
 interface Post { id: string; when: string; whenName: string; at: string | null; channels: string[]; body: string | null; status: 'waiting' | 'done'; doneBy: string | null; sendAt: string | null }
 interface Booking {
   id: string; venue: Venue; talentId: string; act: string; date: string; start: string | null; end: string | null; priceCents: number | null; note: string | null;
-  paid: { at: string; by: string | null; how: string | null } | null; poster: { id: string; mime: string } | null; invoice: { id: string; mime: string } | null;
+  paid: { at: string; by: string | null; how: string | null } | null; payBy?: string | null; poster: { id: string; mime: string } | null; invoice: { id: string; mime: string } | null;
   posts: Post[]; warnings: string[];
 }
 interface Month {
@@ -611,7 +611,7 @@ function BookingSheet({ b, page, busy, onClose, onSave, onRemove, onFile, onAddP
             {b.invoice && invoiceUrl && <button type="button" onClick={() => setBigInvoice(true)}><img src={invoiceUrl} alt="Invoice" className="h-24 rounded-lg border border-neutral-200" /></button>}
             <PickFile text={b.invoice ? 'Change invoice' : 'Take photo or upload'} accept="image/*,application/pdf" busy={busy} onFile={(f) => onFile('invoice', f)} />
           </div>
-          <p className="mt-2 text-xs text-neutral-600">{b.paid ? `Paid${b.paid.by ? ` by ${b.paid.by}` : ''}.` : 'To pay (Payroll → Talent and events).'}</p>
+          <p className="mt-2 text-xs text-neutral-600">{b.paid ? `Paid${b.paid.by ? ` by ${b.paid.by}` : ''}.` : b.payBy ? `To pay later, by ${longDay(b.payBy)} (Payroll → Talent and events, or Payables).` : 'To pay (Payroll → Talent and events, or Payables).'}</p>
         </div>}
 
         <div className="rounded-xl border border-neutral-200 p-3">

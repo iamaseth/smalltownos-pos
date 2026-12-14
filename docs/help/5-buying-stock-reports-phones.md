@@ -134,7 +134,7 @@ Who: owner and the people she allows · Take me there: Payroll app
 2. Open **Payroll** → **Talent and events**. **To pay: played** comes first, then **Coming up**.
 3. Tap **Pay**. The performer must give an invoice first: **Take photo or upload**, then tap it to check it.
 4. Choose **From the drawer** (the cashier types their PIN), **Bank (ABA / ACLEDA)** or **Other** → **Paid**. From the drawer it goes on the shift as a pay-out with the invoice photo, so it shows in today's spending at closing. Only Riverside acts are here: Bassac Lane is only planned in Events.
-Tip: no invoice, no pay. A drawer payment stays; Bank or Other can be undone with **Undo**.
+Tip: no invoice, no pay. Not today? **Pay later** (with a date to pay by): it stays to pay in Payables, Payroll and Events. A drawer payment stays; Bank or Other can be undone with **Undo**.
 
 ### 84. Send a receipt photo from a phone
 Who: cashier, manager · Take me there: Cash → Close shift

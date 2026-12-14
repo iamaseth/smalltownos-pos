@@ -214,6 +214,14 @@ async function main() {
   const pl = acts.payList();
   assert(pl.toPay.find((b: { id: string }) => b.id === fut).done === false && pl.toPay.find((b: { id: string }) => b.id === np).done === true, 'a coming act is not "played" yet; a past one is');
 
+  acts.payLater({ id: fut, payBy: '2026-12-31', note: 'band asked for end of month' }, me);
+  const pl2 = acts.payList();
+  const later2 = pl2.toPay.find((b: { id: string }) => b.id === fut);
+  assert(later2 && later2.payBy === '2026-12-31' && !later2.paid, 'pay later: still to pay, with the date to pay by');
+  assert(acts.actsMonth(tomorrow.slice(0, 7), 'riverside').bookings.find((b: { id: string }) => b.id === fut).payBy === '2026-12-31', 'Events shows the pay-by date too');
+  threw = ''; try { acts.payLater({ id: rv }, me); } catch (e) { threw = (e as { code: string }).code; }
+  assert(threw === 'already_paid', 'a paid act cannot be put off');
+
   console.log('who may pay');
   appx.use('/api/talent-pay', talentPayRoutes);
   addUser('ly', 'manager'); addUser('mong', 'server');
