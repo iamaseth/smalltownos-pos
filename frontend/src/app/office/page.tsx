@@ -26,7 +26,9 @@ type ShiftCash = 'balanced' | 'short' | 'over' | 'open' | 'not_counted';
 type ProblemKind = 'no_money' | 'rung_wrong' | 'shift' | 'bank';
 interface Explanation { id: number; reason: string; reasonLabel: string; note: string | null; by: string; at: string; alsoKeys: string[]; auto?: boolean }
 /** What every line that can need checking carries. */
-interface Checkable { key: string; problem?: ProblemKind; explanation?: Explanation; links?: string[] }
+/** "Maybe the same guest": the other line (bank payment or ticket), minutes from the ticket, extra the bank got. */
+interface Maybe { key: string; time: string; amount: number; currency: string; minutes: number; extraUsd: number; table?: string; cashier?: string }
+interface Checkable { key: string; problem?: ProblemKind; explanation?: Explanation; links?: string[]; maybe?: Maybe[] }
 interface Ticket extends Checkable {
   paidOut?: string;
   billId: number; lineIndex: number; time: string; order: string; table: string; takenBy: string;
@@ -124,6 +126,21 @@ const COPY = {
   noteOptional: 'Note (optional)',
   noteNeeded: 'Write a short note',
   alsoCloses: (what: string) => `Also closes: ${what}`,
+  maybe: {
+    titleTicket: 'Maybe this one?',
+    titleBank: 'Maybe this ticket?',
+    bank: 'Bank',
+    ticket: 'Ticket',
+    at: 'at',
+    sameTime: 'same time',
+    earlier: (n: number) => `${n} min earlier`,
+    later: (n: number) => `${n} min later`,
+    more: (amt: string) => `${amt} more (tip)`,
+    same: 'same amount',
+    yes: 'Yes, same guest',
+    no: 'No, explain it another way',
+    hint: 'Bank money with no ticket during this shift (or an hour around it), the same amount up to $3 more. Nothing is paired until you tap Yes.',
+  },
   alsoClosed: (what: string) => `· also closed ${what}`,
   linkShift: (who: string, diff: number) => `${who.charAt(0).toUpperCase()}${who.slice(1)}'s shift ${diff < 0 ? 'short' : 'over'} ${usd(Math.abs(diff))}`,
   linkTicket: (time: string, table: string, amount: string) => `${table} ${amount} at ${time}`,
@@ -569,6 +586,7 @@ function ExplainRow({ item, day, onDay }: { item: Checkable; day: Day; onDay: (d
   const [withLinks, setWithLinks] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [noMaybe, setNoMaybe] = useState(false);
   const e = item.explanation;
 
   const send = (path: string, body: Record<string, unknown>) => {
@@ -605,6 +623,38 @@ function ExplainRow({ item, day, onDay }: { item: Checkable; day: Day; onDay: (d
     );
   }
   if (!item.problem) return null;
+  const maybe = !noMaybe && !open ? (item.maybe ?? []) : [];
+  if (maybe.length > 0) {
+    const isTicket = item.key.startsWith('t:');
+    const money = (m: Maybe) => (m.currency === 'KHR' ? `${Math.round(m.amount).toLocaleString('en-US')} ៛` : usd(m.amount));
+    const gap = (m: Maybe) => {
+      const n = isTicket ? m.minutes : -m.minutes;
+      return n === 0 ? COPY.maybe.sameTime : n < 0 ? COPY.maybe.earlier(-n) : COPY.maybe.later(n);
+    };
+    return (
+      <li className="bg-red-50/70 px-3 pb-2 pl-[4.25rem]">
+        <div className="rounded-lg border border-neutral-300 bg-white px-3 py-2">
+          <p className="mb-1 text-sm font-bold">{isTicket ? COPY.maybe.titleTicket : COPY.maybe.titleBank}</p>
+          {maybe.map((m) => (
+            <div key={m.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1 text-sm">
+              <span>
+                {isTicket ? <>{COPY.maybe.bank} <b>{money(m)}</b> {COPY.maybe.at} <b>{m.time}</b></> : <>{COPY.maybe.ticket} <b>{m.table}</b> <b>{money(m)}</b> {COPY.maybe.at} <b>{m.time}</b>{m.cashier ? ` · ${m.cashier}` : ''}</>}
+                {' · '}{gap(m)}{m.extraUsd > 0.004 ? ` · ${COPY.maybe.more(usd(m.extraUsd))}` : ` · ${COPY.maybe.same}`}
+              </span>
+              <button type="button" disabled={busy}
+                onClick={() => send('/office/explain/same-guest', { date: day.date, ticketKey: isTicket ? item.key : m.key, bankKey: isTicket ? m.key : item.key })}
+                className="h-8 rounded-lg bg-emerald-700 px-3 text-sm font-semibold text-white disabled:opacity-40">{COPY.maybe.yes}</button>
+            </div>
+          ))}
+          <div className="mt-1 flex flex-wrap items-center gap-3">
+            <button type="button" onClick={() => setNoMaybe(true)} className="h-8 rounded-lg border border-neutral-300 px-3 text-sm font-semibold hover:bg-neutral-50">{COPY.maybe.no}</button>
+            <span className="text-xs text-neutral-500">{COPY.maybe.hint}</span>
+          </div>
+          {err && <p className="mt-1 text-sm text-red-700">{err}</p>}
+        </div>
+      </li>
+    );
+  }
   if (!open) {
     return (
       <li className="flex bg-red-50/70 px-3 pb-1.5 pl-[4.25rem]">
