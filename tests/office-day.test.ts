@@ -505,6 +505,49 @@ async function main() {
   const removed = await request(app).post('/api/deposit-app/unlock').set('Authorization', `Device ${en2.body.token}`).send({ pin: '1234' });
   assert(removed.status === 401 && removed.body.code === 'phone_unknown', 'a phone removed in Office stops at once');
 
+  console.log('\nMaybe the same guest (no money arrived, bank money with no ticket)');
+  {
+    // Ly, 6 Dec: shift 12:57–16:50. Ticket F1 $12.75 QR at 13:08, no money. Bank: $13.00 at 12:21 (before the
+    // shift opened), $14.00 at 13:30, $20.00 at 13:10 (too much), $12.00 at 13:20 (less), $13.50 at 18:30 (too late).
+    const ly = Number(db.prepare(`INSERT INTO cash_sessions (opened_by, opened_by_name, opened_at, opening_float_cents, status, closed_at) VALUES ('u-owner', 'ly', '2026-12-06 05:57:00', 10000, 'closed', '2026-12-06 09:50:00')`).run().lastInsertRowid);
+    n += 1;
+    const oid = Number(db.prepare(`INSERT INTO orders (order_number, type, status, total, created_at, updated_at) VALUES (?, 'dine_in', 'completed', 12.75, '2026-12-06 06:08:00', '2026-12-06 06:08:00')`).run(`ORD-20261206-${n}`).lastInsertRowid);
+    db.prepare(`INSERT INTO bills (bill_number, order_id, total, paid_amount, payment_status, payment_details, paid_at, created_at) VALUES (?, ?, 12.75, 12.75, 'paid', ?, '2026-12-06 06:08:00', '2026-12-06 06:08:00')`)
+      .run(`B-SG-${n}`, oid, JSON.stringify([{ amount: 12.75, timestamp: '2026-12-06 06:08:00', taken_by_name: 'ly', cash_session_id: ly, ...qr }]));
+    addDeposits([
+      'Received  13.00 USD from F PERSON,ABA Bank by KHQR,on 06-Dec-2026 12:21PM, at X , STAND:1 (Hash. bbbb0001).',
+      'Received  14.00 USD from G PERSON,ABA Bank by KHQR,on 06-Dec-2026 01:30PM, at X , STAND:1 (Hash. bbbb0002).',
+      'Received  20.00 USD from H PERSON,ABA Bank by KHQR,on 06-Dec-2026 01:10PM, at X , STAND:1 (Hash. bbbb0003).',
+      'Received  12.00 USD from I PERSON,ABA Bank by KHQR,on 06-Dec-2026 01:20PM, at X , STAND:1 (Hash. bbbb0004).',
+      'Received  13.50 USD from J PERSON,ABA Bank by KHQR,on 06-Dec-2026 06:30PM, at X , STAND:1 (Hash. bbbb0005).',
+    ].join('\n'), null);
+    const d6 = officeDay('2026-12-06');
+    const tk = d6.shifts.flatMap((s: any) => s.tickets).find((t: any) => t.amount === 12.75);
+    const bank = (amt: number) => d6.bankOnly.find((b: any) => b.amount === amt);
+    assert(tk?.status === 'no_money', 'the $12.75 ticket: no money arrived');
+    assert(tk?.maybe?.length === 2 && tk.maybe[0].amount === 14 && tk.maybe[0].minutes === 22 && tk.maybe[1].amount === 13 && tk.maybe[1].minutes === -47 && tk.maybe[1].extraUsd === 0.25,
+      `maybe: $14.00 22 min later, then $13.00 47 min earlier (+$0.25); not $20, $12 or the 18:30 one (got ${JSON.stringify(tk?.maybe)})`);
+    assert(bank(13)?.maybe?.[0]?.key === tk.key && bank(13).maybe[0].table !== undefined, 'the $13.00 bank line shows the ticket back');
+    assert(!bank(20)?.maybe && !bank(12)?.maybe && !bank(13.5)?.maybe, 'too much, less, or outside the shift: no suggestion');
+    const ownerAuth6 = `Bearer ${token('owner')}`;
+    const cashierTry = await request(app).post('/api/office/explain/same-guest').set('Authorization', `Bearer ${token('cashier')}`).send({ date: '2026-12-06', ticketKey: tk.key, bankKey: bank(13).key });
+    assert(cashierTry.status === 403, 'a cashier cannot pair them');
+    const wrong = await request(app).post('/api/office/explain/same-guest').set('Authorization', ownerAuth6).send({ date: '2026-12-06', ticketKey: tk.key, bankKey: bank(20).key });
+    assert(wrong.status === 409, 'a bank payment that is not suggested is refused');
+    const yes = await request(app).post('/api/office/explain/same-guest').set('Authorization', ownerAuth6).send({ date: '2026-12-06', ticketKey: tk.key, bankKey: bank(13).key });
+    const tk2 = yes.body.shifts?.flatMap((s: any) => s.tickets).find((t: any) => t.key === tk.key);
+    const b13 = yes.body.bankOnly?.find((b: any) => b.amount === 13);
+    assert(yes.status === 200 && tk2?.explanation?.reason === 'same_guest' && b13?.explanation?.reason === 'same_guest' && tk2.explanation.alsoKeys.includes(b13.key), 'Yes, same guest: one explanation closes the ticket and the $13.00');
+    assert(/Paid by QR: \$13\.00 at 12:21 \(47 min before the ticket\), \$0\.25 tip\./.test(tk2?.explanation?.note || ''), `the note is written for you (got "${tk2?.explanation?.note}")`);
+    assert(tk2?.explanation?.reasonLabel === 'Same guest: paid by QR' && !tk2.maybe, 'labelled, and no more suggestions on it');
+    assert(!yes.body.bankOnly.find((b: any) => b.amount === 14)?.maybe, 'the $14.00 no longer suggests the ticket (it is explained)');
+    const again = await request(app).post('/api/office/explain/same-guest').set('Authorization', ownerAuth6).send({ date: '2026-12-06', ticketKey: tk.key, bankKey: bank(14).key });
+    assert(again.status === 404, 'pairing it twice is refused');
+    const undo = await request(app).post(`/api/office/explain/${tk2.explanation.id}/undo`).set('Authorization', ownerAuth6).send({ date: '2026-12-06' });
+    const tk3 = undo.body.shifts?.flatMap((s: any) => s.tickets).find((t: any) => t.key === tk.key);
+    assert(undo.status === 200 && !tk3?.explanation && tk3?.maybe?.length === 2 && !undo.body.bankOnly.find((b: any) => b.amount === 13)?.explanation, 'Undo opens both again, with the suggestions back');
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
 }

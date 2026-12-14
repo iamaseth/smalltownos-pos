@@ -20,7 +20,7 @@ const DEVICES = 'deposit_app_devices';
 const CODES = 'deposit_app_codes';
 export const DEPOSIT_PERMISSION = 'cash.bank-deposits' as const;
 export const CODE_MINUTES = 10;
-const MAX_DEVICES = 20;
+const MAX_DEVICES = 80;
 const MAX_CODES = 10;
 export const MAX_WRONG_PINS = 5;
 const IDLE_MS = 10 * 60 * 1000;
@@ -124,6 +124,45 @@ export function enrollPhone(rawCode: unknown, rawLabel: unknown): { token: strin
     writeDevices([...devices, { id: randomUUID(), user_id: p.id, label, token_hash: sha(token), created_at: now(), created_by_name: hit.created_by_name, last_used_at: null, wrong_pins: 0 }]);
     return { token, name: p.name };
   });
+}
+
+/**
+ * Office → Staff access joins a person's phone to all their apps with one setup code (staff-access.ts):
+ * the Deposit app gets its own device token for that person here, whether or not deposits are on yet,
+ * so switching Deposit on later needs no new code. Every use still checks the switch and the PIN.
+ */
+export function enrollForPerson(userId: string, rawLabel: unknown, by: string): { token: string } {
+  const label = String(rawLabel ?? '').replace(/\s+/g, ' ').trim().slice(0, 40) || 'Phone';
+  return withTxn(() => {
+    const devices = readDevices();
+    if (devices.length >= MAX_DEVICES) throw new DepositAppError(400, 'too_many_phones', 'Too many phones. Remove one in Office first.');
+    const token = randomBytes(32).toString('base64url');
+    writeDevices([...devices, { id: randomUUID(), user_id: userId, label, token_hash: sha(token), created_at: now(), created_by_name: by, last_used_at: null, wrong_pins: 0 }]);
+    return { token };
+  });
+}
+
+/** This person's phones in the Deposit app (for Office → Staff access). */
+export function phonesOf(userId: string): { id: string; label: string; createdAt: string; lastUsedAt: string | null }[] {
+  return readDevices().filter((d) => d.user_id === userId).map((d) => ({ id: d.id, label: d.label, createdAt: d.created_at, lastUsedAt: d.last_used_at }));
+}
+
+/** Remove phone (Office → Staff access): every Deposit phone of this person, sessions too. */
+export function removePhonesOf(userId: string): number {
+  return withTxn(() => {
+    const devices = readDevices();
+    const gone = devices.filter((d) => d.user_id === userId);
+    if (gone.length === 0) return 0;
+    writeDevices(devices.filter((d) => d.user_id !== userId));
+    const ids = new Set(gone.map((d) => d.id));
+    for (const [k, s] of sessions) if (ids.has(s.deviceId)) sessions.delete(k);
+    return gone.length;
+  });
+}
+
+/** Whether this phone may open the Deposit app now (added, person active, deposits on). */
+export function deviceCanOpen(token: unknown): boolean {
+  try { checkPhone(token); return true; } catch { return false; }
 }
 
 export function removePhone(id: unknown): boolean {

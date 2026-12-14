@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import { PAYABLES_GATE, PURCHASING_GATE } from '@/components/purchasing/PhoneGate';
 import { setRegisterSessionToken } from '@/lib/api';
 
-const KEYS = { purchasing: 'backstreet.buyPhone', payables: 'backstreet.payPhone' } as const;
+const KEYS = { purchasing: 'backstreet.buyPhone', payables: 'backstreet.payPhone', deposit: 'backstreet.depositPhone', phone: 'flo.phoneCard' } as const;
 const GATES = { purchasing: { gate: PURCHASING_GATE, path: '/purchasing' }, payables: { gate: PAYABLES_GATE, path: '/payables-app' } } as const;
 
 async function call<T>(path: string, body: unknown): Promise<T> {
@@ -65,6 +65,8 @@ export default function JoinPage() {
             const t = r.tokens[app as keyof typeof KEYS];
             if (t) window.localStorage.setItem(key, t);
           }
+          // The Deposit app greets the person by name before the PIN.
+          if (r.tokens.deposit) window.localStorage.setItem('backstreet.depositName', r.name);
         } catch { /* storage off: the apps will ask for a code */ }
         setDone(true);
         // Only one app: open it already unlocked with the PIN just typed, so they don't type it twice.

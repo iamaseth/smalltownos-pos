@@ -140,6 +140,13 @@ router.post('/unlock', pinLimiter, async (req: Request, res: Response) => {
       res.status(401).json({ error: 'Employee account is no longer active' });
       return;
     }
+    // A staff phone: only people with "POS on phone" switched on (Office → Staff access).
+    const viaPhone = (req as Request & { user?: { phoneLink?: string } }).user?.phoneLink;
+    if (viaPhone && !effective.permissionIds.has('pos.phone')) {
+      recordAccessEvent(req, 'pin_failed', matched.id, null);
+      res.status(403).json({ error: 'POS on phone is not turned on for you. Ask the owner (Office → Staff access).', code: 'phone_not_allowed' });
+      return;
+    }
     // Mint a short-lived normal POS bearer token for the employee. All existing
     // API permission middleware now evaluates this employee, not the manager
     // who originally opened the register. The frontend keeps it in memory only.

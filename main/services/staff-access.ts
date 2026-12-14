@@ -6,13 +6,13 @@
  *   payables.manage), so a switch and the server's own checks can never disagree.
  * - "Make setup code": one code per person, works ONCE, for that person only, and expires after a
  *   few days (the owner chooses 1–7). Making a new one cancels the old one. Only its hash is kept.
- * - The person opens the link (or scans the QR), types THEIR OWN PIN, and the phone is joined to the
+ *   phone apps (Purchasing, Payables, Events, Staff pay, Deposit) for them. 5 wrong PINs cancel the code.
  *   phone apps (Purchasing and Payables) for them. 5 wrong PINs cancel the code.
  * - After that the existing phone checks apply on every request (services/purchasing-phone.ts,
  *   payables-phone.ts, server.ts): switching an app off takes effect at once; "Remove phone" removes
  *   it from every app.
  * - Not here: the Office (owner only), the POS phone (shop card + open shift + shop Wi-Fi, on purpose),
- *   Events (no phone app yet) shows as "not available yet". Staff pay uses the Payables phone approval.
+ *   Events (the event coordinator's app) and Staff pay use the Payables phone approval, each with its own switch.
  * - Shared logins that are not a person (e.g. a shared void-approval PIN) can be hidden here. Hidden
  *   ones get no setup codes and no phones; they stay on the Staff page so their PIN can still change.
  */
@@ -22,6 +22,8 @@ import { getDatabase, getSettingValue, now, upsertSettings, withTxn } from '../d
 import { hasPermission } from './authorization';
 import * as buy from './purchasing-phone';
 import * as pay from './payables-phone';
+import * as dep from './deposit-app';
+import { cardMatches, getCard } from './phone-access';
 
 type Db = ReturnType<typeof getDatabase>;
 
@@ -29,16 +31,21 @@ export class StaffAccessError extends Error {
   constructor(public statusCode: number, public code: string, message: string) { super(message); }
 }
 
-export type AppKey = 'purchasing' | 'payables' | 'phone' | 'events' | 'staffpay';
+export type AppKey = 'purchasing' | 'payables' | 'phone' | 'events' | 'staffpay' | 'deposit';
 interface AppDef { key: AppKey; name: string; available: boolean; note?: string; path?: string; tokenKey?: string; on?: string[]; any?: string[] }
 
 /** In card order. Only "available" ones can be switched and joined with a setup code. */
 export const APPS: AppDef[] = [
   { key: 'purchasing', name: 'Purchasing', available: true, path: '/purchasing', tokenKey: 'backstreet.buyPhone', on: ['purchasing.order'], any: ['purchasing.order', 'purchasing.receive', 'purchasing.vendors.manage'] },
   { key: 'payables', name: 'Payables', available: true, path: '/payables-app', tokenKey: 'backstreet.payPhone', on: ['payables.manage'], any: ['payables.manage'] },
-  { key: 'events', name: 'Events', available: false, note: 'After the event coordinator questions' },
+  { key: 'events', name: 'Events', available: true, path: '/events-app', tokenKey: 'backstreet.payPhone', on: ['events.manage'], any: ['events.manage'] },
   { key: 'staffpay', name: 'Staff pay', available: true, path: '/payables-app?tab=staff', tokenKey: 'backstreet.payPhone', on: ['staff.pay'], any: ['staff.pay'] },
-  { key: 'phone', name: 'POS on phone', available: false, note: 'Uses the shop phone card on the shop Wi-Fi' },
+  // Bank deposits: the Deposit app (deposit-app.ts) with its own phone token, joined with the same code.
+  { key: 'deposit', name: 'Deposit', available: true, path: '/deposit', tokenKey: 'backstreet.depositPhone', on: ['cash.bank-deposits'], any: ['cash.bank-deposits'] },
+  // POS on phone: the setup code also gives the phone the shop card, so no card to scan. Each shift the
+  // cashier or a manager still lets the phone in, it only works on the shop Wi-Fi, and only for people
+  // with this switch on (pos.phone, checked when the waiter types their PIN on the phone).
+  { key: 'phone', name: 'POS on phone', available: true, path: '/phone', tokenKey: 'flo.phoneCard', on: ['pos.phone'], any: ['pos.phone'], note: 'Each shift: the cashier lets the phone in, on the shop Wi-Fi' },
 ];
 const AVAILABLE = APPS.filter((a) => a.available);
 
@@ -121,6 +128,7 @@ function phonesOf(userId: string): PhoneGroup[] {
   };
   add('Purchasing', buy.phonesOf(userId));
   add('Payables', pay.phonesOf(userId));
+  add('Deposit', dep.phonesOf(userId));
   return [...groups.values()].sort((a, b) => String(b.joinedAt).localeCompare(String(a.joinedAt)));
 }
 
@@ -233,7 +241,7 @@ export function cancelCode(userId: unknown): void {
 export function removePhones(userId: unknown): number {
   const p = staffOrFail(userId);
   cancelCode(p.id);
-  return buy.removePhonesOf(p.id) + pay.removePhonesOf(p.id);
+  return buy.removePhonesOf(p.id) + pay.removePhonesOf(p.id) + dep.removePhonesOf(p.id);
 }
 
 /* ── The phone side (no login: the code and the person's PIN are the check) ── */
@@ -285,7 +293,10 @@ export async function redeem(rawCode: unknown, pin: unknown, rawLabel: unknown):
   const tokens: Partial<Record<AppKey, string>> = {
     purchasing: buy.enrollForPerson(p.id, label, by).token,
     payables: pay.enrollForPerson(p.id, label, by).token,
+    deposit: dep.enrollForPerson(p.id, label, by).token,
   };
+  // The shop card for POS on phone, only for people allowed to use it.
+  if (hasPermission(p.id, 'pos.phone' as never)) tokens.phone = getCard().secret;
   return { name: p.name, tokens, apps: AVAILABLE.filter((a) => appOn(p.id, a)).map((a) => a.key) };
 }
 
@@ -297,5 +308,10 @@ export function myApps(rawTokens: unknown): AppKey[] {
   if (typeof tokens.payables === 'string' && pay.deviceCanOpen(tokens.payables, 'payables.manage')) out.push('payables');
   // Staff pay rides on the Payables phone (same phone approval, its own switch).
   if (typeof tokens.payables === 'string' && pay.deviceCanOpen(tokens.payables, 'staff.pay')) out.push('staffpay');
+  // Events also rides on the Payables phone approval, with its own switch (events · manage).
+  if (typeof tokens.payables === 'string' && pay.deviceCanOpen(tokens.payables, 'events.manage')) out.push('events');
+  if (typeof tokens.deposit === 'string' && dep.deviceCanOpen(tokens.deposit)) out.push('deposit');
+  // POS on phone: the phone holds the current shop card (the per-shift approval happens on the phone).
+  if (typeof tokens.phone === 'string' && cardMatches(tokens.phone)) out.push('phone');
   return out;
 }

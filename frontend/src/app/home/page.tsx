@@ -19,6 +19,7 @@ const TILES: Tile[] = [
   { key: 'purchasing', name: 'Purchasing', path: '/purchasing', icon: '/apps/purchasing-192.png', connected: () => has('backstreet.buyPhone') },
   { key: 'payables', name: 'Payables', path: '/payables-app', icon: '/apps/payables-192.png', connected: () => has('backstreet.payPhone') },
   { key: 'staffpay', name: 'Staff pay', path: '/payables-app?tab=staff', icon: '/apps/payables-192.png', connected: () => has('backstreet.payPhone') },
+  { key: 'events', name: 'Events', path: '/events-app', icon: '/apps/events-192.png', connected: () => has('backstreet.payPhone') },
   { key: 'phone', name: 'Phone POS', path: '/phone', icon: '/apps/phone-192.png', connected: () => { try { return window.localStorage.getItem('flo.phoneLinked') === '1' || has('flo.phoneCard'); } catch { return false; } } },
   { key: 'office', name: 'Office', path: '/office', icon: '/apps/office-192.png', connected: () => has('owner_device') },
 ];
@@ -35,20 +36,24 @@ export default function RiversideHome() {
     // access switches). Offline or no answer: show what the phone remembers, as before.
     let buyTok: string | null = null;
     let payTok: string | null = null;
-    try { buyTok = window.localStorage.getItem('backstreet.buyPhone'); payTok = window.localStorage.getItem('backstreet.payPhone'); } catch { /* storage off */ }
+    let depTok: string | null = null;
+    try { buyTok = window.localStorage.getItem('backstreet.buyPhone'); payTok = window.localStorage.getItem('backstreet.payPhone'); depTok = window.localStorage.getItem('backstreet.depositPhone'); } catch { /* storage off */ }
     const show = (list: Tile[]) => {
       setTiles(list);
       // Only one app on this phone: open it straight away.
       if (list.length === 1 && list[0].key !== 'office') window.location.replace(list[0].path);
     };
-    if (!buyTok && !payTok) { queueMicrotask(() => show(local.filter((t) => t.key !== 'staffpay'))); return; }
-    fetch('/api/staff-join/my-apps', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tokens: { purchasing: buyTok, payables: payTok } }) })
+    // Staff pay and Events ride on the Payables phone: only shown once the till says they are on.
+    const ridesOnPayables = (t: Tile) => t.key === 'staffpay' || t.key === 'events';
+    if (!buyTok && !payTok) { queueMicrotask(() => show(local.filter((t) => !ridesOnPayables(t)))); return; }
+    fetch('/api/staff-join/my-apps', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tokens: { purchasing: buyTok, payables: payTok, deposit: depTok } }) })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('no answer'))))
       .then((d: { apps?: string[] }) => {
         const open = new Set(d.apps ?? []);
-        show(local.filter((t) => (t.key === 'purchasing' || t.key === 'payables' || t.key === 'staffpay') ? open.has(t.key) : true));
+        // Deposit: asked too when this phone was joined from Staff access (else it shows as before).
+        show(local.filter((t) => (t.key === 'purchasing' || t.key === 'payables' || ridesOnPayables(t) || t.key === 'deposit') ? open.has(t.key) || (t.key === 'deposit' && !depTok) : true));
       })
-      .catch(() => show(local.filter((t) => t.key !== 'staffpay')));
+      .catch(() => show(local.filter((t) => !ridesOnPayables(t))));
   }, []);
 
   return (
