@@ -222,6 +222,15 @@ async function main() {
   threw = ''; try { acts.payLater({ id: rv }, me); } catch (e) { threw = (e as { code: string }).code; }
   assert(threw === 'already_paid', 'a paid act cannot be put off');
 
+  const { payablesOverview } = require('../main/services/payables-overview');
+  const ov = payablesOverview('2026-12', '2026-12-14', true);
+  const tRows = ov.rows.filter((r: { group: string }) => r.group === 'talent');
+  assert(ov.counts.talent === tRows.length && tRows.length > 0, 'Payables → Who we pay has a Talent group');
+  assert(!tRows.some((r: { open: { act: string } }) => r.open.act === bl), 'no Bassac Lane act in Payables');
+  assert(tRows.some((r: { open: { act: string }; paidCents: number }) => r.open.act === rv && r.paidCents === 9000), 'an act paid this month counts as paid');
+  const owed = tRows.filter((r: { dueCents: number }) => r.dueCents > 0).reduce((a: number, r: { dueCents: number }) => a + r.dueCents, 0);
+  assert(owed > 0 && ov.totals.dueCents >= owed, "acts still owed are in Payables' Still to pay");
+
   console.log('who may pay');
   appx.use('/api/talent-pay', talentPayRoutes);
   addUser('ly', 'manager'); addUser('mong', 'server');

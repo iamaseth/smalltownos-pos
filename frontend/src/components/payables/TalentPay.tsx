@@ -62,8 +62,9 @@ function Invoice({ inv, onBig }: { inv: Row['invoice']; onBig: (url: string) => 
   return url ? <button type="button" onClick={() => onBig(url)}><img src={url} alt="Invoice" className="h-14 w-11 rounded border border-neutral-200 object-cover" /></button> : <span className="block h-14 w-11 rounded bg-neutral-100" />;
 }
 
-/** embedded: inside Payables, where it hides itself for people without Talent pay (events · pay). */
-export function TalentPay({ embedded = false }: { embedded?: boolean } = {}) {
+/** payId: open just the Pay window for one act (from Payables → Who we pay); onDone when it closes. */
+export function TalentPay({ payId, onDone }: { payId?: string; onDone?: () => void } = {}) {
+  const embedded = !!payId;
   const [page, setPage] = useState<Page | null>(null);
   const [hidden, setHidden] = useState(false);
   const [later, setLater] = useState<null | { row: Row; by: string; text: string }>(null);
@@ -78,12 +79,20 @@ export function TalentPay({ embedded = false }: { embedded?: boolean } = {}) {
     api.get<Page>('/talent-pay').then(({ data }) => { setPage(data); setErr(null); })
       .catch((x) => { if (embedded && (x as { response?: { status?: number } })?.response?.status === 403) setHidden(true); else setErr(errText(x)); });
   }, [embedded]);
+  // From Payables: open the Pay window for that act as soon as it is loaded.
+  useEffect(() => {
+    if (!payId || !page || paying) return;
+    const row = page.toPay.find((r) => r.id === payId);
+    if (row) void Promise.resolve().then(() => setPaying({ row, how: page.hows[0]?.id ?? 'bank', text: '', pin: '' }));
+  }, [payId, page, paying]);
+  const close = () => { setPaying(null); setLater(null); setErr(null); onDone?.(); };
   const saveLater = async () => {
     if (!later) return;
     setBusy(true);
     try {
       const { data } = await api.post<{ page: Page }>('/talent-pay/later', { id: later.row.id, payBy: later.by, note: later.text });
       setPage(data.page); setErr(null); setLater(null); setPaying(null);
+      if (embedded) { onDone?.(); return; }
       setNote(`${later.row.act}: pay later${later.by ? `, by ${day(later.by)}` : ''}. It stays in Payables, Payroll and Events until it is paid.`);
     } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   };
@@ -95,6 +104,7 @@ export function TalentPay({ embedded = false }: { embedded?: boolean } = {}) {
     try {
       const { data } = await api.post<{ page: Page; warnings: string[] }>('/talent-pay/paid', { id: paying.row.id, how: paying.how, note: paying.text, ...(paying.how === 'drawer' ? { cashierPin: paying.pin } : {}) });
       setPage(data.page); setErr(null); setPaying(null);
+      if (embedded) { onDone?.(); return; }
       setNote([`${paying.row.act}: paid ${money(paying.row.priceCents)}.`, ...data.warnings].join(' '));
     } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   };
@@ -116,9 +126,14 @@ export function TalentPay({ embedded = false }: { embedded?: boolean } = {}) {
     catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   };
 
-  if (hidden) return null;
-  if (!page) return <p className="p-3 text-sm text-neutral-600">{err ?? 'Loading…'}</p>;
-  if (embedded && page.toPay.length === 0) return null;
+  if (hidden) {
+    return embedded ? (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => onDone?.()}>
+        <p className="rounded-xl bg-white p-4 text-sm">Paying acts is not turned on for you (Payroll: talent and events). Ask the owner.</p>
+      </div>
+    ) : null;
+  }
+  if (!page) return embedded ? null : <p className="p-3 text-sm text-neutral-600">{err ?? 'Loading…'}</p>;
   const played = page.toPay.filter((r) => r.done);
   const coming = page.toPay.filter((r) => !r.done);
 
@@ -139,7 +154,7 @@ export function TalentPay({ embedded = false }: { embedded?: boolean } = {}) {
 
   return (
     <section className="space-y-3" aria-label="Talent pay">
-      {embedded && <h2 className="text-lg font-bold">Acts to pay (talent and events)</h2>}
+      {!embedded && (<>
       <div className="grid grid-cols-2 gap-2">
         <div className="rounded-xl border border-neutral-200 bg-white px-3 py-2"><p className="text-xs text-neutral-600">Played, not paid ({page.totals.playedNotPaid})</p><p className="text-xl font-bold">{money(page.totals.playedNotPaidCents)}</p></div>
         <div className="rounded-xl border border-neutral-200 bg-white px-3 py-2"><p className="text-xs text-neutral-600">Coming up</p><p className="text-xl font-bold">{money(page.totals.comingCents)}</p></div>
@@ -160,8 +175,10 @@ export function TalentPay({ embedded = false }: { embedded?: boolean } = {}) {
         </details>
       )}
 
+      </>)}
+
       {paying && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center" onClick={() => { setPaying(null); setErr(null); }}>
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center" onClick={close}>
           <div role="dialog" aria-label={`Pay ${paying.row.act}`} className="w-full max-w-md space-y-3 rounded-t-2xl bg-white p-4 sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
             <p className="text-lg font-bold">{paying.row.act} · {money(paying.row.priceCents)}</p>
             <p className="text-sm text-neutral-600">{day(paying.row.date)}</p>
@@ -194,7 +211,7 @@ export function TalentPay({ embedded = false }: { embedded?: boolean } = {}) {
             {err && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{err}</p>}
             <div className="flex gap-2">
               <button type="button" disabled={busy || !paying.row.invoice || (paying.how === 'drawer' && paying.pin.length < 4)} onClick={() => void pay()} className="h-11 flex-1 rounded-xl bg-emerald-700 text-sm font-semibold text-white disabled:opacity-40">Paid {money(paying.row.priceCents)}</button>
-              <button type="button" onClick={() => setPaying(null)} className="h-11 flex-1 rounded-xl border border-neutral-300 text-sm font-semibold">Cancel</button>
+              <button type="button" onClick={close} className="h-11 flex-1 rounded-xl border border-neutral-300 text-sm font-semibold">Cancel</button>
             </div>
             <div className="border-t border-neutral-100 pt-3">
               {later?.row.id === paying.row.id ? (

@@ -1,3 +1,4 @@
+import { actsForPayables } from './event-acts';
 import { getDatabase } from '../db';
 import { listPayees } from './payees';
 import { salaryMonth } from './staff-pay';
@@ -12,7 +13,7 @@ import { salaryMonth } from './staff-pay';
  * is due, never "paid" or "late" by guess.
  */
 type Db = ReturnType<typeof getDatabase>;
-export type PayGroup = 'bill' | 'vendor' | 'staff' | 'owner';
+export type PayGroup = 'bill' | 'vendor' | 'staff' | 'owner' | 'talent';
 
 export interface OverviewRow {
   key: string; group: PayGroup; name: string; kindLabel: string;
@@ -20,7 +21,7 @@ export interface OverviewRow {
   status: { text: string; tone: 'ok' | 'warn' | 'neutral' };
   dueCents: number; paidCents: number; lateCents: number;
   /** Where to open the full card: a payee/vendor key, or a staff user id. */
-  open: { payee?: string; staff?: string };
+  open: { payee?: string; staff?: string; act?: string };
 }
 export interface Overview {
   month: string;
@@ -93,9 +94,24 @@ export function payablesOverview(month: string, today: string, canSeeSalaries: b
     }
   }
 
-  const order: Record<PayGroup, number> = { bill: 0, owner: 1, staff: 2, vendor: 3 };
+  // Acts (Events → Talent pay): one row per act night at Riverside. Bassac Lane is never here.
+  const day = (x: string) => new Date(`${x}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+  for (const a of actsForPayables(monthStart, monthEnd)) {
+    const late = !a.paidAt && !!a.payBy && a.payBy < today;
+    rows.push({
+      key: `t:${a.id}`, group: 'talent', name: a.act, kindLabel: `Act · ${day(a.date)}`,
+      howMuch: a.priceCents ? usd(a.priceCents) : 'price?', due: a.payBy ? day(a.payBy) : '—',
+      status: a.paidAt ? { text: `Paid ${usd(a.priceCents)}`, tone: 'ok' }
+        : late ? { text: `Late · ${usd(a.priceCents)}`, tone: 'warn' }
+        : a.payBy ? { text: `Pay later · ${usd(a.priceCents)}`, tone: 'neutral' }
+        : { text: `To pay ${usd(a.priceCents)}`, tone: 'neutral' },
+      dueCents: a.paidAt ? 0 : a.priceCents, paidCents: a.paidAt ? a.priceCents : 0, lateCents: late ? a.priceCents : 0, open: { act: a.id },
+    });
+  }
+
+  const order: Record<PayGroup, number> = { bill: 0, owner: 1, staff: 2, talent: 3, vendor: 4 };
   rows.sort((a, b) => order[a.group] - order[b.group] || b.lateCents - a.lateCents || a.name.localeCompare(b.name));
-  const counts = { all: rows.length, bill: 0, vendor: 0, staff: 0, owner: 0 };
+  const counts = { all: rows.length, bill: 0, vendor: 0, staff: 0, owner: 0, talent: 0 };
   for (const r of rows) counts[r.group] += 1;
   return {
     month,
