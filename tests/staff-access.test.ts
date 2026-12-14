@@ -60,6 +60,7 @@ async function main(): Promise<void> {
   app.use('/api/staff-join', staffJoinRoutes);
   app.get('/api/staff-joinx', (_req: any, res: any) => res.json({ ok: true }));
   app.get('/api/payees', (_req: any, res: any) => res.json({ ok: true }));
+  app.use('/api/talent-pay', require('../main/routes/talent-pay').talentPayRoutes);
   app.use('/api/office/events', require('../main/routes/events').eventsRoutes);
   app.use('/api/deposit-app', require('../main/routes/deposit-app').depositAppRoutes);
   app.get('/api/office/day', (_req: any, res: any) => res.json({ ok: true }));
@@ -79,7 +80,7 @@ async function main(): Promise<void> {
     const names = page.staff.map((s: any) => s.id);
     assertOrThrow(names.includes('bobo') && names.includes('ly') && names.includes('nopin') && !names.includes('ipad') && page.staff.some((s: any) => s.role === 'owner'), 'all staff with a login and the owner, not device accounts');
     const bobo0 = page.staff.find((s: any) => s.id === 'bobo');
-    assertOrThrow(bobo0.apps.map((a: any) => a.key).join() === 'purchasing,payables,events,staffpay,deposit,phone', 'six apps in card order');
+    assertOrThrow(bobo0.apps.map((a: any) => a.key).join() === 'purchasing,payables,events,talentpay,staffpay,deposit,phone', 'seven apps in card order');
     assertOrThrow(bobo0.apps.find((a: any) => a.key === 'events').available === true && bobo0.apps.find((a: any) => a.key === 'phone').available === true, 'Events and POS on phone can be switched');
     assertEqualOrThrow(page.staff.find((s: any) => s.id === 'nopin').hasPin, false, 'no PIN shows');
 
@@ -139,6 +140,7 @@ async function main(): Promise<void> {
     assertEqualOrThrow((await api(baseUrl, '/api/office/events/week', { headers: bearer(mu.access_token) })).status, 200, 'she can open the events week');
     assertEqualOrThrow((await api(baseUrl, '/api/office/day', { headers: bearer(mu.access_token) })).status, 403, 'but not the rest of Office (Sales check)');
     assertEqualOrThrow((await api(baseUrl, '/api/payees', { headers: bearer(mu.access_token) })).status, 403, 'nor Payables');
+    assertEqualOrThrow((await api(baseUrl, '/api/talent-pay', { headers: bearer(mu.access_token) })).status, 403, 'nor Talent pay (paying needs events · pay)');
     assertEqualOrThrow((await api(baseUrl, '/api/office/events/week', { headers: M })).status, 403, 'a manager without events · manage cannot open Events');
     await api(baseUrl, `${P}/app`, { method: 'POST', headers: O, body: { userId: 'mong', app: 'events', on: false } });
     assertEqualOrThrow((await api(baseUrl, '/api/office/events/week', { headers: bearer(mu.access_token) })).status, 403, 'switching Events off stops her open session at once');
@@ -152,6 +154,7 @@ async function main(): Promise<void> {
     const ou = (await api(baseUrl, '/api/payables-app/unlock', { method: 'POST', headers: dev(oj.tokens.payables), body: { pin: '8642' } })).data;
     assertOrThrow(typeof ou.access_token === 'string', 'her phone opens the apps with her PIN');
     assertEqualOrThrow((await api(baseUrl, '/api/office/events/week', { headers: bearer(ou.access_token) })).status, 200, 'Events on her phone');
+    assertEqualOrThrow((await api(baseUrl, '/api/talent-pay', { headers: bearer(ou.access_token) })).status, 200, 'Talent pay on her phone');
     assertEqualOrThrow((await api(baseUrl, '/api/office/day', { headers: bearer(ou.access_token) })).status, 403, 'but the phone never opens the rest of Office');
 
     console.log('\n─── POS on phone joins with the same code (no card to scan) ───');

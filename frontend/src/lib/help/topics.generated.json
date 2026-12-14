@@ -1594,6 +1594,25 @@
    ],
    "words": "yoga tai chi class quiz week schedule event type",
    "body": "1. **+ Add your first event type** (or **+ New event type**): yoga, quiz…\n2. **Add an event**: day, time, type, and the person from **Talent** (type their name; **+ Add person** if new). **Fee $** and **Free food and drinks**.\n3. **Copy last week** to repeat the same plan.\nNever write ID numbers, home addresses or bank details here."
+  },
+  {
+   "id": "t89",
+   "n": 89,
+   "title": "Talent pay (paying the acts)",
+   "section": "Phones and apps",
+   "who": "owner and the people she allows",
+   "takeMe": "Talent pay app",
+   "href": "/payables-app?tab=talent",
+   "screens": [
+    "/payables-app"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "events.pay"
+   ],
+   "words": "pay band dj act talent performer invoice fee paid drawer bank",
+   "body": "1. The owner switches on **Talent pay** for the person in **Office** → **Staff access** (same setup code as the other apps).\n2. Open **Talent pay**, pick **Riverside** or **Bassac Lane**. **To pay: played** comes first, then **Coming up**.\n3. Tap the invoice to check it, then **Pay** → **From the Riverside drawer**, **Bank (ABA / ACLEDA)** or **Other** → **Paid**.\n4. From the drawer it goes on the shift as a pay-out, so the cash count stays right. Bassac Lane is never paid from the Riverside drawer.\nTip: **Invoice missing** is only a warning: you can still pay, then ask for the invoice. A drawer payment stays; Bank or Other can be undone with **Undo**."
   }
  ]
 }

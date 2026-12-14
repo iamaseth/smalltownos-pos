@@ -125,6 +125,8 @@ export const PERMISSION_DEFINITIONS = [
   { id: 'staff.pay', area: 'staff', defaultRoles: OWNER, configurable: true, risk: 'sensitive' },
   // BackStreet: plan events and talent (Office → Events, or the Events phone app) without the rest of Office.
   { id: 'events.manage', area: 'staff', defaultRoles: OWNER, configurable: true, risk: 'sensitive' },
+  // BackStreet: pay the acts (Talent pay), from the drawer, the bank or other.
+  { id: 'events.pay', area: 'staff', defaultRoles: OWNER, configurable: true, risk: 'sensitive' },
   { id: 'authorization.manage', area: 'authorization', defaultRoles: OWNER, configurable: false, risk: 'sensitive' },
 
   { id: 'settings.view', area: 'settings', defaultRoles: ALL_STAFF, configurable: true, risk: 'standard' },

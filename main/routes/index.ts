@@ -51,6 +51,7 @@ import { payablesAppRoutes } from './payables-app';
 import { staffAccessRoutes, staffJoinRoutes } from './staff-access';
 import { eventsRoutes } from './events';
 import { eventActsRoutes } from './event-acts';
+import { talentPayRoutes } from './talent-pay';
 import { promotionsReportRoutes } from './promotions-report';
 import { settingsRoutes } from './settings';
 import { paymentMethodRoutes } from './payment-methods';
@@ -131,6 +132,7 @@ export function registerRoutes(app: Express): void {
   app.use('/api/phone-access', phoneAccessRoutes);
   app.use('/api/bank-check', bankCheckRoutes);
   app.use('/api/office/staff-access', staffAccessRoutes);
+  app.use('/api/talent-pay', talentPayRoutes);
   app.use('/api/office/events/acts', eventActsRoutes);
   app.use('/api/office/events', eventsRoutes);
   app.use('/api/office/promotions', promotionsReportRoutes);

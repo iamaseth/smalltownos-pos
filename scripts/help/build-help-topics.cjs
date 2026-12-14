@@ -37,7 +37,7 @@ const NEEDS = {
   67: ['staff.operational.manage', 'staff.privileged.manage'], 68: ['authorization.manage'], 69: ['staff.operational.manage'],
   72: ['purchasing.order'], 75: ['purchasing.vendors.manage', 'supplies.manage'], 76: ['purchasing.vendors.manage', 'supplies.manage'],
   77: ['payables.manage', 'purchasing.receive'], 78: ['inventory.manage', 'supplies.manage'], 79: ['inventory.manage', 'supplies.manage'],
-  80: ['reports.view'], 81: ['reports.view'], 86: ['reports.view'], 85: ['events.manage'],
+  80: ['reports.view'], 81: ['reports.view'], 86: ['reports.view'], 85: ['events.manage'], 89: ['events.pay'],
 };
 
 // Extra search words, so broken English and names find the right topic.
@@ -88,6 +88,7 @@ const EXTRA_WORDS = {
   54: 'event act band dj singer drag show bassac lane riverside calendar month book price invoice',
   87: 'poster photo advertising social facebook instagram tiktok telegram postiz post marketing',
   88: 'yoga tai chi class quiz week schedule event type',
+  89: 'pay band dj act talent performer invoice fee paid drawer bank',
 };
 
 function hrefFor(takeMe) {
@@ -96,7 +97,7 @@ function hrefFor(takeMe) {
   const officeViews = [
     ['Sales check', 'day'], ['Cashiers', 'cashiers'], ['Add bank messages', 'bank'], ['Deposits', 'deposits'],
     ['Card payouts', 'card'], ['This month', 'bankrec'], ['Partners', 'partners'], ['Profit and loss', 'pl'],
-    ['Promotions', 'promos'], ['By shift', 'shifts'], ['Posts to make', 'posts'], ['Posters', 'posters'], ['Week schedule', 'events'], ['Events', 'acts'], ['Staff access', 'access'], ['Computers', 'computers'],
+    ['Promotions', 'promos'], ['By shift', 'shifts'], ['Talent pay', 'pay'], ['Posts to make', 'posts'], ['Posters', 'posters'], ['Week schedule', 'events'], ['Events', 'acts'], ['Staff access', 'access'], ['Computers', 'computers'],
   ];
   if (t.startsWith('Office')) {
     if (t.includes('Help questions')) return null;
@@ -110,7 +111,7 @@ function hrefFor(takeMe) {
     'Kitchen screen': '/kds', 'Staff pay app': '/payables-app?tab=staff', 'Deposit app on the phone': '/deposit',
     Menu: '/products', 'Add-on groups': '/addon-groups', Tables: '/tables', 'Staff schedule': '/schedule', Settings: '/settings',
     'Purchasing app': '/purchasing', 'Vendor Catalogues': '/vendor-catalogues', 'Purchase Orders': '/purchase-orders',
-    Inventory: '/inventory', Reports: '/reports', Apps: '/home', 'Events app': '/events-app', 'Top sellers': '/top-sellers',
+    Inventory: '/inventory', Reports: '/reports', Apps: '/home', 'Events app': '/events-app', 'Talent pay app': '/payables-app?tab=talent', 'Top sellers': '/top-sellers',
   };
   return pages[first] ?? null;
 }

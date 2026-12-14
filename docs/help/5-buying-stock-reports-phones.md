@@ -128,6 +128,14 @@ Who: event coordinator, owner · Take me there: Events app
 4. **Lock** when you're done. Next time, only the PIN.
 Tip: the Events app opens only Events: no sales, bank, salaries or the rest of Office. Not on the staff schedule? Untick the person in **Staff schedule** → **Staff days & jobs ▾**.
 
+### 89. Talent pay (paying the acts)
+Who: owner and the people she allows · Take me there: Talent pay app
+1. The owner switches on **Talent pay** for the person in **Office** → **Staff access** (same setup code as the other apps).
+2. Open **Talent pay**, pick **Riverside** or **Bassac Lane**. **To pay: played** comes first, then **Coming up**.
+3. Tap the invoice to check it, then **Pay** → **From the Riverside drawer**, **Bank (ABA / ACLEDA)** or **Other** → **Paid**.
+4. From the drawer it goes on the shift as a pay-out, so the cash count stays right. Bassac Lane is never paid from the Riverside drawer.
+Tip: **Invoice missing** is only a warning: you can still pay, then ask for the invoice. A drawer payment stays; Bank or Other can be undone with **Undo**.
+
 ### 84. Send a receipt photo from a phone
 Who: cashier, manager · Take me there: Cash → Close shift
 1. On the till, where it asks for a receipt photo, tap **Scan with your phone**.

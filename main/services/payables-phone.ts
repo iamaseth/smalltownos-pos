@@ -18,7 +18,7 @@ import { createRegisterSession, revokeRegisterSession } from './register-session
 
 const DEVICES = 'payables_app_devices';
 const CODES = 'payables_app_codes';
-const PERMISSIONS = ['payables.manage', 'staff.pay', 'events.manage'] as const;
+const PERMISSIONS = ['payables.manage', 'staff.pay', 'events.manage', 'events.pay'] as const;
 export const CODE_MINUTES = 10;
 const MAX_DEVICES = 30;
 const MAX_CODES = 10;
@@ -247,6 +247,11 @@ export function payablesPhoneProblem(deviceId: unknown, userId: unknown, method:
     if (!hasPermission(userId, 'staff.pay')) return { statusCode: 403, code: 'pay_not_allowed', message: 'Staff pay is not turned on for you. Ask the owner.' };
     return null;
   }
+  // Talent pay: paying the acts (events · pay), with the act's invoice.
+  if (p === '/api/talent-pay' || p.startsWith('/api/talent-pay/')) {
+    if (!hasPermission(userId, 'events.pay')) return { statusCode: 403, code: 'pay_not_allowed', message: 'Talent pay is not turned on for you. Ask the owner.' };
+    return null;
+  }
   // Events (the event coordinator's app): the Office → Events screens only, nothing else in Office.
   if (p === '/api/office/events' || p.startsWith('/api/office/events/')) {
     if (!hasPermission(userId, 'events.manage')) return { statusCode: 403, code: 'pay_not_allowed', message: 'Events is not turned on for you. Ask the owner.' };
@@ -288,7 +293,7 @@ export function removePhonesOf(userId: string, ids?: string[]): number {
 }
 
 /** True when this device token may open the app right now (approved, and the person still allowed). */
-export function deviceCanOpen(token: unknown, permission?: 'payables.manage' | 'staff.pay' | 'events.manage'): boolean {
+export function deviceCanOpen(token: unknown, permission?: 'payables.manage' | 'staff.pay' | 'events.manage' | 'events.pay'): boolean {
   try {
     const people = phonePeople(token);
     return !permission || people.people.some((p) => hasPermission(p.id, permission));

@@ -19,6 +19,7 @@ const TILES: Tile[] = [
   { key: 'purchasing', name: 'Purchasing', path: '/purchasing', icon: '/apps/purchasing-192.png', connected: () => has('backstreet.buyPhone') },
   { key: 'payables', name: 'Payables', path: '/payables-app', icon: '/apps/payables-192.png', connected: () => has('backstreet.payPhone') },
   { key: 'staffpay', name: 'Staff pay', path: '/payables-app?tab=staff', icon: '/apps/payables-192.png', connected: () => has('backstreet.payPhone') },
+  { key: 'talentpay', name: 'Talent pay', path: '/payables-app?tab=talent', icon: '/apps/payables-192.png', connected: () => has('backstreet.payPhone') },
   { key: 'events', name: 'Events', path: '/events-app', icon: '/apps/events-192.png', connected: () => has('backstreet.payPhone') },
   { key: 'phone', name: 'Phone POS', path: '/phone', icon: '/apps/phone-192.png', connected: () => { try { return window.localStorage.getItem('flo.phoneLinked') === '1' || has('flo.phoneCard'); } catch { return false; } } },
   { key: 'office', name: 'Office', path: '/office', icon: '/apps/office-192.png', connected: () => has('owner_device') },
@@ -43,8 +44,8 @@ export default function RiversideHome() {
       // Only one app on this phone: open it straight away.
       if (list.length === 1 && list[0].key !== 'office') window.location.replace(list[0].path);
     };
-    // Staff pay and Events ride on the Payables phone: only shown once the till says they are on.
-    const ridesOnPayables = (t: Tile) => t.key === 'staffpay' || t.key === 'events';
+    // Staff pay, Talent pay and Events ride on the Payables phone: only shown once the till says they are on.
+    const ridesOnPayables = (t: Tile) => t.key === 'staffpay' || t.key === 'talentpay' || t.key === 'events';
     if (!buyTok && !payTok) { queueMicrotask(() => show(local.filter((t) => !ridesOnPayables(t)))); return; }
     fetch('/api/staff-join/my-apps', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tokens: { purchasing: buyTok, payables: payTok, deposit: depTok } }) })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('no answer'))))
