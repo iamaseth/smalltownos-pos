@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { getDatabase } from '../db';
 import { hasPermission, requirePermission } from '../services/authorization';
-import { StaffBoardError, addDayOff, board, daysOff, removeDayOff, saveHours, saveSalary } from '../services/staff-board';
+import { StaffBoardError, addDayOff, board, daysOff, pastDaysOff, removeDayOff, saveHours, saveSalary } from '../services/staff-board';
 
 /**
  * BackStreet Riverside Staff → Staff tab and Days off (services/staff-board.ts). For whoever runs the
@@ -33,7 +33,7 @@ router.put('/:id/salary', (req, res) => {
     res.json(board(true));
   } catch (e) { fail(res, e); }
 });
-router.get('/days-off', (req, res) => { try { res.json({ daysOff: daysOff(req.query.from, req.query.to) }); } catch (e) { fail(res, e); } });
+router.get('/days-off', (req, res) => { try { res.json({ daysOff: req.query.past ? pastDaysOff() : daysOff(req.query.from, req.query.to) }); } catch (e) { fail(res, e); } });
 router.post('/days-off', (req, res) => { try { addDayOff(req.body ?? {}, who(req).name); res.json({ daysOff: daysOff() }); } catch (e) { fail(res, e); } });
 router.post('/days-off/:id/remove', (req, res) => { try { removeDayOff(req.params.id); res.json({ daysOff: daysOff() }); } catch (e) { fail(res, e); } });
 

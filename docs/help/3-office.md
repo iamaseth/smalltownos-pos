@@ -85,7 +85,7 @@ Who: owner · Take me there: Office → Reports → Promotions and free items
 1. **Happy hour**: what the price given up was, sales during it, and anything rung **Outside the hours**.
 2. **Free items** and **Discounts on bills**: **By reason**, **By person**, **Approved by**.
 3. **Removed after ordering**: how soon after ordering, and by whom.
-4. **Events: result**: sales on event nights, **Talent fees**, **By event type** or **By performer or teacher**.
+4. **Events**: Riverside acts from the Events calendar: sales while each act was on, **Talent fees** and the result, then **By act**.
 
 ### 51. Staff pay setup (salaries)
 Who: owner · Take me there: Staff

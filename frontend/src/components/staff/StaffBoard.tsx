@@ -24,7 +24,7 @@ const cell = 'h-9 rounded-lg border border-neutral-300 bg-white px-2 text-sm';
 const isTime = (h: string) => /^\d{2}:\d{2}$/.test(h);
 
 export function StaffBoard({ canChangeRole, onOpen, actions, onAdd, reloadKey }: {
-  canChangeRole: boolean; onOpen: (id: string) => void; actions: (id: string) => React.ReactNode; onAdd: () => void; reloadKey: number;
+  canChangeRole: boolean; onOpen: (id: string, role?: string) => void; actions: (id: string) => React.ReactNode; onAdd: () => void; reloadKey: number;
 }) {
   const [board, setBoard] = useState<Board | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -72,7 +72,12 @@ export function StaffBoard({ canChangeRole, onOpen, actions, onAdd, reloadKey }:
                   <td className="px-2 py-1.5">
                     {canChangeRole && !r.scheduleOnly ? (
                       <select aria-label={`Role of ${r.name}`} className={cell} value={r.role}
-                        onChange={(e) => void save(() => api.put(`/staff/${r.id}`, { role: e.target.value }), 'Role saved')}>
+                        onChange={(e) => {
+                          const role = e.target.value;
+                          // Manager and owner logins need an email and password: open the person's form for that.
+                          if ((role === 'manager' || role === 'owner') && r.role !== 'manager' && r.role !== 'owner') { onOpen(r.id, role); return; }
+                          void save(() => api.put(`/staff/${r.id}`, { role }), 'Role saved');
+                        }}>
                         {ROLES.map((x) => <option key={x} value={x}>{ROLE_NAME[x]}</option>)}
                       </select>
                     ) : <span>{ROLE_NAME[r.role] ?? r.role}</span>}
@@ -131,11 +136,13 @@ export function StaffBoard({ canChangeRole, onOpen, actions, onAdd, reloadKey }:
 
 export function DaysOff() {
   const [list, setList] = useState<DayOff[] | null>(null);
+  const [past, setPast] = useState<DayOff[]>([]);
   const [people, setPeople] = useState<{ id: string; name: string }[]>([]);
   const [form, setForm] = useState({ userId: '', from: '', to: '', reason: '' });
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => {
     api.get<{ daysOff: DayOff[] }>('/staff-board/days-off').then(({ data }) => setList(data.daysOff)).catch((x) => toast.error(errText(x)));
+    api.get<{ daysOff: DayOff[] }>('/staff-board/days-off', { params: { past: 1 } }).then(({ data }) => setPast(data.daysOff)).catch(() => setPast([]));
     api.get<Board>('/staff-board').then(({ data }) => setPeople(data.rows.filter((r) => r.active))).catch(() => setPeople([]));
   }, []);
   useEffect(() => { void Promise.resolve().then(load); }, [load]);
@@ -147,7 +154,7 @@ export function DaysOff() {
     catch (x) { toast.error(errText(x)); } finally { setBusy(false); }
   };
   const remove = async (id: string) => {
-    try { const { data } = await api.post<{ daysOff: DayOff[] }>(`/staff-board/days-off/${id}/remove`); setList(data.daysOff); } catch (x) { toast.error(errText(x)); }
+    try { await api.post(`/staff-board/days-off/${id}/remove`); load(); } catch (x) { toast.error(errText(x)); }
   };
   return (
     <section className="space-y-3" aria-label="Days off">
@@ -173,6 +180,16 @@ export function DaysOff() {
           </div>
         ))}
       </div>
+      {past.length > 0 && (
+        <details className="rounded-2xl border border-neutral-200 bg-white">
+          <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">Past (last 3 months, {past.length})</summary>
+          {past.map((o) => (
+            <div key={o.id} className="border-t border-neutral-100 px-3 py-2 text-sm text-neutral-700">
+              <b>{o.name}</b> · {day(o.from)}{o.to !== o.from ? ` – ${day(o.to)}` : ''}{o.reason ? ` · ${o.reason}` : ''}{o.by ? <span className="text-neutral-500"> · by {o.by}</span> : null}
+            </div>
+          ))}
+        </details>
+      )}
     </section>
   );
 }

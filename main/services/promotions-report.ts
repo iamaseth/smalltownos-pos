@@ -277,18 +277,26 @@ function eventResults(db: Db, from: string, to: string, clock: (u: string) => Cl
     AND datetime(COALESCE(NULLIF(b.paid_at, ''), b.created_at)) >= datetime(?) AND datetime(COALESCE(NULLIF(b.paid_at, ''), b.created_at)) < datetime(?)`);
   const freeBetween = db.prepare(`SELECT COALESCE(SUM(COALESCE(unit_price * quantity, 0)), 0) AS v FROM order_items
     WHERE comped_at IS NOT NULL AND comp_reason IN ('event', 'event_person', 'entertainer') AND datetime(comped_at) >= datetime(?) AND datetime(comped_at) < datetime(?)`);
-  const plusHours = (hm: string, h: number) => { const [a, b] = hm.split(':').map(Number); const m = Math.min(23 * 60 + 59, a * 60 + b + h * 60); return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+  // Minutes of the night (06:00 to 06:00): a set after midnight is later the same night, not earlier.
+  const nightMin = (hm: string) => { const [a, b] = hm.split(':').map(Number); const m = a * 60 + b; return m < 360 ? m + 1440 : m; };
+  const hhmm = (m: number) => `${String(Math.floor((m % 1440) / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  /** The UTC instant of a night's minute (1500 = 01:00 the next morning). */
+  const at = (date: string, m: number) => toUtc(m >= 1440 ? addDays(date, 1) : date, hhmm(m));
   const out = rows.map((e) => {
-    const end = plusHours(e.ends_at && e.ends_at > e.starts_at ? e.ends_at : plusHours(e.starts_at, 2), 1); // plus an hour after
+    const sM = nightMin(e.starts_at);
+    let eM = e.ends_at ? nightMin(e.ends_at) : sM + 120;
+    if (eM <= sM) eM += 1440;
+    eM = Math.min(eM + 60, sM + 12 * 60); // plus an hour after; never more than 12 hours in all
+    const end = hhmm(eM);
     // A set after midnight (01:00 on the 12th's line) is in the early hours of the next date.
-    const onDay = (d0: string) => (e.starts_at < '06:00' ? addDays(d0, 1) : d0);
-    const a = toUtc(onDay(e.event_date), e.starts_at); const b = toUtc(onDay(e.event_date), end);
+    const a = at(e.event_date, sM); const b = at(e.event_date, eM);
     const during = salesBetween.get(a, b) as { s: number; n: number };
     let normal = 0; let n = 0;
     for (let k = 1; k <= 4; k += 1) {
       const d = addDays(e.event_date, -7 * k);
-      if (db.prepare("SELECT 1 FROM event_bookings WHERE venue = 'riverside' AND show_date = ? AND starts_at < ? AND COALESCE(ends_at, starts_at) >= ?").get(d, end, e.starts_at)) continue;
-      normal += Number((salesBetween.get(toUtc(onDay(d), e.starts_at), toUtc(onDay(d), end)) as { s: number }).s); n += 1;
+      // A normal night is one with no act at Riverside.
+      if (db.prepare("SELECT 1 FROM event_bookings WHERE venue = 'riverside' AND show_date = ? AND starts_at IS NOT NULL").get(d)) continue;
+      normal += Number((salesBetween.get(at(d, sM), at(d, eM)) as { s: number }).s); n += 1;
     }
     const normalAvg = n ? normal / n : 0;
     const feeD = e.feeCents / 100;
