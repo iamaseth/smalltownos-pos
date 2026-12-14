@@ -47,6 +47,8 @@ async function main(): Promise<void> {
   seedPerson(db, 'nopin', 'server', null);
   seedPerson(db, 'ipad', 'server', null, 'register-ipad@device.local');
   seedPerson(db, 'mong', 'server', '5791');
+  // POS on phone is on by default for sales roles; switch it off here so the app lists below stay simple.
+  for (const id of ['ly', 'bobo', 'alex', 'nopin', 'mong']) db.prepare(`INSERT INTO user_permission_overrides (user_id, permission_id, effect, updated_by, created_at, updated_at) VALUES (?, 'pos.phone', 'deny', ?, ?, ?)`).run(id, ownerId, now(), now());
 
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -59,6 +61,7 @@ async function main(): Promise<void> {
   app.get('/api/staff-joinx', (_req: any, res: any) => res.json({ ok: true }));
   app.get('/api/payees', (_req: any, res: any) => res.json({ ok: true }));
   app.use('/api/office/events', require('../main/routes/events').eventsRoutes);
+  app.use('/api/deposit-app', require('../main/routes/deposit-app').depositAppRoutes);
   app.get('/api/office/day', (_req: any, res: any) => res.json({ ok: true }));
   const { baseUrl, server } = await startServer(app);
   const dev = (token: string) => ({ Authorization: `Device ${token}` });
@@ -76,12 +79,12 @@ async function main(): Promise<void> {
     const names = page.staff.map((s: any) => s.id);
     assertOrThrow(names.includes('bobo') && names.includes('ly') && names.includes('nopin') && !names.includes('ipad') && !page.staff.some((s: any) => s.role === 'owner'), 'all staff with a login, not the owner, not device accounts');
     const bobo0 = page.staff.find((s: any) => s.id === 'bobo');
-    assertOrThrow(bobo0.apps.map((a: any) => a.key).join() === 'purchasing,payables,events,staffpay,phone', 'five apps in card order');
-    assertOrThrow(bobo0.apps.find((a: any) => a.key === 'events').available === true && bobo0.apps.find((a: any) => a.key === 'phone').available === false, 'Events can be switched; POS on phone shown as not available yet');
+    assertOrThrow(bobo0.apps.map((a: any) => a.key).join() === 'purchasing,payables,events,staffpay,deposit,phone', 'six apps in card order');
+    assertOrThrow(bobo0.apps.find((a: any) => a.key === 'events').available === true && bobo0.apps.find((a: any) => a.key === 'phone').available === true, 'Events and POS on phone can be switched');
     assertEqualOrThrow(page.staff.find((s: any) => s.id === 'nopin').hasPin, false, 'no PIN shows');
 
     console.log('\n─── switches are the permissions ───');
-    assertEqualOrThrow((await api(baseUrl, `${P}/app`, { method: 'POST', headers: O, body: { userId: 'bobo', app: 'phone', on: true } })).data.code, 'bad_app', 'POS on phone cannot be switched here');
+    assertEqualOrThrow((await api(baseUrl, `${P}/app`, { method: 'POST', headers: O, body: { userId: 'bobo', app: 'nothing', on: true } })).data.code, 'bad_app', 'an unknown app cannot be switched');
     page = (await api(baseUrl, `${P}/app`, { method: 'POST', headers: O, body: { userId: 'bobo', app: 'purchasing', on: true } })).data;
     assertOrThrow(page.staff.find((s: any) => s.id === 'bobo').apps.find((a: any) => a.key === 'purchasing').on, 'Purchasing on for Bobo');
     assertEqualOrThrow(db.prepare("SELECT effect FROM user_permission_overrides WHERE user_id='bobo' AND permission_id='purchasing.order'").get().effect, 'allow', 'written as his till permission');
@@ -121,7 +124,7 @@ async function main(): Promise<void> {
     assertEqualOrThrow((await api(baseUrl, '/api/staff-join/my-apps', { method: 'POST', body: { tokens: joined.tokens } })).data.apps.join(), 'payables', 'and it leaves My apps');
     page = (await api(baseUrl, P, { headers: O })).data;
     const bobo = page.staff.find((s: any) => s.id === 'bobo');
-    assertOrThrow(bobo.phones.length === 1 && bobo.phones[0].label === 'Bobo iPhone' && bobo.phones[0].apps.length === 2 && !bobo.code && bobo.lastJoinedAt, 'the page shows one phone (in both apps) and no open code');
+    assertOrThrow(bobo.phones.length === 1 && bobo.phones[0].label === 'Bobo iPhone' && bobo.phones[0].apps.length === 3 && !bobo.code && bobo.lastJoinedAt, 'the page shows one phone (in its three apps) and no open code');
 
     console.log('\n─── Events app (the event coordinator, a server) ───');
     page = (await api(baseUrl, `${P}/app`, { method: 'POST', headers: O, body: { userId: 'mong', app: 'events', on: true } })).data;
@@ -140,6 +143,33 @@ async function main(): Promise<void> {
     await api(baseUrl, `${P}/app`, { method: 'POST', headers: O, body: { userId: 'mong', app: 'events', on: false } });
     assertEqualOrThrow((await api(baseUrl, '/api/office/events/week', { headers: bearer(mu.access_token) })).status, 403, 'switching Events off stops her open session at once');
     assertEqualOrThrow((await api(baseUrl, '/api/staff-join/my-apps', { method: 'POST', body: { tokens: mj.tokens } })).data.apps.length, 0, 'and it leaves My apps');
+
+    console.log('\n─── POS on phone joins with the same code (no card to scan) ───');
+    await api(baseUrl, `${P}/app`, { method: 'POST', headers: O, body: { userId: 'mong', app: 'phone', on: true } });
+    assertEqualOrThrow(db.prepare("SELECT effect FROM user_permission_overrides WHERE user_id='mong' AND permission_id='pos.phone'").get().effect, 'allow', 'POS on phone switch = pos.phone');
+    const pc = (await api(baseUrl, `${P}/codes`, { method: 'POST', headers: O, body: { userIds: ['mong'], days: 1 } })).data.made[0];
+    const pj = (await api(baseUrl, '/api/staff-join/redeem', { method: 'POST', body: { code: pc.code, pin: '5791', label: 'Mong phone' } })).data;
+    const { getCard } = require('../main/services/phone-access');
+    assertOrThrow(pj.tokens.phone === getCard().secret && pj.apps.includes('phone'), 'her code gives the phone the shop card (no card to scan)');
+    assertOrThrow((await api(baseUrl, '/api/staff-join/my-apps', { method: 'POST', body: { tokens: pj.tokens } })).data.apps.includes('phone'), 'My apps shows POS on phone');
+    await api(baseUrl, `${P}/app`, { method: 'POST', headers: O, body: { userId: 'mong', app: 'phone', on: false } });
+    await api(baseUrl, `${P}/app`, { method: 'POST', headers: O, body: { userId: 'mong', app: 'deposit', on: true } });
+    const pc2 = (await api(baseUrl, `${P}/codes`, { method: 'POST', headers: O, body: { userIds: ['mong'], days: 1 } })).data.made[0];
+    const pj2 = (await api(baseUrl, '/api/staff-join/redeem', { method: 'POST', body: { code: pc2.code, pin: '5791' } })).data;
+    assertOrThrow(!pj2.tokens.phone, 'switched off: no shop card on her phone');
+
+    console.log('\n─── Deposit app joins with the same code (no second code) ───');
+    page = (await api(baseUrl, `${P}/app`, { method: 'POST', headers: O, body: { userId: 'mong', app: 'deposit', on: true } })).data;
+    assertEqualOrThrow(db.prepare("SELECT effect FROM user_permission_overrides WHERE user_id='mong' AND permission_id='cash.bank-deposits'").get().effect, 'allow', 'Deposit switch = bank deposits permission');
+    assertEqualOrThrow(typeof mj.tokens.deposit, 'string', 'her setup code also joined the Deposit app');
+    assertEqualOrThrow((await api(baseUrl, '/api/staff-join/my-apps', { method: 'POST', body: { tokens: mj.tokens } })).data.apps.join(), 'deposit', 'switched on later: Deposit opens, no new code');
+    assertEqualOrThrow((await api(baseUrl, '/api/deposit-app/unlock', { method: 'POST', headers: dev(mj.tokens.deposit), body: { pin: '2468' } })).status, 401, "Deposit refuses someone else's PIN");
+    const du = await api(baseUrl, '/api/deposit-app/unlock', { method: 'POST', headers: dev(mj.tokens.deposit), body: { pin: '5791' } });
+    assertOrThrow(du.status === 200 && du.data.name === 'mong', 'Deposit opens with her own PIN');
+    page = (await api(baseUrl, P, { headers: O })).data;
+    assertOrThrow(page.staff.find((s: any) => s.id === 'mong').phones[0].apps.includes('Deposit'), 'Staff access lists the phone in Deposit too');
+    await api(baseUrl, `${P}/remove-phones`, { method: 'POST', headers: O, body: { userId: 'mong' } });
+    assertEqualOrThrow((await api(baseUrl, '/api/deposit-app/unlock', { method: 'POST', headers: dev(mj.tokens.deposit), body: { pin: '5791' } })).status, 401, 'Remove phone removes it from Deposit too');
 
     console.log('\n─── wrong PINs, new code, remove ───');
     for (let i = 0; i < 4; i += 1) await api(baseUrl, '/api/staff-join/redeem', { method: 'POST', body: { code: lc.code, pin: '0000' } });

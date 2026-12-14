@@ -49,6 +49,8 @@ const ALL_STAFF = ROLE_ACCESS.allStaff;
  */
 export const PERMISSION_DEFINITIONS = [
   { id: 'pos.use', area: 'orders', defaultRoles: OWNER_MANAGER_CASHIER, configurable: true, risk: 'standard' },
+  // BackStreet: may use the POS on a phone (Office → Staff access → POS on phone). On for sales roles by default.
+  { id: 'pos.phone', area: 'orders', defaultRoles: SALES, configurable: true, risk: 'standard' },
   { id: 'orders.read', area: 'orders', defaultRoles: SALES, configurable: true, risk: 'standard' },
   { id: 'orders.create', area: 'orders', defaultRoles: SALES, configurable: true, risk: 'standard' },
   { id: 'orders.status.update', area: 'orders', defaultRoles: ALL_STAFF, configurable: true, risk: 'standard' },
