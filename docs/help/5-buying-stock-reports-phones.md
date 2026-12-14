@@ -124,7 +124,7 @@ Tip: "POS on phone is not turned on for you" = ask the owner to switch it on in 
 Who: event coordinator, owner · Take me there: Events app
 1. The owner adds the coordinator on **Staff** (role **Server**, own PIN), then **Office** → **Staff access** → switch on **Events** → **Make setup code**.
 2. On the iPad or phone: open the link or scan the QR, **Set up this phone**, type the code, then the PIN.
-3. Open **Events**: **Schedule** to plan the week, **Talent** for performers and teachers.
+3. Open **Events**: **Acts** for the month at Riverside and Bassac Lane, **Posters**, **Posts to make**, **Week schedule** for classes, **Talent** for performers and teachers.
 4. **Lock** when you're done. Next time, only the PIN.
 Tip: the Events app opens only Events: no sales, bank, salaries or the rest of Office. Not on the staff schedule? Untick the person in **Staff schedule** → **Staff days & jobs ▾**.
 

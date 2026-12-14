@@ -85,6 +85,9 @@ const EXTRA_WORDS = {
   82: 'phone app install setup code join',
   86: 'best seller top seller most sold popular slow seller count items profit',
   85: 'event coordinator events app ipad phone schedule talent mong',
+  54: 'event act band dj singer drag show bassac lane riverside calendar month book price invoice',
+  87: 'poster photo advertising social facebook instagram tiktok telegram postiz post marketing',
+  88: 'yoga tai chi class quiz week schedule event type',
 };
 
 function hrefFor(takeMe) {
@@ -93,7 +96,7 @@ function hrefFor(takeMe) {
   const officeViews = [
     ['Sales check', 'day'], ['Cashiers', 'cashiers'], ['Add bank messages', 'bank'], ['Deposits', 'deposits'],
     ['Card payouts', 'card'], ['This month', 'bankrec'], ['Partners', 'partners'], ['Profit and loss', 'pl'],
-    ['Promotions', 'promos'], ['By shift', 'shifts'], ['Events', 'events'], ['Staff access', 'access'], ['Computers', 'computers'],
+    ['Promotions', 'promos'], ['By shift', 'shifts'], ['Posts to make', 'posts'], ['Posters', 'posters'], ['Week schedule', 'events'], ['Events', 'acts'], ['Staff access', 'access'], ['Computers', 'computers'],
   ];
   if (t.startsWith('Office')) {
     if (t.includes('Help questions')) return null;
