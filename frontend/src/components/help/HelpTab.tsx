@@ -7,15 +7,36 @@
  * topics.generated.json by scripts/help/build-help-topics.cjs). Office topics show only in Office.
  * English for now; Khmer is coming once Bobo has checked it.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, Search, X } from 'lucide-react';
 import data from '@/lib/help/topics.generated.json';
+import api, { readRegisterSession } from '@/lib/api';
+import { useAuthStore } from '@/store/auth';
 
 export type HelpTopic = {
   id: string; n: number; title: string; section: string; who: string; takeMe: string | null;
-  href: string | null; screens: string[]; area: 'staff' | 'office'; check: boolean; words: string; body: string;
+  href: string | null; screens: string[]; area: 'staff' | 'office'; check: boolean; words: string; body: string; needs: string[];
 };
+
+/** Who is using the till now: the person logged in with their PIN, else the signed-in account. */
+export type HelpPerson = { role: string; permissions: string[] };
+export function currentPerson(): HelpPerson {
+  const op = readRegisterSession()?.operator;
+  if (op) return { role: op.role, permissions: op.permissions ?? [] };
+  // No PIN session: the till's own sign-in (the owner's account, or Office behind the owner PIN).
+  return { role: useAuthStore.getState().user ? 'owner' : 'unknown', permissions: [] };
+}
+/** May this person do what the topic shows? Owner: everything. Others: one of the topic's permissions. */
+export function canDo(t: HelpTopic, who: HelpPerson): boolean {
+  if (who.role === 'owner' || t.needs.length === 0) return true;
+  return t.needs.some((p) => who.permissions.includes(p));
+}
+
+/** Help use for Office → Help (where staff get stuck). Never blocks or shows an error. */
+function logHelp(kind: string, screen: string, extra: { topic?: number; query?: string } = {}) {
+  void api.post('/help/events', { kind, screen, ...extra }).catch(() => {});
+}
 
 const ALL = (data as { topics: HelpTopic[] }).topics;
 
@@ -80,6 +101,21 @@ export default function HelpTab() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [topic, setTopic] = useState<HelpTopic | null>(null);
+  const [who, setWho] = useState<HelpPerson>({ role: 'owner', permissions: [] });
+  const logged = useRef(new Set<string>());
+
+  const toggle = () => {
+    if (!open) {
+      setWho(currentPerson());
+      logged.current = new Set();
+      logHelp('open', pathname);
+    }
+    setOpen((v) => !v);
+  };
+  const show = (t: HelpTopic) => {
+    setTopic(t);
+    logHelp(canDo(t, who) ? 'topic' : 'ask_manager', pathname, { topic: t.n });
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -90,6 +126,19 @@ export default function HelpTab() {
 
   const here = useMemo(() => screenTopics(pathname), [pathname]);
   const found = useMemo(() => searchTopics(pathname, query), [pathname, query]);
+
+  // A search is saved once the person stops typing (1.5 s), once per search per opening.
+  useEffect(() => {
+    const q = query.trim();
+    if (!open || q.length < 2) return;
+    const timer = window.setTimeout(() => {
+      const key = q.toLowerCase();
+      if (logged.current.has(key)) return;
+      logged.current.add(key);
+      logHelp(found.length > 0 ? 'search' : 'no_result', pathname, { query: q });
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [open, query, found.length, pathname]);
   const sections = useMemo(() => {
     // The rest, by section, without repeating "This screen".
     const shown = new Set(here.map((t) => t.id));
@@ -104,6 +153,7 @@ export default function HelpTab() {
   const go = (t: HelpTopic) => {
     if (!t.href) return;
     setOpen(false);
+    logHelp('take_me', pathname, { topic: t.n });
     const [route, search] = t.href.split('?');
     if (route === (pathname.replace(/\/+$/, '') || '/') && search) {
       // Same page, another part of it (Office → Cashiers): tell the page instead of reloading it.
@@ -115,15 +165,18 @@ export default function HelpTab() {
   };
 
   const row = (t: HelpTopic) => (
-    <button key={t.id} type="button" onClick={() => setTopic(t)}
+    <button key={t.id} type="button" onClick={() => show(t)}
       className="flex w-full items-center justify-between gap-2 border-b border-border px-4 py-3 text-start text-[15px] hover:bg-muted">
-      <span>{t.title}</span><ArrowRight size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span className={canDo(t, who) ? '' : 'text-muted-foreground'}>{t.title}</span>
+      {canDo(t, who)
+        ? <ArrowRight size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+        : <span className="shrink-0 rounded-md bg-muted px-2 py-0.5 text-xs font-semibold text-muted-foreground">Ask a manager</span>}
     </button>
   );
 
   return (
     <>
-      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-controls="help-panel"
+      <button type="button" onClick={toggle} aria-expanded={open} aria-controls="help-panel"
         className={`fixed top-[38%] z-[85] flex h-20 w-6 items-center justify-center rounded-s-lg border border-e-0 border-border bg-card text-xs font-semibold text-muted-foreground shadow-sm transition-[right] duration-200 hover:text-foreground ${open ? 'right-[min(400px,100vw)] max-sm:hidden' : 'right-0'}`}
         style={{ writingMode: 'vertical-rl' }} data-testid="help-tab">
         Help
@@ -136,7 +189,7 @@ export default function HelpTab() {
             : <p className="text-lg font-bold">Help</p>}
           <div className="flex items-center gap-3">
             <span className="text-xs text-muted-foreground" title="Khmer coming soon">English · ខ្មែរ soon</span>
-            <button type="button" onClick={() => setOpen(false)} aria-label="Close help" className="rounded-md p-1 hover:bg-muted"><X size={18} /></button>
+            <button type="button" onClick={toggle} aria-label="Close help" className="rounded-md p-1 hover:bg-muted"><X size={18} /></button>
           </div>
         </div>
 
@@ -144,14 +197,16 @@ export default function HelpTab() {
           <div className="flex-1 overflow-y-auto px-4 py-4">
             <h2 className="text-xl font-bold leading-snug">{topic.title}</h2>
             <p className="mb-3 mt-1 text-sm text-muted-foreground">For: {topic.who}</p>
-            <TopicBody body={topic.body} />
-            {topic.href && (
+            {canDo(topic, who) ? <TopicBody body={topic.body} /> : (
+              <p className="rounded-lg bg-muted px-3 py-3 text-[15px]">A manager does this. Ask the manager on shift.</p>
+            )}
+            {topic.href && canDo(topic, who) && (
               <button type="button" onClick={() => go(topic)}
                 className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-primary text-base font-semibold text-primary-foreground">
                 Take me there <ArrowRight size={18} aria-hidden="true" />
               </button>
             )}
-            {topic.takeMe && <p className="mt-2 text-center text-xs text-muted-foreground">{topic.takeMe.replace(/\*/g, '')}</p>}
+            {topic.takeMe && canDo(topic, who) && <p className="mt-2 text-center text-xs text-muted-foreground">{topic.takeMe.replace(/\*/g, '')}</p>}
           </div>
         ) : (
           <>

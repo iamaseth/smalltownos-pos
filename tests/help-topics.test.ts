@@ -39,7 +39,7 @@ const stripComments = (src: string) => src
   .replace(/^\s*\/\*[\s\S]*?\*\//gm, ' ')           // /* or /** block comments that start a line
   .replace(/^\s*\/\/.*$/gm, ' ')                       // whole-line // comments
   .replace(/\s\/\/ [^'"`\n]*$/gm, ' ');               // trailing // comments
-const screenText = walk(FRONT).map((f) => stripComments(fs.readFileSync(f, 'utf8'))).join('\n').replace(/&apos;/g, "'").replace(/&nbsp;/g, ' ');
+const screenText = walk(FRONT).map((f) => stripComments(fs.readFileSync(f, 'utf8'))).join('\n').replace(/&apos;/g, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
 
 console.log('help topics');
 
@@ -53,7 +53,7 @@ test('topics are numbered once each, with a title, who and steps', () => {
     assert.ok(!seen.has(t.n), `topic ${t.n} appears twice`); seen.add(t.n);
     assert.ok(t.title && t.who && t.body.trim(), `topic ${t.n} is missing its title, who or steps`);
   }
-  assert.ok(topics.length >= 50, `only ${topics.length} topics`);
+  assert.ok(topics.length >= 80, `only ${topics.length} topics`);
 });
 
 test('every bold button or label exists on a till screen', () => {
@@ -100,11 +100,33 @@ test('Office topics show only in Office; staff topics show on their screen', () 
   assert.ok(till.includes(7) && till.includes(21), 'till topics missing from the till');
 });
 
+test('every page in the till menu and every phone app has help', () => {
+  const sidebar = fs.readFileSync(path.join(FRONT, 'components', 'layout', 'Sidebar.tsx'), 'utf8');
+  const pages = new Set([...sidebar.matchAll(/href: '(\/[a-z0-9-]+)'/g)].map((m) => m[1]));
+  for (const p of ['/cash', '/kds', '/office', '/purchasing', '/payables-app', '/deposit', '/home', '/addon-groups']) pages.add(p);
+  // Not covered on purpose, with the reason.
+  const NOT_YET: Record<string, string> = {
+    '/customers': 'customer list: ask the owner how it is used before writing help',
+    '/whatsapp': 'WhatsApp is not used at BackStreet Riverside',
+  };
+  const helped = new Set(topics.flatMap((t) => t.screens));
+  const missing = [...pages].filter((p) => !helped.has(p) && !NOT_YET[p]);
+  assert.deepStrictEqual(missing, [], `These pages have no help topic yet: ${missing.join(', ')}. Add one in docs/help, or say why in NOT_YET.`);
+});
+
+test('"who may do it" uses real permissions', () => {
+  const perms = new Set([...fs.readFileSync(path.join(ROOT, 'shared', 'permissions.ts'), 'utf8').matchAll(/'([a-z_]+(?:\.[a-z_]+)+)'/g)].map((m) => m[1]));
+  for (const t of topics as (Topic & { needs: string[] })[]) {
+    for (const p of t.needs) assert.ok(perms.has(p), `topic ${t.n} needs "${p}", which is not a till permission`);
+    if (t.area === 'office') assert.deepStrictEqual(t.needs, ['office.manage'], `Office topic ${t.n} must need office.manage`);
+  }
+});
+
 test('no secrets, PINs, staff money or ID numbers in the help', () => {
   for (const t of topics) {
     const text = `${t.title}\n${t.body}`;
     assert.ok(!/\b(api[_ ]?key|token|password is|pin is)\b/i.test(text), `topic ${t.n} mentions a secret`);
-    assert.ok(!/\b\d{4}\b(?=[^\n]*\bPIN\b)/i.test(text), `topic ${t.n} may show a PIN`);
+    assert.ok(!/\bPIN\b[^\n]{0,12}\b\d{4}\b|\b\d{4}\b[^\n]{0,12}\bPIN\b/i.test(text), `topic ${t.n} may show a PIN`);
     assert.ok(!/\b(passport|national id) (no|number)\b/i.test(text), `topic ${t.n} mentions ID numbers`);
     assert.ok(!/\b(Alex|Mose|Neang)\b/.test(text), `topic ${t.n} names a staff member`);
   }
