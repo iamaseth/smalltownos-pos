@@ -11,9 +11,9 @@
  *   between the two places, no time yet. Times after midnight belong to the night they start in.
  * - Posts: the coordinator adds each post time herself (no defaults) and ticks the channels. Until
  *   Postiz is connected they wait here as "Posts to make" with the poster and text to copy.
- * - Talent pay (events · pay: the owner, and whoever she allows): the acts to pay with their invoice;
- *   Paid from the Riverside drawer (also a drawer pay-out on the shift, so the cash count stays right),
- *   the bank or other. Bassac Lane is never paid from the Riverside drawer. A missing invoice only warns.
+ * - Talent pay (events · pay: the owner, and whoever she allows): Riverside's acts to pay with their
+ *   invoice; paid from the drawer (also a drawer pay-out on the shift, so the cash count stays right), the
+ *   bank or other. Bassac Lane is only planned here, never paid. A missing invoice only warns.
  *
  * Tables are made here with CREATE TABLE IF NOT EXISTS (no numbered migration), like Events.
  * Files (posters, invoices) live on the data volume, never in SQLite.
@@ -473,10 +473,10 @@ export type PayHow = typeof PAY_HOW[number];
 const PAY_HOW_NAME: Record<PayHow, string> = { drawer: 'Riverside drawer', bank: 'Bank', other: 'Other' };
 interface PayRow extends BookingRow { act: string | null; drawer_movement_id: number | null }
 
-/** Acts to pay (all dates, oldest first) and the last ones paid, for one place. */
-export function payList(rawVenue: unknown) {
+/** Riverside's acts to pay (all dates, oldest first) and the last ones paid. Bassac Lane is not paid here. */
+export function payList() {
   const d = actsDb();
-  const v = rawVenue ? venue(rawVenue) : 'riverside';
+  const v: Venue = 'riverside';
   const today = localDateInTimezone(new Date(), tenantTimezone());
   const files = d.prepare("SELECT id, booking_id, mime FROM event_booking_files WHERE kind = 'invoice'").all() as { id: string; booking_id: string; mime: string }[];
   const inv = new Map(files.map((f) => [f.booking_id, { id: f.id, mime: f.mime }]));
@@ -492,8 +492,8 @@ export function payList(rawVenue: unknown) {
   const sum = (x: { priceCents: number | null }[]) => x.reduce((s, b) => s + (b.priceCents ?? 0), 0);
   const played = toPay.filter((b) => b.done);
   return {
-    venue: v, venueName: VENUE_NAME[v], venues: VENUES.map((x) => ({ id: x, name: VENUE_NAME[x] })), today,
-    hows: PAY_HOW.filter((h) => v === 'riverside' || h !== 'drawer').map((h) => ({ id: h, name: PAY_HOW_NAME[h] })),
+    today,
+    hows: PAY_HOW.map((h) => ({ id: h, name: PAY_HOW_NAME[h] })),
     toPay, paid,
     totals: { playedNotPaidCents: sum(played), playedNotPaid: played.length, comingCents: sum(toPay.filter((b) => !b.done)), noInvoice: toPay.filter((b) => !b.invoice).length },
   };
@@ -505,7 +505,7 @@ export function markPaid(b: Record<string, unknown>, actor: { id: string; name: 
   const cur = bookingOrFail(d, b.id) as PayRow;
   if (cur.paid_at) throw new ActsError(409, 'already_paid', 'This act is already paid.');
   const how = (PAY_HOW as readonly string[]).includes(String(b.how)) ? (b.how as PayHow) : bad('Choose how it was paid.');
-  if (how === 'drawer' && cur.venue !== 'riverside') bad('Bassac Lane is not paid from the Riverside drawer. Choose Bank or Other.', 'not_riverside');
+  if (cur.venue !== 'riverside') bad('Bassac Lane acts are not paid here (only planned in Events).', 'not_here');
   if (!cur.price_cents) bad('Put the price first (in Events → Acts).', 'no_price');
   const note = text(b.note, 120, 'Note');
   if (!actor.id) throw new ActsError(401, 'no_user', 'Sign in again.');

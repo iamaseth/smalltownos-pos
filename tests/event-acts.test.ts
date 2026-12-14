@@ -160,14 +160,14 @@ async function main() {
   console.log('talent pay');
   const kazId = acts.addAct({ name: 'DJ Kazatet', usualFeeCents: 9000 }).id;
   const rv = acts.saveBooking({ venue: 'riverside', talentId: kazId, date: '2026-12-05', start: '23:40', end: '02:40' }, 'own').id;
-  const bv = acts.saveBooking({ venue: 'bassac', talentId: kazId, date: '2026-12-06', start: '21:00' }, 'own').id;
+  const bl = acts.saveBooking({ venue: 'bassac', talentId: kazId, date: '2026-12-06', start: '21:00' }, 'own').id;
+  const bv = acts.saveBooking({ venue: 'riverside', talentId: kazId, date: '2026-12-08', start: '21:00' }, 'own').id;
   const np = acts.saveBooking({ venue: 'riverside', talentId: pp, date: '2026-12-07', start: '19:00' }, 'own').id; // no usual price
   const me = { id: 'own', name: 'Owner' };
-  let list = acts.payList('riverside');
+  let list = acts.payList();
   assert(list.toPay.some((b: { id: string }) => b.id === rv) && list.hows.some((h: { id: string }) => h.id === 'drawer'), 'Riverside: acts to pay, drawer offered');
-  assert(!acts.payList('bassac').hows.some((h: { id: string }) => h.id === 'drawer'), 'Bassac Lane: no drawer offered');
-  threw = ''; try { acts.markPaid({ id: bv, how: 'drawer' }, me); } catch (e) { threw = (e as { code: string }).code; }
-  assert(threw === 'not_riverside', 'Bassac Lane is never paid from the Riverside drawer (server check)');
+  assert(!list.toPay.some((b: { id: string }) => b.id === bl), 'Bassac Lane acts are not in Payroll');
+  for (const how of ['drawer', 'bank', 'other']) { threw = ''; try { acts.markPaid({ id: bl, how }, me); } catch (e) { threw = (e as { code: string }).code; } assert(threw === 'not_here', `Bassac Lane cannot be paid here (${how})`); }
   threw = ''; try { acts.markPaid({ id: rv, how: 'drawer' }, me); } catch (e) { threw = (e as { code: string }).code; }
   assert(threw === 'no_shift', 'no open shift: nothing from the drawer');
   threw = ''; try { acts.markPaid({ id: np, how: 'bank' }, me); } catch (e) { threw = (e as { code: string }).code; }
@@ -184,26 +184,26 @@ async function main() {
   threw = ''; try { acts.saveBooking({ id: rv, priceCents: 5000 }, 'own'); } catch (e) { threw = (e as { code: string }).code; }
   assert(threw === 'paid', 'a paid price stays');
   acts.saveFile({ bookingId: bv, kind: 'invoice', data: PNG }, 'own');
-  assert(acts.markPaid({ id: bv, how: 'bank', note: 'ABA' }, me).warnings.length === 0, 'Bassac Lane paid by bank, with its invoice');
-  list = acts.payList('bassac');
+  assert(acts.markPaid({ id: bv, how: 'bank', note: 'ABA' }, me).warnings.length === 0, 'paid by bank, with its invoice');
+  list = acts.payList();
   const pb = list.paid.find((b: { id: string }) => b.id === bv);
   assert(pb.paid.howName === 'Bank' && pb.paid.by === 'Owner' && pb.invoice, 'paid list: how, who, invoice');
   acts.undoPaid({ id: bv }, me);
-  assert(acts.payList('bassac').toPay.some((b: { id: string }) => b.id === bv), 'a bank payment can be undone');
-  assert((db.prepare("SELECT COUNT(*) AS n FROM cash_drawer_movements WHERE reason LIKE 'Talent%'").get() as { n: number }).n === 1, 'only the Riverside drawer payment touched the drawer');
+  assert(acts.payList().toPay.some((b: { id: string }) => b.id === bv), 'a bank payment can be undone');
+  assert((db.prepare("SELECT COUNT(*) AS n FROM cash_drawer_movements WHERE reason LIKE 'Talent%'").get() as { n: number }).n === 1, 'only the drawer payment touched the drawer');
 
   console.log('who may pay');
   appx.use('/api/talent-pay', talentPayRoutes);
   addUser('ly', 'manager'); addUser('mong', 'server');
   db.prepare(`INSERT INTO user_permission_overrides (user_id, permission_id, effect, updated_by, created_at, updated_at) VALUES ('ly', 'events.pay', 'allow', 'own', datetime('now'), datetime('now'))`).run();
   db.prepare(`INSERT INTO user_permission_overrides (user_id, permission_id, effect, updated_by, created_at, updated_at) VALUES ('mong', 'events.manage', 'allow', 'own', datetime('now'), datetime('now'))`).run();
-  const lyList = await request(appx).get('/api/talent-pay?venue=bassac').set('Authorization', tok('ly', 'manager'));
+  const lyList = await request(appx).get('/api/talent-pay').set('Authorization', tok('ly', 'manager'));
   assert(lyList.status === 200 && lyList.body.toPay.length >= 1, 'Ly (events · pay) sees what to pay');
   const lyInv = await request(appx).get(`/api/talent-pay/invoice/${lyList.body.toPay.find((b: { id: string }) => b.id === bv).invoice.id}`).set('Authorization', tok('ly', 'manager'));
   assert(lyInv.status === 200, 'and can open the invoice');
   assert((await request(appx).get('/api/office/events/acts/month').set('Authorization', tok('ly', 'manager'))).status === 403, 'but not plan events');
   assert((await request(appx).get('/api/talent-pay').set('Authorization', tok('mong', 'server'))).status === 403, 'the coordinator (events · manage) cannot pay');
-  const lyPay = await request(appx).post('/api/talent-pay/paid').set('Authorization', tok('ly', 'manager')).send({ id: bv, how: 'other', note: 'cash from owner', venue: 'bassac' });
+  const lyPay = await request(appx).post('/api/talent-pay/paid').set('Authorization', tok('ly', 'manager')).send({ id: bv, how: 'other', note: 'cash from owner' });
   assert(lyPay.status === 200 && lyPay.body.page.paid.find((b: { id: string }) => b.id === bv).paid.by === 'ly', 'Ly marks it paid; her name is kept');
 
   console.log(`\n${passed} passed, ${failed} failed`);
