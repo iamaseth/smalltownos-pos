@@ -603,3 +603,12 @@ export function invoiceFile(id: unknown): { path: string; mime: string } {
   if (!f || !fs.existsSync(f.file_path)) throw new ActsError(404, 'not_found', 'That invoice is gone.');
   return { path: f.file_path, mime: f.mime };
 }
+
+/** Riverside acts for Payables → Who we pay: still owed (any earlier night up to this month) and paid in this month. */
+export function actsForPayables(monthStart: string, monthEnd: string): { id: string; act: string; date: string; priceCents: number; payBy: string | null; paidAt: string | null }[] {
+  const d = actsDb();
+  return (d.prepare(`SELECT b.id, COALESCE(t.name, 'Act') AS act, b.show_date AS date, COALESCE(b.price_cents, 0) AS priceCents, b.pay_due AS payBy, b.paid_at AS paidAt
+    FROM event_bookings b LEFT JOIN event_talent t ON t.id = b.talent_id
+    WHERE b.venue = 'riverside' AND ((b.paid_at IS NULL AND b.show_date < ?) OR (b.paid_at >= ? AND b.paid_at < ?))
+    ORDER BY b.show_date`).all(monthEnd, monthStart, monthEnd)) as { id: string; act: string; date: string; priceCents: number; payBy: string | null; paidAt: string | null }[];
+}

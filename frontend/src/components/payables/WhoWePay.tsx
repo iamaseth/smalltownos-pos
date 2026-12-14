@@ -5,6 +5,7 @@
  * internet, the accountant… plus every vendor from Purchasing with its payment extras. The
  * "name on the bank statement" is how the statement upload will recognise each payee later.
  */
+import { TalentPay } from '@/components/payables/TalentPay';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import api from '@/lib/api';
@@ -212,16 +213,16 @@ function Editor({ payee, kinds, onClose, onSaved }: { payee: Payee | null; kinds
 }
 
 interface OverviewRow {
-  key: string; group: 'bill' | 'vendor' | 'staff' | 'owner'; name: string; kindLabel: string; howMuch: string; due: string;
+  key: string; group: 'bill' | 'vendor' | 'staff' | 'owner' | 'talent'; name: string; kindLabel: string; howMuch: string; due: string;
   status: { text: string; tone: 'ok' | 'warn' | 'neutral' }; dueCents: number; paidCents: number; lateCents: number;
-  open: { payee?: string; staff?: string };
+  open: { payee?: string; staff?: string; act?: string };
 }
 interface Overview {
   month: string; totals: { dueCents: number; paidCents: number; lateCount: number; lateCents: number };
-  counts: Record<'all' | 'bill' | 'vendor' | 'staff' | 'owner', number>; rows: OverviewRow[]; salariesHidden: boolean;
+  counts: Record<'all' | 'bill' | 'vendor' | 'staff' | 'owner' | 'talent', number>; rows: OverviewRow[]; salariesHidden: boolean;
 }
-type Filter = 'all' | 'bill' | 'vendor' | 'staff' | 'owner';
-const FILTERS: [Filter, string][] = [['all', 'All'], ['bill', 'Bills'], ['vendor', 'Vendors'], ['staff', 'Staff'], ['owner', 'Owners and partners']];
+type Filter = 'all' | 'bill' | 'vendor' | 'staff' | 'owner' | 'talent';
+const FILTERS: [Filter, string][] = [['all', 'All'], ['bill', 'Bills'], ['vendor', 'Vendors'], ['staff', 'Staff'], ['talent', 'Talent'], ['owner', 'Owners and partners']];
 const monthName = (m: string) => new Date(`${m}-01T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const shiftMonth = (m: string, n: number) => { const d = new Date(`${m}-01T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
 
@@ -249,7 +250,10 @@ export function WhoWePayCard() {
   const byKey = useMemo(() => new Map(payees.map((p) => [p.key, p])), [payees]);
   const shown = useMemo(() => (overview?.rows ?? []).filter((r) => (filter === 'all' || r.group === filter)
     && (!q || `${r.name} ${r.kindLabel} ${(byKey.get(r.key)?.statementNames ?? []).join(' ')}`.toLowerCase().includes(q.toLowerCase()))), [overview, filter, q, byKey]);
+  const [payAct, setPayAct] = useState<string | null>(null);
   const openRow = (r: OverviewRow) => {
+    // An act (Events → Talent pay): open its Pay window right here.
+    if (r.open.act) { if (r.status.tone !== 'ok') setPayAct(r.open.act); return; }
     if (r.open.payee) { const p = byKey.get(r.open.payee); if (p) setEditing(p); return; }
     // Salaries and advances live on the Staff page (not on the Payables phone app).
     if (r.open.staff && !pathname.startsWith('/payables-app')) router.push('/staff');
@@ -302,7 +306,8 @@ export function WhoWePayCard() {
           );
         })}
       </ul>
-      <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">Rent, EDC and other bills show &quot;paid&quot; and &quot;late&quot; once their payments are recorded (bill upload or bank statements). Vendor bills and salaries are already counted.</p>
+      <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">Rent, EDC and other bills show &quot;paid&quot; and &quot;late&quot; once their payments are recorded (bill upload or bank statements). Vendor bills, salaries and acts (Talent) are already counted.</p>
+      {payAct && <TalentPay key={payAct} payId={payAct} onDone={() => { setPayAct(null); void load(); }} />}
       {editing && <Editor key={editing === 'new' ? 'new' : editing.key} payee={editing === 'new' ? null : editing} kinds={kinds} onClose={() => setEditing(null)} onSaved={load} />}
     </section>
   );

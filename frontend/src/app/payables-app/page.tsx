@@ -44,11 +44,8 @@ export default function PayablesApp() {
             <button type="button" className={tabBtn(tab === 'payroll')} onClick={() => setTab('payroll')}>Payroll</button>
           </div>
           {tab === 'bills' ? (
-            <div className="space-y-3">
-              <TalentPay embedded />
-              <div className="bg-white rounded-2xl">
-                <WhoWePayCard />
-              </div>
+            <div className="bg-white rounded-2xl">
+              <WhoWePayCard />
             </div>
           ) : (
             <>
