@@ -88,11 +88,10 @@ Who: owner · Take me there: Office → Reports → Promotions and free items
 4. **Events: result**: sales on event nights, **Talent fees**, **By event type** or **By performer or teacher**.
 
 ### 51. Staff pay setup (salaries)
-Who: owner · Take me there: Staff → the person → Salary
-1. Type each person's monthly salary and pay day. Only you enter salaries.
-2. Mark months already paid, so they don't show as owed.
+Who: owner · Take me there: Staff
+1. **Staff** tab: type each person's monthly salary in **Salary / month**. Only you see and enter salaries; managers never see them.
+2. **Pay** tab: pay day, phone, Telegram, payment QR and papers, and mark months already paid so they don't show as owed.
 3. Switch on Payroll: staff for the people who pay wages (Staff access, topic 55), so they can pay from their phones.
-*[check on demo]*
 
 ### 52. By shift (is the morning overstaffed?)
 Who: owner, managers with "reports.shift" · Take me there: Office → Reports → By shift (or the Shift report page)

@@ -17,6 +17,7 @@ import { ROLE_LABEL_KEYS } from '@/lib/i18n-enums';
 import { tenantCan } from '@/lib/permissions';
 import { SalariesCard, StaffPayCard } from '@/components/staff/StaffPay';
 import { StaffPayOwed } from '@/components/staff/StaffPayOwed';
+import { DaysOff, StaffBoard } from '@/components/staff/StaffBoard';
 
 const VALID_ROLES = ROLE_KEYS;
 
@@ -62,6 +63,8 @@ export default function StaffPage() {
   const [showResetPw, setShowResetPw] = useState(false);
   const [resetPwStaff, setResetPwStaff] = useState<Staff | null>(null);
   const [search, setSearch] = useState('');
+  const [tab, setTab] = useState<'staff' | 'off' | 'pay' | 'perm'>('staff');
+  const [boardKey, setBoardKey] = useState(0);
   const [form, setForm] = useState({
     name: '',
     email: '',
@@ -164,6 +167,7 @@ export default function StaffPage() {
       }
       closeForm();
       fetchStaff();
+      setBoardKey((k) => k + 1);
     } catch (error: unknown) {
       toast.error(extractErrorMessage(error, t('failedToSave')));
     }
@@ -199,6 +203,7 @@ export default function StaffPage() {
     try {
       await api.post(`/staff/${s.id}/${s.is_active ? 'deactivate' : 'reactivate'}`);
       fetchStaff();
+      setBoardKey((k) => k + 1);
     } catch {
       toast.error(t('failedToUpdate'));
     }
@@ -210,10 +215,47 @@ export default function StaffPage() {
 
   return (
     <div>
-      <div className="flex justify-between items-center mb-6">
+      <div className="flex justify-between items-center mb-4">
         <h1 className="text-2xl font-bold text-foreground">{t('title')}</h1>
-        {canManageStaff && <Button onClick={openAdd}><Plus size={16} className="me-1" /> {t('addButton')}</Button>}
+        {canManageStaff && tab !== 'staff' && <Button onClick={openAdd}><Plus size={16} className="me-1" /> {t('addButton')}</Button>}
       </div>
+      {canManageStaff && (
+        <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label="Staff">
+          {([['staff', 'Staff', true], ['off', 'Days off', true], ['pay', 'Pay', canPay], ['perm', 'Permissions', canManagePermissions]] as const).filter(([, , on]) => on).map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
+              className={`h-10 rounded-xl px-4 text-sm font-semibold ${tab === id ? 'bg-neutral-900 text-white' : 'border border-neutral-300 bg-white'}`}>{label}</button>
+          ))}
+        </div>
+      )}
+      {canManageStaff && tab === 'staff' && (
+        <StaffBoard canChangeRole={canManagePrivilegedStaff} onAdd={openAdd} reloadKey={boardKey}
+          onOpen={(id) => { const s = staff.find((x) => x.id === id); if (s) openEdit(s); else toast('Change this person on the Staff schedule (no till login).'); }}
+          actions={(id) => {
+            const s = staff.find((x) => x.id === id);
+            if (!s || (!canManagePrivilegedStaff && hasRole(s.role, ROLE_ACCESS.ownerManager))) return null;
+            return (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" aria-label={`More for ${s.name}`}><MoreHorizontal size={16} /></Button></DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {!hasRole(s.role, OPERATIONAL_ROLES) && <DropdownMenuItem onClick={() => openResetPw(s)}><RotateCcw size={14} className="me-2" /> {t('resetPwButton')}</DropdownMenuItem>}
+                  <DropdownMenuItem onClick={() => toggleActive(s)} className={s.is_active ? 'text-red-600' : 'text-green-600'}>{s.is_active ? t('deactivate') : t('reactivate')}</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            );
+          }} />
+      )}
+      {canManageStaff && tab === 'off' && <DaysOff />}
+      {canManageStaff && tab === 'pay' && canPay && (
+        <div className="space-y-4">
+          <SalariesCard />
+          <div className="rounded-2xl bg-neutral-50 p-3"><h2 className="mb-2 text-lg font-bold">Staff pay: still owed</h2><StaffPayOwed /></div>
+          <StaffPayCard />
+        </div>
+      )}
+      {canManageStaff && tab === 'perm' && canManagePermissions && (
+        <div className="space-y-4"><PermissionMatrix staff={staff} /><PermissionAuditLog staff={staff} /></div>
+      )}
+      {!canManageStaff && (<>
 
       <input
         value={search}
@@ -271,12 +313,7 @@ export default function StaffPage() {
 
       {staff.length === 0 && <p className="text-center text-muted-foreground py-12">{t('empty')}</p>}
 
-      {canPay && <SalariesCard />}
-      {canPay && <div className="rounded-2xl bg-neutral-50 p-3"><h2 className="mb-2 text-lg font-bold">Staff pay: still owed</h2><StaffPayOwed /></div>}
-      {canPay && <StaffPayCard />}
-
-      {canManagePermissions && <PermissionMatrix staff={staff} />}
-      {canManagePermissions && <PermissionAuditLog staff={staff} />}
+      </>)}
 
       {showForm && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
