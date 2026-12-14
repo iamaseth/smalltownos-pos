@@ -2114,6 +2114,19 @@ export default function OfficePage() {
   const [booksPeriod, setBooksPeriod] = useState<'day' | 'month'>('day');
   const [pl, setPl] = useState<PlData | null>(null);
   const [recv, setRecv] = useState<ReceivablesData | null>(null);
+  // Help → "Take me there" opens Office on a page: /office?view=cashiers
+  useEffect(() => {
+    let live = true;
+    const openFrom = (href: string) => {
+      const wanted = new URLSearchParams(href.split('?')[1] ?? '').get('view');
+      // After the first paint, so the page renders the same on the server and in the browser.
+      if (wanted && wanted in PAGE_OF) void Promise.resolve().then(() => { if (live) setView(wanted as View); });
+    };
+    openFrom(window.location.search);
+    const onHelp = (e: Event) => openFrom(String((e as CustomEvent<string>).detail ?? ''));
+    window.addEventListener('help:open', onHelp);
+    return () => { live = false; window.removeEventListener('help:open', onHelp); };
+  }, []);
   const page = PAGE_OF[view];
   const subs: { id: string; active: boolean; go: () => void }[] =
     page === 'bankrec' ? (['bankrec', 'bank', 'deposits', 'card', 'accounts', 'phones'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))

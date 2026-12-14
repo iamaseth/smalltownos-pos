@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import HelpTab from '@/components/help/HelpTab';
 
 export const metadata: Metadata = {
   title: 'Office · BackStreet Riverside',
@@ -14,5 +15,5 @@ export const viewport: Viewport = {
 };
 
 export default function OfficeLayout({ children }: { children: React.ReactNode }) {
-  return <div className="office-light min-h-[100dvh] bg-[#fafafa] text-[15px] text-neutral-900">{children}</div>;
+  return <div className="office-light min-h-[100dvh] bg-[#fafafa] text-[15px] text-neutral-900">{children}<HelpTab /></div>;
 }
