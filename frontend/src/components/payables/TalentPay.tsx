@@ -11,7 +11,7 @@ import api from '@/lib/api';
 
 interface Row {
   id: string; act: string; date: string; start: string | null; end: string | null; priceCents: number | null; invoice: { id: string; mime: string } | null;
-  paid: { at: string; by: string | null; how: string; howName: string; note: string | null; fromDrawer: boolean } | null; done: boolean;
+  paid: { at: string; by: string | null; how: string; howName: string; note: string | null; fromDrawer: boolean } | null; done: boolean; payBy: string | null;
 }
 interface Page {
   today: string; hows: { id: string; name: string }[];
@@ -47,6 +47,7 @@ async function shrink(file: File): Promise<string> {
     return c.toDataURL('image/jpeg', 0.85);
   } catch { return raw; }
 }
+const addDaysLocal = (d: string, n: number) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 function openPdf(id: string) {
   const tab = window.open('', '_blank');
   api.get(`/talent-pay/invoice/${id}`, { responseType: 'blob' })
@@ -61,8 +62,11 @@ function Invoice({ inv, onBig }: { inv: Row['invoice']; onBig: (url: string) => 
   return url ? <button type="button" onClick={() => onBig(url)}><img src={url} alt="Invoice" className="h-14 w-11 rounded border border-neutral-200 object-cover" /></button> : <span className="block h-14 w-11 rounded bg-neutral-100" />;
 }
 
-export function TalentPay() {
+/** embedded: inside Payables, where it hides itself for people without Talent pay (events · pay). */
+export function TalentPay({ embedded = false }: { embedded?: boolean } = {}) {
   const [page, setPage] = useState<Page | null>(null);
+  const [hidden, setHidden] = useState(false);
+  const [later, setLater] = useState<null | { row: Row; by: string; text: string }>(null);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -71,8 +75,18 @@ export function TalentPay() {
   const [big, setBig] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    api.get<Page>('/talent-pay').then(({ data }) => { setPage(data); setErr(null); }).catch((x) => setErr(errText(x)));
-  }, []);
+    api.get<Page>('/talent-pay').then(({ data }) => { setPage(data); setErr(null); })
+      .catch((x) => { if (embedded && (x as { response?: { status?: number } })?.response?.status === 403) setHidden(true); else setErr(errText(x)); });
+  }, [embedded]);
+  const saveLater = async () => {
+    if (!later) return;
+    setBusy(true);
+    try {
+      const { data } = await api.post<{ page: Page }>('/talent-pay/later', { id: later.row.id, payBy: later.by, note: later.text });
+      setPage(data.page); setErr(null); setLater(null); setPaying(null);
+      setNote(`${later.row.act}: pay later${later.by ? `, by ${day(later.by)}` : ''}. It stays in Payables, Payroll and Events until it is paid.`);
+    } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
+  };
   useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const pay = async () => {
@@ -102,7 +116,9 @@ export function TalentPay() {
     catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   };
 
+  if (hidden) return null;
   if (!page) return <p className="p-3 text-sm text-neutral-600">{err ?? 'Loading…'}</p>;
+  if (embedded && page.toPay.length === 0) return null;
   const played = page.toPay.filter((r) => r.done);
   const coming = page.toPay.filter((r) => !r.done);
 
@@ -112,6 +128,7 @@ export function TalentPay() {
       <div className="min-w-0 flex-1">
         <p className="font-bold leading-tight">{r.act}</p>
         <p className="text-xs text-neutral-600">{day(r.date)}{time(r) ? ` · ${time(r)}` : ''}</p>
+        {!r.paid && r.payBy && <p className={`text-xs font-semibold ${r.payBy <= page.today ? 'text-red-700' : 'text-sky-800'}`}>Pay later · by {day(r.payBy)}</p>}
         {r.paid && <p className="text-xs text-emerald-800">Paid · {r.paid.howName}{r.paid.by ? ` · ${r.paid.by}` : ''}{r.paid.note ? ` · ${r.paid.note}` : ''}</p>}
       </div>
       <span className="text-lg font-bold">{money(r.priceCents)}</span>
@@ -122,6 +139,7 @@ export function TalentPay() {
 
   return (
     <section className="space-y-3" aria-label="Talent pay">
+      {embedded && <h2 className="text-lg font-bold">Acts to pay (talent and events)</h2>}
       <div className="grid grid-cols-2 gap-2">
         <div className="rounded-xl border border-neutral-200 bg-white px-3 py-2"><p className="text-xs text-neutral-600">Played, not paid ({page.totals.playedNotPaid})</p><p className="text-xl font-bold">{money(page.totals.playedNotPaidCents)}</p></div>
         <div className="rounded-xl border border-neutral-200 bg-white px-3 py-2"><p className="text-xs text-neutral-600">Coming up</p><p className="text-xl font-bold">{money(page.totals.comingCents)}</p></div>
@@ -177,6 +195,19 @@ export function TalentPay() {
             <div className="flex gap-2">
               <button type="button" disabled={busy || !paying.row.invoice || (paying.how === 'drawer' && paying.pin.length < 4)} onClick={() => void pay()} className="h-11 flex-1 rounded-xl bg-emerald-700 text-sm font-semibold text-white disabled:opacity-40">Paid {money(paying.row.priceCents)}</button>
               <button type="button" onClick={() => setPaying(null)} className="h-11 flex-1 rounded-xl border border-neutral-300 text-sm font-semibold">Cancel</button>
+            </div>
+            <div className="border-t border-neutral-100 pt-3">
+              {later?.row.id === paying.row.id ? (
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-neutral-600">Pay by (optional)
+                    <input type="date" className="mt-1 h-10 w-full rounded-lg border border-neutral-300 px-2 text-sm" value={later.by} onChange={(e) => setLater({ ...later, by: e.target.value })} />
+                  </label>
+                  <input className="h-10 w-full rounded-lg border border-neutral-300 px-2 text-sm" placeholder="Why later (optional)" value={later.text} onChange={(e) => setLater({ ...later, text: e.target.value })} />
+                  <button type="button" disabled={busy} onClick={() => void saveLater()} className="h-11 w-full rounded-xl border border-neutral-900 text-sm font-semibold">Save: pay later</button>
+                </div>
+              ) : (
+                <button type="button" onClick={() => setLater({ row: paying.row, by: paying.row.payBy ?? addDaysLocal(page.today, 7), text: '' })} className="h-11 w-full rounded-xl border border-neutral-300 text-sm font-semibold">Pay later</button>
+              )}
             </div>
           </div>
         </div>

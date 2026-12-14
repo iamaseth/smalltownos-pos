@@ -3,7 +3,7 @@ import fs from 'fs';
 import rateLimit from 'express-rate-limit';
 import { getDatabase } from '../db';
 import { requireAnyPermission } from '../services/authorization';
-import { ActsError, invoiceFile, markPaid, payInvoice, payList, undoPaid } from '../services/event-acts';
+import { ActsError, invoiceFile, markPaid, payInvoice, payLater, payList, undoPaid } from '../services/event-acts';
 
 /**
  * BackStreet Riverside Talent pay (services/event-acts.ts): paying the acts. Only people with
@@ -43,6 +43,9 @@ router.post('/paid', (req, res) => {
 });
 router.post('/invoice', (req, res) => {
   try { const b = (req.body ?? {}) as Record<string, unknown>; payInvoice(b, actor(req)); res.json({ page: payList() }); } catch (e) { fail(res, e); }
+});
+router.post('/later', (req, res) => {
+  try { const b = (req.body ?? {}) as Record<string, unknown>; payLater(b, actor(req)); res.json({ page: payList() }); } catch (e) { fail(res, e); }
 });
 router.post('/undo', (req, res) => {
   try { const b = (req.body ?? {}) as Record<string, unknown>; undoPaid(b, actor(req)); res.json({ page: payList() }); } catch (e) { fail(res, e); }

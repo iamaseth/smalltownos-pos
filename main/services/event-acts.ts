@@ -118,6 +118,8 @@ export function actsDb(): Db {
       );
       CREATE INDEX IF NOT EXISTS idx_event_posts_booking ON event_posts(booking_id);
     `);
+    const cols = (d.prepare('PRAGMA table_info(event_bookings)').all() as { name: string }[]).map((c) => c.name);
+    if (!cols.includes('pay_due')) d.exec('ALTER TABLE event_bookings ADD COLUMN pay_due TEXT');
     ready.add(d);
     moveWeekScheduleOnce(d);
   }
@@ -301,6 +303,7 @@ export function actsMonth(rawMonth: unknown, rawVenue: unknown, rawFrom?: unknow
       id: b.id, venue: b.venue, talentId: b.talent_id, act: actName, date: b.show_date, start: b.starts_at, end: b.ends_at,
       priceCents: b.price_cents, note: b.note,
       paid: b.paid_at ? { at: b.paid_at, by: b.paid_by_name, how: b.paid_how } : null,
+      payBy: (b as BookingRow & { pay_due?: string | null }).pay_due ?? null,
       poster: fileOf(b.id, 'poster'), invoice: fileOf(b.id, 'invoice'),
       posts: posts.filter((p) => p.booking_id === b.id).map((p) => ({
         id: p.id, when: p.post_when, whenName: POST_WHEN_NAME[p.post_when], at: p.at_time, channels: p.channels.split(',').filter(Boolean),
@@ -476,7 +479,7 @@ export function markPost(b: Record<string, unknown>, actorName: string): void {
 export const PAY_HOW = ['drawer', 'bank', 'other'] as const;
 export type PayHow = typeof PAY_HOW[number];
 const PAY_HOW_NAME: Record<PayHow, string> = { drawer: 'Riverside drawer', bank: 'Bank', other: 'Other' };
-interface PayRow extends BookingRow { act: string | null; drawer_movement_id: number | null }
+interface PayRow extends BookingRow { act: string | null; drawer_movement_id: number | null; pay_due: string | null }
 
 /** Riverside's acts to pay (all dates, oldest first) and the last ones paid. Bassac Lane is not paid here. */
 export function payList() {
@@ -495,9 +498,10 @@ export function payList() {
     id: b.id, act: b.act ?? 'Act', date: b.show_date, start: b.starts_at, end: b.ends_at, priceCents: b.price_cents, invoice: inv.get(b.id) ?? null,
     paid: b.paid_at ? { at: b.paid_at, by: b.paid_by_name, how: b.paid_how, howName: PAY_HOW_NAME[b.paid_how as PayHow] ?? b.paid_how, note: b.paid_note, fromDrawer: b.drawer_movement_id != null } : null,
     done: started(b.show_date, b.starts_at),
+    payBy: b.pay_due,
   });
   const toPay = (d.prepare(`SELECT b.*, t.name AS act FROM event_bookings b LEFT JOIN event_talent t ON t.id = b.talent_id
-    WHERE b.venue = ? AND b.paid_at IS NULL ORDER BY b.show_date, b.starts_at`).all(v) as PayRow[]).map(out);
+    WHERE b.venue = ? AND b.paid_at IS NULL ORDER BY COALESCE(b.pay_due, b.show_date), b.show_date, b.starts_at`).all(v) as PayRow[]).map(out);
   const paid = (d.prepare(`SELECT b.*, t.name AS act FROM event_bookings b LEFT JOIN event_talent t ON t.id = b.talent_id
     WHERE b.venue = ? AND b.paid_at IS NOT NULL ORDER BY b.paid_at DESC LIMIT 60`).all(v) as PayRow[]).map(out);
   const sum = (x: { priceCents: number | null }[]) => x.reduce((s, b) => s + (b.priceCents ?? 0), 0);
@@ -563,6 +567,17 @@ export function markPaid(b: Record<string, unknown>, actor: { id: string; name: 
     if (r.changes === 0) throw new ActsError(409, 'already_paid', 'This act is already paid.');
   });
   return { warnings: [] };
+}
+
+/** Pay later: it stays owed (Payables, Payroll and Events show it) with the date it should be paid by. */
+export function payLater(b: Record<string, unknown>, actor: { id: string; name: string }): void {
+  const d = actsDb();
+  const cur = bookingOrFail(d, b.id);
+  if (cur.venue !== 'riverside') bad('Bassac Lane acts are not paid here.', 'not_here');
+  if (cur.paid_at) throw new ActsError(409, 'already_paid', 'This act is already paid.');
+  const due = b.payBy == null || b.payBy === '' ? null : date(b.payBy);
+  const note = text(b.note, 120, 'Note');
+  d.prepare('UPDATE event_bookings SET pay_due = ?, paid_note = ?, updated_by = ?, updated_at = ? WHERE id = ?').run(due, note, actor.id, now(), cur.id);
 }
 
 /** The invoice from the person paying (Payroll → Talent and events), before paying. */
