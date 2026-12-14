@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import api from '@/lib/api';
 
 /**
@@ -36,6 +36,17 @@ function useInvoice(id: string | null): string | null {
   }, [id]);
   return got && got.id === id ? got.url : null;
 }
+async function shrink(file: File): Promise<string> {
+  const raw = await new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => no(r.error); r.readAsDataURL(file); });
+  if (!file.type.startsWith('image/')) return raw;
+  try {
+    const img = await new Promise<HTMLImageElement>((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = raw; });
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext('2d')?.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.85);
+  } catch { return raw; }
+}
 function openPdf(id: string) {
   const tab = window.open('', '_blank');
   api.get(`/talent-pay/invoice/${id}`, { responseType: 'blob' })
@@ -55,7 +66,8 @@ export function TalentPay() {
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [paying, setPaying] = useState<null | { row: Row; how: string; text: string }>(null);
+  const [paying, setPaying] = useState<null | { row: Row; how: string; text: string; pin: string }>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [big, setBig] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -67,9 +79,21 @@ export function TalentPay() {
     if (!paying) return;
     setBusy(true);
     try {
-      const { data } = await api.post<{ page: Page; warnings: string[] }>('/talent-pay/paid', { id: paying.row.id, how: paying.how, note: paying.text });
+      const { data } = await api.post<{ page: Page; warnings: string[] }>('/talent-pay/paid', { id: paying.row.id, how: paying.how, note: paying.text, ...(paying.how === 'drawer' ? { cashierPin: paying.pin } : {}) });
       setPage(data.page); setErr(null); setPaying(null);
       setNote([`${paying.row.act}: paid ${money(paying.row.priceCents)}.`, ...data.warnings].join(' '));
+    } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
+  };
+  /** The performer's invoice, taken right here (photos made smaller first). */
+  const addInvoice = async (f: File) => {
+    if (!paying) return;
+    setBusy(true);
+    try {
+      const data = await shrink(f);
+      const { data: res } = await api.post<{ page: Page }>('/talent-pay/invoice', { id: paying.row.id, data });
+      setPage(res.page); setErr(null);
+      const row = [...res.page.toPay, ...res.page.paid].find((x) => x.id === paying.row.id);
+      if (row) setPaying({ ...paying, row });
     } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   };
   const undo = async (r: Row) => {
@@ -91,7 +115,7 @@ export function TalentPay() {
         {r.paid && <p className="text-xs text-emerald-800">Paid · {r.paid.howName}{r.paid.by ? ` · ${r.paid.by}` : ''}{r.paid.note ? ` · ${r.paid.note}` : ''}</p>}
       </div>
       <span className="text-lg font-bold">{money(r.priceCents)}</span>
-      {!r.paid && <button type="button" disabled={busy} onClick={() => { setNote(null); setPaying({ row: r, how: page.hows[0]?.id ?? 'bank', text: '' }); }} className="h-10 rounded-lg bg-neutral-900 px-3 text-sm font-semibold text-white">Pay</button>}
+      {!r.paid && <button type="button" disabled={busy} onClick={() => { setNote(null); setPaying({ row: r, how: page.hows[0]?.id ?? 'bank', text: '', pin: '' }); }} className="h-10 rounded-lg bg-neutral-900 px-3 text-sm font-semibold text-white">Pay</button>}
       {r.paid && !r.paid.fromDrawer && <button type="button" disabled={busy} onClick={() => void undo(r)} className="text-xs font-semibold underline">Undo</button>}
     </div>
   );
@@ -119,11 +143,19 @@ export function TalentPay() {
       )}
 
       {paying && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center" onClick={() => setPaying(null)}>
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center" onClick={() => { setPaying(null); setErr(null); }}>
           <div role="dialog" aria-label={`Pay ${paying.row.act}`} className="w-full max-w-md space-y-3 rounded-t-2xl bg-white p-4 sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
             <p className="text-lg font-bold">{paying.row.act} · {money(paying.row.priceCents)}</p>
             <p className="text-sm text-neutral-600">{day(paying.row.date)}</p>
-            {!paying.row.invoice && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">No invoice yet. You can still pay; ask for the invoice.</p>}
+            {paying.row.invoice
+              ? <div className="flex items-center gap-2 text-sm"><Invoice inv={paying.row.invoice} onBig={setBig} /><span>Invoice added. Tap it to check.</span></div>
+              : (
+                <div className="space-y-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  <p>The performer must give an invoice before they are paid.</p>
+                  <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} className="h-10 rounded-lg bg-neutral-900 px-3 text-sm font-semibold text-white">Take photo or upload</button>
+                  <input ref={fileRef} type="file" accept="image/*,application/pdf" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void addInvoice(f); }} />
+                </div>
+              )}
             <div className="grid gap-2" role="radiogroup" aria-label="How">
               {page.hows.map((h) => (
                 <button key={h.id} type="button" role="radio" aria-checked={paying.how === h.id} onClick={() => setPaying({ ...paying, how: h.id })}
@@ -132,12 +164,18 @@ export function TalentPay() {
                 </button>
               ))}
             </div>
-            {paying.how === 'drawer' && <p className="text-xs text-neutral-600">Goes on this shift as a pay-out, so the cash count stays right.</p>}
+            {paying.how === 'drawer' && (
+              <label className="block text-xs font-semibold text-neutral-600">Cashier PIN (the person handing over the cash)
+                <input type="password" inputMode="numeric" autoComplete="off" maxLength={8} className="mt-1 h-11 w-full rounded-lg border border-neutral-300 px-2 text-lg tracking-widest" value={paying.pin} onChange={(e) => setPaying({ ...paying, pin: e.target.value.replace(/\D/g, '') })} />
+                <span className="mt-1 block font-normal">It goes on this shift as a pay-out with the invoice, so it shows in today&apos;s spending at closing.</span>
+              </label>
+            )}
             <label className="block text-xs font-semibold text-neutral-600">Note (optional)
               <input className="mt-1 h-10 w-full rounded-lg border border-neutral-300 px-2 text-sm" value={paying.text} onChange={(e) => setPaying({ ...paying, text: e.target.value })} />
             </label>
+            {err && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{err}</p>}
             <div className="flex gap-2">
-              <button type="button" disabled={busy} onClick={() => void pay()} className="h-11 flex-1 rounded-xl bg-emerald-700 text-sm font-semibold text-white">Paid {money(paying.row.priceCents)}</button>
+              <button type="button" disabled={busy || !paying.row.invoice || (paying.how === 'drawer' && paying.pin.length < 4)} onClick={() => void pay()} className="h-11 flex-1 rounded-xl bg-emerald-700 text-sm font-semibold text-white disabled:opacity-40">Paid {money(paying.row.priceCents)}</button>
               <button type="button" onClick={() => setPaying(null)} className="h-11 flex-1 rounded-xl border border-neutral-300 text-sm font-semibold">Cancel</button>
             </div>
           </div>

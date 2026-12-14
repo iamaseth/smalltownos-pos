@@ -11,9 +11,11 @@
  *   between the two places, no time yet. Times after midnight belong to the night they start in.
  * - Posts: the coordinator adds each post time herself (no defaults) and ticks the channels. Until
  *   Postiz is connected they wait here as "Posts to make" with the poster and text to copy.
- * - Talent pay (events · pay: the owner, and whoever she allows): Riverside's acts to pay with their
- *   invoice; paid from the drawer (also a drawer pay-out on the shift, so the cash count stays right), the
- *   bank or other. Bassac Lane is only planned here, never paid. A missing invoice only warns.
+ * - Talent pay (events · pay: the owner, and whoever she allows): Riverside's acts to pay. The performer
+ *   must give an invoice first (photo or PDF, added in Events or right in Pay). From the drawer: the
+ *   cashier (anyone with cash · movements · manage) types their PIN, and it goes on the shift as a pay-out
+ *   with the invoice photo, so it shows in today's spending at closing. Or bank, or other. Bassac Lane is
+ *   only planned here, never paid.
  *
  * Tables are made here with CREATE TABLE IF NOT EXISTS (no numbered migration), like Events.
  * Files (posters, invoices) live on the data volume, never in SQLite.
@@ -26,6 +28,8 @@ import { getDatabase, localDateInTimezone, now, withTxn } from '../db';
 import { tenantTimezone } from '../routes/cash-closures';
 import { getOpenSession } from './shift-session-gate';
 import { recordTillPayOut } from './till-payout';
+import bcrypt from 'bcryptjs';
+import { hasPermission } from './authorization';
 
 type Db = ReturnType<typeof getDatabase>;
 
@@ -411,6 +415,7 @@ export function saveFile(b: Record<string, unknown>, actor: string): { id: strin
   const d = actsDb();
   const cur = bookingOrFail(d, b.bookingId);
   const kind = b.kind === 'poster' || b.kind === 'invoice' ? b.kind : bad('Poster or invoice?');
+  if (kind === 'invoice' && cur.paid_at) bad('This act is already paid, so its invoice stays (it is with the payment).', 'paid');
   const m = /^data:([a-z/+.-]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(typeof b.data === 'string' ? b.data : '');
   if (!m) bad('That file could not be read. Try again.');
   const mime = (m as RegExpExecArray)[1].toLowerCase();
@@ -505,30 +510,68 @@ export function payList() {
   };
 }
 
-/** Mark an act paid. From the drawer: Riverside only, needs an open shift, and goes on the shift as a pay-out. */
+const wrongPins = new Map<string, { n: number; until: number }>();
+/** The cashier who hands over the cash: a PIN of anyone allowed to take cash out of the drawer. */
+function cashierByPin(d: Db, pin: unknown, payerId: string): { id: string; name: string } {
+  const lock = wrongPins.get(payerId);
+  if (lock && lock.until > Date.now() && lock.n >= 5) throw new ActsError(429, 'too_many_pins', 'Too many wrong PINs. Wait 10 minutes.');
+  const p = String(pin ?? '');
+  if (!/^\d{4,8}$/.test(p)) bad('The cashier types their PIN.', 'no_pin');
+  const people = d.prepare('SELECT id, name, pin_hash FROM users WHERE is_active = 1 AND pin_hash IS NOT NULL').all() as { id: string; name: string; pin_hash: string }[];
+  const hit = people.find((u) => { try { return bcrypt.compareSync(p, u.pin_hash); } catch { return false; } });
+  if (!hit || !hasPermission(hit.id, 'cash.movements.manage')) {
+    const cur = lock && lock.until > Date.now() ? lock : { n: 0, until: Date.now() + 10 * 60_000 };
+    wrongPins.set(payerId, { n: cur.n + 1, until: cur.until });
+    throw new ActsError(400, 'wrong_pin', hit ? 'That person cannot take cash from the drawer. The cashier types their PIN.' : 'Wrong PIN. The cashier types their PIN.');
+  }
+  wrongPins.delete(payerId);
+  return { id: hit.id, name: hit.name };
+}
+
+/** The invoice as a receipt photo on the shift (closing shows it with the pay-out). Photos only, not PDF. */
+function invoiceAsReceipt(d: Db, bookingId: string, sessionId: number, userId: string): number | null {
+  const f = d.prepare("SELECT file_path, mime, bytes, sha256 FROM event_booking_files WHERE booking_id = ? AND kind = 'invoice'").get(bookingId) as { file_path: string; mime: string; bytes: number; sha256: string } | undefined;
+  if (!f || !f.mime.startsWith('image/')) return null;
+  return Number(d.prepare(`INSERT INTO media_uploads (kind, idempotency_key, file_path, mime, bytes, sha256, session_id, uploaded_by, created_at)
+    VALUES ('purchase_receipt', NULL, ?, ?, ?, ?, ?, ?, ?)`).run(f.file_path, f.mime, f.bytes, f.sha256, sessionId, userId, now()).lastInsertRowid);
+}
+
+/** Mark an act paid. Needs its invoice. From the drawer: an open shift and the cashier's PIN; a pay-out on the shift. */
 export function markPaid(b: Record<string, unknown>, actor: { id: string; name: string }): { warnings: string[] } {
   const d = actsDb();
   const cur = bookingOrFail(d, b.id) as PayRow;
   if (cur.paid_at) throw new ActsError(409, 'already_paid', 'This act is already paid.');
-  const how = (PAY_HOW as readonly string[]).includes(String(b.how)) ? (b.how as PayHow) : bad('Choose how it was paid.');
   if (cur.venue !== 'riverside') bad('Bassac Lane acts are not paid here (only planned in Events).', 'not_here');
-  if (!cur.price_cents) bad('Put the price first (in Events → Acts).', 'no_price');
+  const how = (PAY_HOW as readonly string[]).includes(String(b.how)) ? (b.how as PayHow) : bad('Choose how it was paid.');
+  if (!cur.price_cents) bad('Put the price first (in Events → Calendar).', 'no_price');
+  if (!d.prepare("SELECT 1 FROM event_booking_files WHERE booking_id = ? AND kind = 'invoice'").get(cur.id)) bad('The performer must give an invoice first. Take a photo of it or upload it.', 'no_invoice');
   const note = text(b.note, 120, 'Note');
   if (!actor.id) throw new ActsError(401, 'no_user', 'Sign in again.');
   const act = (d.prepare('SELECT name FROM event_talent WHERE id = ?').get(cur.talent_id) as { name: string } | undefined)?.name ?? 'Act';
-  const hasInvoice = !!d.prepare("SELECT 1 FROM event_booking_files WHERE booking_id = ? AND kind = 'invoice'").get(cur.id);
+  const session = how === 'drawer' ? getOpenSession(d) : undefined;
+  if (how === 'drawer' && !session) throw new ActsError(409, 'no_shift', 'No shift is open, so nothing can come from the drawer. Choose Bank or Other.');
+  const cashier = how === 'drawer' ? cashierByPin(d, b.cashierPin, actor.id) : null;
   withTxn(() => {
     let movementId: number | null = null;
-    if (how === 'drawer') {
-      const session = getOpenSession(d);
-      if (!session) throw new ActsError(409, 'no_shift', 'No shift is open, so nothing can come from the drawer. Choose Bank or Other.');
-      movementId = recordTillPayOut(d, { sessionId: session.id, usdCents: cur.price_cents as number, khrRiel: 0, reason: `Talent · ${act} · ${cur.show_date}`.slice(0, 120), mediaId: null, userId: actor.id });
+    if (how === 'drawer' && session && cashier) {
+      const mediaId = invoiceAsReceipt(d, cur.id, session.id, cashier.id);
+      movementId = recordTillPayOut(d, { sessionId: session.id, usdCents: cur.price_cents as number, khrRiel: 0, reason: `Talent · ${act} · ${cur.show_date}`.slice(0, 120), mediaId, userId: cashier.id });
     }
+    const paidNote = [cashier ? `cash given by ${cashier.name}` : null, note].filter(Boolean).join(' · ') || null;
     const r = d.prepare('UPDATE event_bookings SET paid_at = ?, paid_by = ?, paid_by_name = ?, paid_how = ?, paid_note = ?, drawer_movement_id = ?, updated_by = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL')
-      .run(now(), actor.id, actor.name, how, note, movementId, actor.id, now(), cur.id);
+      .run(now(), actor.id, actor.name, how, paidNote, movementId, actor.id, now(), cur.id);
     if (r.changes === 0) throw new ActsError(409, 'already_paid', 'This act is already paid.');
   });
-  return { warnings: hasInvoice ? [] : ['Paid without an invoice. Add the invoice in Events when it comes.'] };
+  return { warnings: [] };
+}
+
+/** The invoice from the person paying (Payroll → Talent and events), before paying. */
+export function payInvoice(b: Record<string, unknown>, actor: { id: string }): { id: string } {
+  const d = actsDb();
+  const cur = bookingOrFail(d, b.id);
+  if (cur.venue !== 'riverside') bad('Bassac Lane acts are not paid here.', 'not_here');
+  if (cur.paid_at) throw new ActsError(409, 'already_paid', 'This act is already paid.');
+  return saveFile({ bookingId: cur.id, kind: 'invoice', data: b.data }, actor.id);
 }
 
 /** A mistake can be undone, except from the drawer: that cash really left, and it is on the shift report. */
