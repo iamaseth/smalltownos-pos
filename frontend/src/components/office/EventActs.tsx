@@ -35,6 +35,7 @@ const monthTitle = (m: string) => new Date(`${m}-01T12:00:00Z`).toLocaleDateStri
 const shiftMonth = (m: string, n: number) => { const [y, mm] = m.split('-').map(Number); const x = new Date(Date.UTC(y, mm - 1 + n, 1)); return x.toISOString().slice(0, 7); };
 const timeText = (b: Booking) => (b.start ? `${b.start}${b.end ? `–${b.end}` : ''}` : 'time?');
 const errText = (x: unknown) => String((x as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not save. Try again.');
+const loadErr = (x: unknown) => String((x as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not load the calendar. Check the connection, then tap Try again.');
 const input = 'h-10 w-full rounded-lg border border-neutral-300 bg-white px-2 text-sm';
 const label = 'block text-xs font-semibold text-neutral-600';
 const isWeekend = (d: string) => [0, 5, 6].includes(new Date(`${d}T12:00:00Z`).getUTCDay());
@@ -145,7 +146,8 @@ export function ActsView({ view }: { view: 'acts' | 'posters' | 'posts' }) {
   const load = useCallback((q: Record<string, string>, v: Venue) => {
     api.get<Month>('/office/events/acts/month', { params: { venue: v, ...q } })
       .then(({ data }) => { setPage(data); setErr(null); })
-      .catch((x) => setErr(errText(x)));
+      // Never keep showing the old days under a new title (e.g. a week under "December").
+      .catch((x) => { setPage(null); setErr(loadErr(x)); });
   }, []);
   // After the first paint, so the page renders the same on the server and in the browser.
   useEffect(() => { void Promise.resolve().then(() => { const v = readVenue(); setVenue(v); setMode(readMode()); }); }, []);
@@ -199,7 +201,14 @@ export function ActsView({ view }: { view: 'acts' | 'posters' | 'posts' }) {
     try { const data = await fileToData(f); setBusy(false); await post('/file', { bookingId: b.id, kind, data }); } catch { setBusy(false); setErr('That file could not be read. Try again.'); }
   };
 
-  if (!page) return <p className="text-sm text-neutral-600">{err ?? 'Loading…'}</p>;
+  if (!page) {
+    return err ? (
+      <div className="flex flex-wrap items-center gap-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">
+        <span role="alert">{err}</span>
+        <button type="button" onClick={() => load(query, venue)} className="h-9 rounded-lg border border-red-300 bg-white px-3 font-semibold">Try again</button>
+      </div>
+    ) : <p className="text-sm text-neutral-600">Loading…</p>;
+  }
   const mine = page.bookings;
 
   const top = (
