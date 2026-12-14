@@ -903,19 +903,19 @@
    "title": "Staff pay setup (salaries)",
    "section": "Reports",
    "who": "owner",
-   "takeMe": "Staff → the person → Salary",
+   "takeMe": "Staff",
    "href": "/staff",
    "screens": [
     "/staff",
     "/office"
    ],
    "area": "office",
-   "check": true,
+   "check": false,
    "needs": [
     "office.manage"
    ],
    "words": "",
-   "body": "1. Type each person's monthly salary and pay day. Only you enter salaries.\n2. Mark months already paid, so they don't show as owed.\n3. Switch on Payroll: staff for the people who pay wages (Staff access, topic 55), so they can pay from their phones."
+   "body": "1. **Staff** tab: type each person's monthly salary in **Salary / month**. Only you see and enter salaries; managers never see them.\n2. **Pay** tab: pay day, phone, Telegram, payment QR and papers, and mark months already paid so they don't show as owed.\n3. Switch on Payroll: staff for the people who pay wages (Staff access, topic 55), so they can pay from their phones."
   },
   {
    "id": "t52",
@@ -1202,7 +1202,7 @@
     "staff.privileged.manage"
    ],
    "words": "add staff new staff employee pin worker cashier waiter",
-   "body": "1. Go to **Staff** → **Add Staff**.\n2. **Name**, **Role** (Cashier, Server, Chef, Manager) and a **PIN (4 digits)**. Managers and owners also need an **Email** and **Password**.\n3. **Save**. They can log in on the till with their PIN straight away.\n4. For their phone apps, see Office → Staff access (topic 55).\nTip: someone leaves: **Deactivate**, never delete, so their sales history stays."
+   "body": "1. Go to **Staff** → **+ Add staff**.\n2. **Name**, **Role** (Cashier, Server, Chef, Manager) and a **PIN (4 digits)**. Managers and owners also need an **Email** and **Password**.\n3. **Save**. They can log in on the till with their PIN straight away.\n4. Then on the same row: **Job**, **Shift**, **Hours each day** (tap a day: **All** → **Off** → **From** a time, for staff at school in the day) and **On schedule**. Each box saves when you leave it.\n5. For their phone apps, see Office → Staff access (topic 55).\nTip: someone leaves: **Deactivate**, never delete, so their sales history stays. A day off: the **Days off** tab → **+ Day off** (person, dates, reason). It shows as Off on the staff schedule."
   },
   {
    "id": "t68",
@@ -1221,7 +1221,7 @@
     "authorization.manage"
    ],
    "words": "permission allow deny access rights manager",
-   "body": "1. Go to **Staff** → **Role permissions**.\n2. **Role defaults** apply to everyone with that role. For one person only: **Select a staff member**, then **Allow** or **Deny** a permission (**Staff exception**).\n3. Changes apply to their next action. Every change is listed in **Permission change history**.\nExample: a manager who should not void items: deny \"orders · item · void\" for that person."
+   "body": "1. Go to **Staff** → **Permissions** → **Role permissions**.\n2. **Role defaults** apply to everyone with that role. For one person only: **Select a staff member**, then **Allow** or **Deny** a permission (**Staff exception**).\n3. Changes apply to their next action. Every change is listed in **Permission change history**.\nExample: a manager who should not void items: deny \"orders · item · void\" for that person."
   },
   {
    "id": "t69",
@@ -1240,7 +1240,7 @@
     "staff.operational.manage"
    ],
    "words": "schedule roster shift plan week",
-   "body": "1. Go to **Staff schedule**. Drag each person onto a day and shift (**Drop staff here**).\n2. **Copy last week ▾** to start from last week's plan.\n3. Times: **Shift times ▾** → **Save times**.\n4. When it's ready: **Publish week**, so staff see it.\nTip: someone who works but has no till login (security, cleaner): **+ Add person** (schedule only, no login).\nTip: someone with a login who shouldn't be on the schedule (shared logins, the event coordinator): **Staff days & jobs ▾** → untick them. They stay greyed out there, so you can tick them back on."
+   "body": "1. Go to **Staff schedule**. Drag each person onto a day and shift (**Drop staff here**).\n2. **Copy last week ▾** to start from last week's plan.\n3. Times: **Shift times ▾** → **Save times**.\n4. When it's ready: **Publish week**, so staff see it.\nTip: someone who works but has no till login (security, cleaner): **+ Add person** (schedule only, no login).\nTip: days off and \"From 17:00\" (Staff → **Days off** and **Hours each day**) show in each person's row. Putting someone on a shift then only warns.\nTip: someone with a login who shouldn't be on the schedule (shared logins, the event coordinator): **Staff days & jobs ▾** → untick them. They stay greyed out there, so you can tick them back on."
   },
   {
    "id": "t70",

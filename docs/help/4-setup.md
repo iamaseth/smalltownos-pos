@@ -76,15 +76,16 @@ Tip: **Add Floor** for upstairs or the terrace. Use the floor buttons to switch 
 
 ### 67. Add a new staff member and their PIN
 Who: owner, manager · Take me there: Staff
-1. Go to **Staff** → **Add Staff**.
+1. Go to **Staff** → **+ Add staff**.
 2. **Name**, **Role** (Cashier, Server, Chef, Manager) and a **PIN (4 digits)**. Managers and owners also need an **Email** and **Password**.
 3. **Save**. They can log in on the till with their PIN straight away.
-4. For their phone apps, see Office → Staff access (topic 55).
-Tip: someone leaves: **Deactivate**, never delete, so their sales history stays.
+4. Then on the same row: **Job**, **Shift**, **Hours each day** (tap a day: **All** → **Off** → **From** a time, for staff at school in the day) and **On schedule**. Each box saves when you leave it.
+5. For their phone apps, see Office → Staff access (topic 55).
+Tip: someone leaves: **Deactivate**, never delete, so their sales history stays. A day off: the **Days off** tab → **+ Day off** (person, dates, reason). It shows as Off on the staff schedule.
 
 ### 68. Change what one person may do (permissions)
 Who: owner · Take me there: Staff
-1. Go to **Staff** → **Role permissions**.
+1. Go to **Staff** → **Permissions** → **Role permissions**.
 2. **Role defaults** apply to everyone with that role. For one person only: **Select a staff member**, then **Allow** or **Deny** a permission (**Staff exception**).
 3. Changes apply to their next action. Every change is listed in **Permission change history**.
 Example: a manager who should not void items: deny "orders · item · void" for that person.
@@ -96,6 +97,7 @@ Who: manager, owner · Take me there: Staff schedule
 3. Times: **Shift times ▾** → **Save times**.
 4. When it's ready: **Publish week**, so staff see it.
 Tip: someone who works but has no till login (security, cleaner): **+ Add person** (schedule only, no login).
+Tip: days off and "From 17:00" (Staff → **Days off** and **Hours each day**) show in each person's row. Putting someone on a shift then only warns.
 Tip: someone with a login who shouldn't be on the schedule (shared logins, the event coordinator): **Staff days & jobs ▾** → untick them. They stay greyed out there, so you can tick them back on.
 
 ---
