@@ -21,6 +21,23 @@ const OVERRIDES = {
   5: { href: '/cash?go=close', screens: ['/cash'] },
   52: { href: '/shift-report' },
   58: { screens: ['/office'] },
+  70: { screens: ['/pos', '/settings'] },
+};
+
+// Who may do it: the topic shows its steps only to someone with one of these permissions.
+// Everyone else sees the title with "ask a manager". Office topics need office.manage.
+const NEEDS = {
+  2: ['cash.shifts.open'], 4: ['cash.shifts.close'], 6: ['cash.shifts.close'],
+  25: ['orders.discount.apply'], 27: ['orders.discount.apply'],
+  29: ['orders.item.void'], 30: ['orders.item.void'], 31: ['refunds.initiate'],
+  36: ['cash.movements.manage'], 37: ['cash.shifts.close', 'cash.movements.manage'], 38: ['cash.movements.manage'],
+  39: ['staff.pay'], 47: ['payables.manage'], 52: ['reports.shift', 'office.manage'], 53: ['supplies.manage'],
+  59: ['catalog.manage'], 60: ['catalog.manage'], 61: ['catalog.manage'], 62: ['catalog.manage'],
+  63: ['settings.manage'], 64: ['settings.manage'], 65: ['tables.manage'], 66: ['tables.manage'],
+  67: ['staff.operational.manage', 'staff.privileged.manage'], 68: ['authorization.manage'], 69: ['staff.operational.manage'],
+  72: ['purchasing.order'], 75: ['purchasing.vendors.manage', 'supplies.manage'], 76: ['purchasing.vendors.manage', 'supplies.manage'],
+  77: ['payables.manage', 'purchasing.receive'], 78: ['inventory.manage', 'supplies.manage'], 79: ['inventory.manage', 'supplies.manage'],
+  80: ['reports.view'], 81: ['reports.view'],
 };
 
 // Extra search words, so broken English and names find the right topic.
@@ -49,6 +66,23 @@ const EXTRA_WORDS = {
   48: 'partner loan payout split profit thida ashik davidas reserve',
   52: 'labour labor staff cost morning evening overstaffed shift report',
   53: 'market price sheet wet market vendor riel photo',
+  59: 'add menu item new dish drink product food price photo',
+  60: 'change price edit item rename photo hide menu',
+  61: 'addon add-on choice option mixer size extra required',
+  63: 'happy hour special price event promotion discount time',
+  65: 'add table new table seats capacity rename',
+  66: 'move table floor plan layout map drag arrange',
+  67: 'add staff new staff employee pin worker cashier waiter',
+  68: 'permission allow deny access rights manager',
+  69: 'schedule roster shift plan week',
+  70: 'printer not printing paper receipt kot kitchen ticket',
+  71: 'shopping list order ingredients need buy',
+  73: 'delivery receive arrived supplier',
+  74: 'market cash receipt bought',
+  78: 'stock inventory low stock ingredient',
+  79: 'recipe ingredients dish cost',
+  80: 'daily report close day telegram z report',
+  82: 'phone app install setup code join',
 };
 
 function hrefFor(takeMe) {
@@ -69,6 +103,9 @@ function hrefFor(takeMe) {
   const pages = {
     Till: '/pos', Cash: '/cash', Orders: '/orders', Payables: '/payables', Vendors: '/vendors', Staff: '/staff',
     'Kitchen screen': '/kds', 'Staff pay app': '/payables-app?tab=staff', 'Deposit app on the phone': '/deposit',
+    Menu: '/products', 'Add-on groups': '/addon-groups', Tables: '/tables', 'Staff schedule': '/schedule', Settings: '/settings',
+    'Purchasing app': '/purchasing', 'Vendor Catalogues': '/vendor-catalogues', 'Purchase Orders': '/purchase-orders',
+    Inventory: '/inventory', Reports: '/reports', Apps: '/home',
   };
   return pages[first] ?? null;
 }
@@ -122,6 +159,7 @@ function parseFile(file) {
       ...{
       id: `t${t.n}`, n: t.n, title: t.title, section: t.section, who: t.who, takeMe: t.takeMe,
       href: hrefFor(t.takeMe), screens: screensFor(t.takeMe, office), area, check: t.check,
+      needs: NEEDS[t.n] || (area === 'office' ? ['office.manage'] : []),
       words: EXTRA_WORDS[t.n] || '', body: t.body.join('\n'),
       },
       ...o,
@@ -147,4 +185,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { build, hrefFor, OUT };
+module.exports = { build, hrefFor, OUT, NEEDS };

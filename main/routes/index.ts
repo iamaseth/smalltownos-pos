@@ -41,6 +41,7 @@ import { paymentChangeRoutes } from './payment-change';
 import { staffPayRoutes } from './staff-pay';
 import { shiftProfitRoutes } from './shift-profit';
 import { priceSheetRoutes } from './price-sheets';
+import { helpRoutes } from './help';
 import { appsRoutes } from './apps';
 import { depositRoutes } from './deposits';
 import { depositAppRoutes } from './deposit-app';
@@ -137,6 +138,7 @@ export function registerRoutes(app: Express): void {
   app.use('/api/staff-pay', staffPayRoutes);
   app.use('/api/shift-profit', shiftProfitRoutes);
   app.use('/api/price-sheets', priceSheetRoutes);
+  app.use('/api/help', helpRoutes);
   app.use('/api/apps', appsRoutes);
   app.use('/api/deposits', depositRoutes);
   app.use('/api/deposit-app', depositAppRoutes);

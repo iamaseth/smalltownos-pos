@@ -14,6 +14,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "pin login log in password code",
    "body": "1. On the till, the screen says **Register locked**.\n2. Type your four-digit staff PIN.\n3. Your name shows at the top. You're in.\nTip: if your PIN doesn't work 3 times, wait 15 minutes or ask a manager to reset it."
   },
@@ -30,6 +31,9 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [
+    "cash.shifts.open"
+   ],
    "words": "",
    "body": "1. If the till says **No shift open**, go to **Cash**.\n2. Tap **Open shift — count the float**.\n3. Count the money in the drawer: tap the notes on the right, or type the totals for dollars and riel. Use − if you tap too many.\n4. Tap **Open shift**. You'll see **Float OK. Shift open.**\nTip: riel totals must end in 00."
   },
@@ -46,6 +50,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "",
    "body": "1. Tap your name at the top left of the till.\n2. Tap **Log out**. The screen shows **Register locked**.\n3. To come back, type your PIN.\nTip: if items are in the cart and not sent, the till asks first. OK clears them and logs out; Cancel keeps you logged in. Send them before you leave."
   },
@@ -62,6 +67,9 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [
+    "cash.shifts.close"
+   ],
    "words": "close shift end of day count money cash up z report",
    "body": "1. Go to **Cash** and tap **Close shift**.\n2. **Step 1 · Open tickets**: read each ticket. Take payment, or a manager voids it in Orders. A ticket you can't sort out now: pass it to the next cashier or send it to the owner (see topic 6). When it says **✓ Step 1 done**, go on.\n3. **QR tickets this shift**: check each one came in the ACLEDA group. If the guest really paid cash, tap **Was cash** before you count.\n4. **Step 2 · Count the cash**: count the drawer, the same way as opening.\n5. Check **Expected**, **Counted** and **Difference**. If there's a difference, **Explain the difference (required)**, then close.\nTip: a bill where everything is free ($0) can't be passed on. Tap **Close with manager PIN**."
   },
@@ -78,6 +86,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "short over missing money wrong cash not match difference",
    "body": "1. Count again slowly. Most differences are a miscount.\n2. Check **Paid from the drawer** on Close shift: did anyone pay a supplier, wages or an advance from the drawer without adding it?\n3. Check **QR tickets this shift**: a guest who paid cash but was rung as QR? Tap **Was cash**.\n4. Another ticket paid the wrong way (cash rung as card, and so on)? Open it in **Orders** and tap **Change payment**. This only works while the shift is open; after closing, only the owner can fix it in the Office.\n5. Still different? Write what you think happened in **Explain the difference**, and tell the manager.\nTip: a small difference is normal. Writing an honest note is more important than a perfect number."
   },
@@ -94,6 +103,9 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [
+    "cash.shifts.close"
+   ],
    "words": "hand over handover next cashier change shift pass tickets",
    "body": "Handing over = closing your shift. Each cashier closes their own shift, so each drawer is counted by the person who used it.\n1. Go to **Cash** and tap **Close shift**.\n2. In **Step 1 · Open tickets**, under **Can't sort them out now?**, choose **Who takes them?** (the next cashier) and write why for each bill you don't take care of.\n3. Count the cash (**Step 2**) and close.\n4. The next cashier opens their shift. They see every ticket and your note, and can refuse a ticket; then it goes to the owner.\nTip: the owner is there? **Owner is here: pass on with owner PIN**."
   },
@@ -110,6 +122,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "",
    "body": "1. Tap **Tap to pick a table** at the top of the bill.\n2. Tap the table on the floor plan. Green = free, orange = busy.\n3. Add the items.\n4. Tap **Send order**. The kitchen and bar get their tickets.\nTip: tap + or − next to the guest count to set how many people."
   },
@@ -126,6 +139,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "",
    "body": "1. Tap the order type and choose **Tab**.\n2. Type a name, for example \"Birthday party\" or \"John\", and a phone if you have one.\n3. Add items, then tap **Add to tab**.\n4. To add more later, tap **Open** and find the tab by name.\nTip: tabs are for groups and regulars who pay at the end."
   },
@@ -142,6 +156,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "takeaway take away to go togo pickup",
    "body": "1. Tap the order type and choose **To Go**.\n2. Type the customer's **Name** (required).\n3. Add their phone if they want the receipt on Telegram. No phone: the receipt is printed only.\n4. Choose **Ready at** (or a time), add items and tap **Send order**, or **Pay** if they pay now."
   },
@@ -158,6 +173,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "",
    "body": "1. Tap a menu group on the left, then tap the item.\n2. If the item has choices (size, egg style, extras), a box opens. Pick them and tap **Add to Cart**.\n3. To change an item before sending, tap it on the bill.\nTip: items marked **Out of Stock** can't be added."
   },
@@ -174,6 +190,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "",
    "body": "1. Tap the search icon at the top.\n2. Type part of the name, for example \"amok\".\n3. Tap the item to add it."
   },
@@ -190,6 +207,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "",
    "body": "1. Tap **Special item**.\n2. Write what it is, for example \"Grilled river fish\".\n3. Type the price.\n4. Choose where it goes (kitchen or bar) and tap **Add to bill**.\nTip: no **Special item** button? It isn't set up yet. Ask the owner (Settings → Special items)."
   },
@@ -206,6 +224,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "",
    "body": "- For one item: tap the item on the bill, tap **Note**, type \"no chili\", **Save note**.\n- For the whole order: tap **Add order note**, for example \"birthday, no ice for the table\".\nTip: if the item was already sent, the kitchen gets a NOTE ticket."
   },
@@ -222,6 +241,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "",
    "body": "1. On the bill, tap + or − next to the guest count."
   },
@@ -238,6 +258,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "",
    "body": "1. Open the table's bill.\n2. Tap **Move table**.\n3. Choose which items to move (or all of them).\n4. Tap the new table. Green = a new bill, orange = added to that table's bill."
   },
@@ -254,6 +275,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "",
    "body": "1. Open one of the tables' bills.\n2. Tap **Combine bills**.\n3. Tap the other table. Its items move onto this bill."
   },
@@ -270,6 +292,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "",
    "body": "1. Add the new items.\n2. Tap **Send order**, or **Send now, pay later**.\n3. Food prints in the kitchen, drinks at the bar.\nTip: **Send and print bill** sends new items and prints the bill in one go."
   },
@@ -286,6 +309,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "",
    "body": "- Not sent yet: tap the item and remove it. No PIN needed.\n- Already sent: deleting needs a manager PIN. The kitchen gets a CHANGE ticket.\n- Sent more than 5 minutes ago: always needs a manager PIN."
   },
@@ -302,6 +326,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "",
    "body": "1. Tap **Open** at the top of the bill.\n2. Type a name, table, customer or bill number.\n3. Tap **Open** to add items, or **Pay**."
   },
@@ -318,6 +343,7 @@
    ],
    "area": "staff",
    "check": true,
+   "needs": [],
    "words": "",
    "body": "1. Choose **To Go**.\n2. Type the customer's **Name** (required) and their phone, so you can call back and they get the receipt on Telegram.\n3. Add items and tap **Send order**.\n4. When they pick it up, open it from **Open** and tap **Pay**."
   },
@@ -334,6 +360,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "cash change pay money",
    "body": "1. Open the bill and tap **Pay**.\n2. Choose cash and type what the guest gave you (**Cash received**). Dollars and riel both work.\n3. The till shows **GIVE CHANGE**. Give the change, then press **Done**.\nTip: the exact amount? Tap **exact cash**."
   },
@@ -350,6 +377,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "qr aba acleda khqr bank scan transfer",
    "body": "1. Tap **Pay** and choose the bank QR.\n2. The guest scans and pays.\n3. Check the money arrived in the bar's bank app or the ACLEDA group, then confirm.\nNever mark a QR payment as paid from a customer's screenshot. Check the bar's bank app.\nTip: rung QR but the guest paid cash? See topic 5 (**Was cash** at Close shift, or **Change payment** in Orders)."
   },
@@ -366,6 +394,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "split payment half cash half qr tip",
    "body": "1. Tap **Pay**. Add the first payment (for example $10 QR).\n2. **Still to pay** shows what's left. Add the second payment (cash).\n3. When **Still to pay** is 0, finish.\nTip: QR or card more than the bill? The extra is a tip: **Tip → tip jar**. Take it from the drawer, put it in the jar, then press **Done**."
   },
@@ -382,6 +411,7 @@
    ],
    "area": "staff",
    "check": true,
+   "needs": [],
    "words": "split bill separate pay each",
    "body": "- **Split evenly**: choose how many people; each pays the same.\n- **Each pays own**: tap the items for each person until **Every item is assigned.**\nThen pay each bill. Tax, discount and service charge are divided on the bills.\nTip: wrong split? Undo it: **Split undone: back to one bill**."
   },
@@ -398,6 +428,9 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [
+    "orders.discount.apply"
+   ],
    "words": "",
    "body": "1. Open the bill. For one item: tap the item → **Discount**. For everything: **Discount whole bill**.\n2. Choose the amount or percent and the reason.\n3. A manager PIN may be asked.\nTip: \"Discounts are turned off in Settings\" = ask the owner."
   },
@@ -414,6 +447,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "",
    "body": "1. Open the bill and tap **Print bill** (or **Send and print bill** to send new items too)."
   },
@@ -430,6 +464,9 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [
+    "orders.discount.apply"
+   ],
    "words": "free comp staff meal owner gift complaint",
    "body": "1. Open the ticket in **Orders** and tap **🎁 Free an item** (or on the till, tap the item → **Free**).\n2. Choose **Which item?** and the reason: **Staff meal**, **Owner (free)**, **Friends / owner**, **Event (included free)**, **Event person drinks**, **Customer complaint**, **Took too long**, **Other**.\n3. Manager PIN.\nFree = the item was made and given away, it still counts in stock. Void = it should never have been on the bill (topic 29)."
   },
@@ -446,6 +483,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "change item swap mixer wrong drink",
    "body": "1. Tap the item on the bill → **Change**.\n2. Choose the new item. If it has choices (mixer, size), pick them.\n3. Manager PIN. The kitchen or bar gets a CHANGE ticket, and the report counts it as \"Changed order\"."
   },
@@ -462,6 +500,9 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [
+    "orders.item.void"
+   ],
    "words": "void delete remove item mistake twice",
    "body": "1. Open the ticket in **Orders** → **🗑 Delete an item** (**Void an item**).\n2. **Which item?**, then the reason: **Rung in twice**, **Wrong item**, **Customer changed mind**, **Customer left**, **Other**.\n3. Manager PIN."
   },
@@ -478,6 +519,9 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [
+    "orders.item.void"
+   ],
    "words": "void cancel ticket bill whole",
    "body": "1. Open the ticket → **Void unpaid order** (**Void the whole ticket**).\n2. Write why and enter the manager PIN.\nTip: a $0 bill where everything is free can't be voided or passed on: close it with **Close with manager PIN** (Close shift, Step 1)."
   },
@@ -494,6 +538,9 @@
    ],
    "area": "staff",
    "check": true,
+   "needs": [
+    "refunds.initiate"
+   ],
    "words": "",
    "body": "1. Find the paid ticket in **Orders** and tap **Refund**.\n2. Choose the items or amount, how the money goes back, and why.\n3. Manager PIN. Cash refunds come out of the drawer and show on Close shift."
   },
@@ -510,6 +557,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "wrong payment qr cash card fix change payment customer paid cash",
    "body": "1. Open the paid ticket in **Orders** and tap **Change payment**.\n2. Choose **Guest really paid by** (cash, QR, card).\n3. Save. Cash goes into this shift's drawer count.\nOnly while the shift is open. After closing, only the owner can fix it in the Office."
   },
@@ -526,6 +574,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "",
    "body": "1. Go to **Orders**.\n2. Use the filters (**Waiting**, **Making**, **Served**, **Paid**, **Not paid**) or search by table, name or bill number.\n3. Tap the ticket to see **Items**, **Payment** and **History**.\nTip: **History** shows who did what and when (removed, free, payment changed)."
   },
@@ -542,6 +591,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "",
    "body": "1. Open an unpaid ticket → **Take payment**. It works the same as **Pay** on the till."
   },
@@ -558,6 +608,7 @@
    ],
    "area": "staff",
    "check": true,
+   "needs": [],
    "words": "",
    "body": "1. New tickets appear on the left, oldest first.\n2. Tap a ticket when you start it, and again when it's ready.\n3. CHANGE and NOTE tickets show what changed. Read them before you cook.\nTip: the kitchen screen never locks, so the kitchen always sees open tickets."
   },
@@ -574,6 +625,9 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [
+    "cash.movements.manage"
+   ],
    "words": "put money in pay in loan thida ashik davidas partner owner change float",
    "body": "1. On the till, tap **Actions** → **Money in or out of the drawer**.\n2. **What are you doing?** → **Put money in**.\n3. Amount and reason (for example \"change from the bank\", \"loan from Thida\"), then **Record movement**.\nTip: partner money (loans or money put in) is also recorded in **Office** → **Partners** → **Add partner money**."
   },
@@ -590,6 +644,10 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [
+    "cash.shifts.close",
+    "cash.movements.manage"
+   ],
    "words": "pay out payout supplier market ice gas receipt expense",
    "body": "1. **Add something paid from the drawer**.\n2. **1. Receipt photo** (take it, or **Scan with your phone** and take it there).\n3. **2. What for?** (supplier, market, ice, gas…).\n4. **3. How much?** → save.\nTip: staff wages and advances go through **Staff pay** (topic 39), so they're counted as paid to that person."
   },
@@ -606,6 +664,9 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [
+    "cash.movements.manage"
+   ],
    "words": "safe drop safe",
    "body": "1. **Actions** → **Money in or out of the drawer** → **Move cash to the safe**.\n2. Amount, then **Record movement**."
   },
@@ -622,6 +683,9 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [
+    "staff.pay"
+   ],
    "words": "salary wages advance pay staff ly thida",
    "body": "1. Open **Staff pay**. Each person shows what's owed, oldest late first.\n2. Tap the person → **Wages owed** or **Advance**.\n3. Type the amount (part payments are fine) and where the money came from (drawer, bank…). Save.\nTip: the app won't let you pay more than is owed. There's no advance limit: Ly or Thida decide."
   },
@@ -638,6 +702,7 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "bank deposit envelope receipt",
    "body": "1. Open **Deposit** from the phone's home screen and enter your PIN.\n2. Tick the envelopes you took.\n3. **Take photo** of the bank receipt and type the **Dollars on the receipt** and **Riel on the receipt**.\n4. **Save deposit**. You'll see **Saved. The owner will see it in Office.**\nTip: money not deposited? Say where it is now (**Brought back to the safe**, **Someone is keeping it**, **Something else**)."
   },
@@ -654,6 +719,9 @@
    ],
    "area": "office",
    "check": false,
+   "needs": [
+    "office.manage"
+   ],
    "words": "sales check yesterday proven qr missing",
    "body": "1. Open **Office** → **Sales check**. It opens on yesterday's business day (07:00 to 07:00).\n2. Each ticket has a status:\n   - **Proven** / **Proven + tip** / **Proven · paid together**: the money is confirmed.\n   - **No money arrived**: rung as QR but the bank never got it. Ask the cashier.\n   - **Rung as cash, paid by QR**: a mix-up; the money is there.\n   - **Bank not uploaded**: add the ACLEDA messages first (topic 44).\n   - **Shift was short** / **Shift was over**: the drawer didn't match.\n3. Tap **Needs review · tap to show only these** to see just the tickets to check.\nTip: **Week** shows seven days side by side: sales, cash, card, QR and short/over."
   },
@@ -670,6 +738,9 @@
    ],
    "area": "office",
    "check": false,
+   "needs": [
+    "office.manage"
+   ],
    "words": "",
    "body": "1. Each cashier shows this month's shifts with flags: **Short**, **Over**, **Over 12 hours**, **QR missing**, **Shared drawer** (someone else paid out from it).\n2. Tap a shift to open it: **Float at start**, **Should be in the drawer**, **Counted**, **Difference**, payments, and everything **Removed**, **Free**, **Discount**, **Refund** or **Payment changed** on that shift.\nTip: one person per drawer. A long shift where someone else paid out from the same drawer is hard to explain. Close the shift at each hand-over."
   },
@@ -686,6 +757,9 @@
    ],
    "area": "office",
    "check": true,
+   "needs": [
+    "office.manage"
+   ],
    "words": "",
    "body": "1. Shows what the till says came in (cash deposits, QR, card) against what the bank got, for the month.\n2. Anything that doesn't match is listed with what to do: **Bank money with no ticket**, **Card payouts not confirmed yet**, **Card days not paid out yet**.\n3. A bank line that isn't a sale (a partner's transfer, the card company, the landlord): tap **Explain** and say what it was."
   },
@@ -702,6 +776,9 @@
    ],
    "area": "office",
    "check": false,
+   "needs": [
+    "office.manage"
+   ],
    "words": "acleda telegram bank messages bank check upload",
    "body": "1. In Telegram, export or copy the ACLEDA notifications for the days you want.\n2. **1. Add the bank messages**: paste them, or upload the export → **Add messages**.\n3. **2. Result** shows each payment: **Matched**, **Matched + tip**, **Paid together**, **Rung but no money**, **Bank only**, **Rung as other** (the bank got it but the ticket says cash, card or ABA).\nTip: **Large, no ticket** = money with no ticket: a tip, a part payment, or a sale not rung up. Pasting again is safe; the same message isn't counted twice."
   },
@@ -718,6 +795,9 @@
    ],
    "area": "office",
    "check": false,
+   "needs": [
+    "office.manage"
+   ],
    "words": "",
    "body": "1. Each deposit from the Deposit app (topic 40) shows the envelopes, the receipt photo and the amounts.\n2. Compare with the bank statement. **Matches the envelopes** = fine.\nTip: set up a phone for the Deposit app under **Deposit app** → **Add a phone**."
   },
@@ -734,6 +814,9 @@
    ],
    "area": "office",
    "check": false,
+   "needs": [
+    "office.manage"
+   ],
    "words": "",
    "body": "1. Card sales on the till are listed by day. The card agent pays them later, minus their fee.\n2. When the money arrives, confirm it here. **Card agent owes** = card sales not paid out yet.\nCard report from the bank: still to collect (see \"Things to ask and collect\")."
   },
@@ -751,6 +834,9 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [
+    "payables.manage"
+   ],
    "words": "",
    "body": "1. **Who we pay**: suppliers (**Vendors**), **Bills and services** (EDC, water, internet, rent), **Staff**, **Owners and partners**.\n2. For each: **How we pay them** (QR picture, or their bank account), **Due day of the month**, and **Same amount every month** or **Changes every month**.\n3. **Bills** shows **Still to pay**, **Late** and **Paid this month**.\nTip: regular costs (rent, internet) set as **Same amount every month** are the \"fixed costs\" in the shift report (topic 52)."
   },
@@ -767,6 +853,9 @@
    ],
    "area": "office",
    "check": false,
+   "needs": [
+    "office.manage"
+   ],
    "words": "partner loan payout split profit thida ashik davidas reserve",
    "body": "1. **Add partner money**: a partner put money in or paid a bill from their own pocket. It's always a loan, paid back from profit before the split, oldest first.\n2. **Month by month**: each finished month shows **Profit**, **Loss covered**, **Loans back**, **Reserve** and **To split**.\n3. **To split** is shared Thida 46 / Ashik 44 / Davidas 10. No profit = nobody is paid and nobody is owed.\n4. **Ask partners for money**: when the bar needs cash, write how much and why.\nTip: Davidas's $16,300 for 10% is not a loan."
   },
@@ -783,6 +872,9 @@
    ],
    "area": "office",
    "check": true,
+   "needs": [
+    "office.manage"
+   ],
    "words": "",
    "body": "Sales, cost of food and drinks, running costs and other income and costs, for the month."
   },
@@ -799,6 +891,9 @@
    ],
    "area": "office",
    "check": false,
+   "needs": [
+    "office.manage"
+   ],
    "words": "",
    "body": "1. **Happy hour**: what the price given up was, sales during it, and anything rung **Outside the hours**.\n2. **Free items** and **Discounts on bills**: **By reason**, **By person**, **Approved by**.\n3. **Removed after ordering**: how soon after ordering, and by whom.\n4. **Events: result**: sales on event nights, **Talent fees**, **By event type** or **By performer or teacher**."
   },
@@ -816,6 +911,9 @@
    ],
    "area": "office",
    "check": true,
+   "needs": [
+    "office.manage"
+   ],
    "words": "",
    "body": "1. Type each person's monthly salary and pay day. Only you enter salaries.\n2. Mark months already paid, so they don't show as owed.\n3. Switch on **Staff pay** for Ly and Thida (Staff access, topic 55) so they can pay wages from their phones."
   },
@@ -833,6 +931,10 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [
+    "reports.shift",
+    "office.manage"
+   ],
    "words": "labour labor staff cost morning evening overstaffed shift report",
    "body": "1. Choose **Last 7 days**, **Last 30 days**, **This month** or **Last month**.\n2. Each shift (**Morning**, **Evening**) shows **Sales**, **Food and drink**, **Labour**, **Events**, **Staff food**, **Fixed costs** and what's **Left**.\n3. **Labour %** turns red when it's over the limit (33%).\n4. **Sales by hour** shows quiet hours.\nSet up once: **Who usually works which shift** (Morning, Evening, Both) and the shift times (**Morning from** 08:00, **Morning to** 17:00, **Close at**). Managers see the totals but not salaries."
   },
@@ -850,6 +952,9 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [
+    "supplies.manage"
+   ],
    "words": "market price sheet wet market vendor riel photo",
    "body": "1. Open the vendor → **Price sheet**. Choose their items, or **Whole categories (for a wet market that may sell anything)**.\n2. **Make and print the sheet**. The vendor writes today's price in riel in the boxes.\n3. Back at the bar: **Enter prices** → **Take or choose a photo of the filled sheet**. The till reads the numbers.\n4. Check each row. Rows that changed a lot are marked to check. New items on the blank rows: choose which ingredient it is.\n5. **Save**. Nothing is saved until you press Save.\nTip: the photo needs the Google AI key on Railway. Without it, type the numbers yourself."
   },
@@ -866,6 +971,9 @@
    ],
    "area": "office",
    "check": false,
+   "needs": [
+    "office.manage"
+   ],
    "words": "",
    "body": "1. **+ Add your first event type** (or **+ New event type**): yoga, live music, quiz…\n2. **Add an event**: day, time, type, and the person from **Talent** (type their name; **+ Add person** if new). **Fee $** and **Free food and drinks**.\n3. **Copy last week** to repeat the same plan.\nNever write ID numbers, home addresses or bank details here."
   },
@@ -882,6 +990,9 @@
    ],
    "area": "office",
    "check": false,
+   "needs": [
+    "office.manage"
+   ],
    "words": "",
    "body": "1. Choose the person and switch on their apps (Staff pay, Purchasing…).\n2. **Make setup code** → **Print codes** or **Copy link for Telegram**. They scan the QR with their phone camera.\n3. **Remove phone** if a phone is lost or the person leaves.\nTip: the person needs a till PIN first (Staff page). A setup code is private: never post it in a group."
   },
@@ -898,6 +1009,9 @@
    ],
    "area": "office",
    "check": false,
+   "needs": [
+    "office.manage"
+   ],
    "words": "",
    "body": "1. With **Approval is on**, a new computer waits until you tap **Approve**.\n2. Remove a computer you don't use any more."
   },
@@ -914,8 +1028,496 @@
    ],
    "area": "staff",
    "check": false,
+   "needs": [],
    "words": "",
    "body": "- Office is for the owner only (owner PIN). Managers see only the pages they're allowed (Payables, By shift).\n- Just after a release the server restarts. Wait one minute and tap **Try again**.\n- Still no access? Log out and log in again with the owner login."
+  },
+  {
+   "id": "t59",
+   "n": 59,
+   "title": "Add a new item to the menu",
+   "section": "The menu",
+   "who": "manager, owner",
+   "takeMe": "Menu",
+   "href": "/products",
+   "screens": [
+    "/products"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "catalog.manage"
+   ],
+   "words": "add menu item new dish drink product food price photo",
+   "body": "1. Go to **Menu** and tap **Add Product**.\n2. Type the **Name** and the price, and choose the **Category** (Western, Asian, Beer…).\n3. Add a photo under **Product Image**: take one with the **Camera**, choose a file, or **Paste URL**.\n4. If the guest must choose something (size, mixer, egg style), pick the **Addon Groups** (topic 61).\n5. Tap **Create Product**. It shows on the till straight away.\nTip: a Khmer name helps the kitchen: tap **Tap to set the Khmer name**."
+  },
+  {
+   "id": "t60",
+   "n": 60,
+   "title": "Change an item's price, name, photo or category",
+   "section": "The menu",
+   "who": "manager, owner",
+   "takeMe": "Menu",
+   "href": "/products",
+   "screens": [
+    "/products"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "catalog.manage"
+   ],
+   "words": "change price edit item rename photo hide menu",
+   "body": "1. Go to **Menu** and find the item (search by name).\n2. Tap it to open **Edit Product**, change what you need, then **Save**.\n3. To take it off the till without deleting it, untick **Active** (or **Hide from menu**).\nTip: to move many items to another category at once: **Select all**, then **Move to…**."
+  },
+  {
+   "id": "t61",
+   "n": 61,
+   "title": "Choices and add-ons (size, mixer, extras)",
+   "section": "The menu",
+   "who": "manager, owner",
+   "takeMe": "Add-on groups",
+   "href": "/addon-groups",
+   "screens": [
+    "/addon-groups"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "catalog.manage"
+   ],
+   "words": "addon add-on choice option mixer size extra required",
+   "body": "1. Go to **Addon Groups** and tap **Add Group**. Name it, for example \"Mixer\".\n2. **Required** = the guest must choose; **Optional** = they may. Set **Min Selection** and **Max Selection** (one mixer = 1 and 1).\n3. **+ Add Addon** for each choice, with its price (0 = free).\n4. Open the menu item → **Edit choices & prices** and tick the group.\nTip: a drink that can be had neat: make the group **Optional**, or add a \"Neat / no mixer\" choice."
+  },
+  {
+   "id": "t62",
+   "n": 62,
+   "title": "Menu categories",
+   "section": "The menu",
+   "who": "manager, owner",
+   "takeMe": "Menu",
+   "href": "/products",
+   "screens": [
+    "/products"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "catalog.manage"
+   ],
+   "words": "",
+   "body": "1. In **Menu**, tap **Add Category** (or **New category**). Give it a name and a colour.\n2. **Drag to reorder categories**: the order here is the order on the till.\n3. **Hide** a category only after its items are moved out."
+  },
+  {
+   "id": "t63",
+   "n": 63,
+   "title": "Happy hour and event prices (Special prices)",
+   "section": "The menu",
+   "who": "owner, manager",
+   "takeMe": "Settings → Special prices",
+   "href": "/settings",
+   "screens": [
+    "/settings"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "settings.manage"
+   ],
+   "words": "happy hour special price event promotion discount time",
+   "body": "1. Go to **Settings** → **Special prices** → **New event**.\n2. **Event name** (for example \"Happy hour\"), **When**: **Every day**, **Every week** or **One date**, and the times.\n3. Add each **Item** with its event price.\n4. Tick **Show the event price on product buttons** and **Show a banner on the POS while it is on**.\n5. **Save event**. It turns on and off by itself. **Start now** or **Stop** to change it today only.\nTip: happy hour items that are separate tiles on the till (old way) can be hidden in Menu once the event price works."
+  },
+  {
+   "id": "t64",
+   "n": 64,
+   "title": "The Special item button (manager's specials)",
+   "section": "The menu",
+   "who": "owner",
+   "takeMe": "Settings → Special items",
+   "href": "/settings",
+   "screens": [
+    "/settings"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "settings.manage"
+   ],
+   "words": "",
+   "body": "1. Go to **Settings** → **Special items**.\n2. Switch it on (**Special button is on**) and choose which menu group kitchen specials and bar specials count under, so they show in the reports.\n3. **Save**. Cashiers then use it as in topic 12."
+  },
+  {
+   "id": "t65",
+   "n": 65,
+   "title": "Add a table, or change its name and seats",
+   "section": "Tables and the floor plan",
+   "who": "manager, owner",
+   "takeMe": "Tables",
+   "href": "/tables",
+   "screens": [
+    "/tables"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "tables.manage"
+   ],
+   "words": "add table new table seats capacity rename",
+   "body": "1. Go to **Tables** → **Floor plan** → **Edit layout**.\n2. Tap **Add Table**: **Name** (for example T7 or Bar 3), **Capacity** (seats), **Floor** and **Section**. Then **Create Table**.\n3. To change a table: tap it on the plan, change it in **Edit table**, then **Save changes**.\nTip: a table you don't use any more: **Deactivate** it. It comes back with **Reactivate**."
+  },
+  {
+   "id": "t66",
+   "n": 66,
+   "title": "Move tables on the floor plan",
+   "section": "Tables and the floor plan",
+   "who": "manager, owner",
+   "takeMe": "Tables",
+   "href": "/tables",
+   "screens": [
+    "/tables"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "tables.manage"
+   ],
+   "words": "move table floor plan layout map drag arrange",
+   "body": "1. Go to **Tables** → **Floor plan** → **Edit layout**.\n2. Drag each table to where it really is. New tables wait in the tray below the map: drag them onto it.\n3. Tap **Save**. You'll see **Floorplan saved**.\nTip: **Add Floor** for upstairs or the terrace. Use the floor buttons to switch between them."
+  },
+  {
+   "id": "t67",
+   "n": 67,
+   "title": "Add a new staff member and their PIN",
+   "section": "Staff",
+   "who": "owner, manager",
+   "takeMe": "Staff",
+   "href": "/staff",
+   "screens": [
+    "/staff"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "staff.operational.manage",
+    "staff.privileged.manage"
+   ],
+   "words": "add staff new staff employee pin worker cashier waiter",
+   "body": "1. Go to **Staff** → **Add Staff**.\n2. **Name**, **Role** (Cashier, Server, Chef, Manager) and a **PIN (4 digits)**. Managers and owners also need an **Email** and **Password**.\n3. **Save**. They can log in on the till with their PIN straight away.\n4. For their phone apps, see Office → Staff access (topic 55).\nTip: someone leaves: **Deactivate**, never delete, so their sales history stays."
+  },
+  {
+   "id": "t68",
+   "n": 68,
+   "title": "Change what one person may do (permissions)",
+   "section": "Staff",
+   "who": "owner",
+   "takeMe": "Staff",
+   "href": "/staff",
+   "screens": [
+    "/staff"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "authorization.manage"
+   ],
+   "words": "permission allow deny access rights manager",
+   "body": "1. Go to **Staff** → **Role permissions**.\n2. **Role defaults** apply to everyone with that role. For one person only: **Select a staff member**, then **Allow** or **Deny** a permission (**Staff exception**).\n3. Changes apply to their next action. Every change is listed in **Permission change history**.\nExample: a manager who should not void items: deny \"orders · item · void\" for that person."
+  },
+  {
+   "id": "t69",
+   "n": 69,
+   "title": "The staff schedule",
+   "section": "Staff",
+   "who": "manager, owner",
+   "takeMe": "Staff schedule",
+   "href": "/schedule",
+   "screens": [
+    "/schedule"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "staff.operational.manage"
+   ],
+   "words": "schedule roster shift plan week",
+   "body": "1. Go to **Staff schedule**. Drag each person onto a day and shift (**Drop staff here**).\n2. **Copy last week ▾** to start from last week's plan.\n3. Times: **Shift times ▾** → **Save times**.\n4. When it's ready: **Publish week**, so staff see it.\nTip: someone who works but has no till login (security, cleaner): **+ Add person** (schedule only, no login)."
+  },
+  {
+   "id": "t70",
+   "n": 70,
+   "title": "Printer not printing",
+   "section": "Printers",
+   "who": "everyone (setup: owner)",
+   "takeMe": "Settings → Receipts & Printers",
+   "href": "/settings",
+   "screens": [
+    "/pos",
+    "/settings"
+   ],
+   "area": "staff",
+   "check": true,
+   "needs": [],
+   "words": "printer not printing paper receipt kot kitchen ticket",
+   "body": "1. Check the printer is on, has paper and the lid is closed.\n2. On the till, the orange **Printer not connected** button means the till can't reach it. Tap it to try again.\n3. Still not printing: **Settings** → **Receipts & Printers**: the printer should show **Online**. Set the main one as **Default**.\n4. A new printer: **Add Printer** (or **Add Manually** for a network printer).\nTip: kitchen tickets still show on the kitchen screen even when the printer is off."
+  },
+  {
+   "id": "t71",
+   "n": 71,
+   "title": "Make the shopping list (Purchasing app)",
+   "section": "Buying",
+   "who": "kitchen, bar, manager",
+   "takeMe": "Purchasing app",
+   "href": "/purchasing",
+   "screens": [
+    "/purchasing"
+   ],
+   "area": "staff",
+   "check": true,
+   "needs": [],
+   "words": "shopping list order ingredients need buy",
+   "body": "1. Open **Purchasing** on the phone (or Order & Receive on the till).\n2. **Say or tap what we need**: say \"two kilos lemongrass\", or **Or add an item by name…**.\n3. Not sure what's needed? **AI list from sales** suggests what to buy from what sold.\n4. Tap **Send**. The manager sees it.\nTip: something that isn't on the list yet: **Make new item**. The manager tidies the name later."
+  },
+  {
+   "id": "t72",
+   "n": 72,
+   "title": "Send an order to a vendor",
+   "section": "Buying",
+   "who": "manager",
+   "takeMe": "Purchasing app",
+   "href": "/purchasing",
+   "screens": [
+    "/purchasing"
+   ],
+   "area": "staff",
+   "check": true,
+   "needs": [
+    "purchasing.order"
+   ],
+   "words": "",
+   "body": "1. In **Purchasing**, open the list and choose the vendor for each item.\n2. **Check · send · copy**: check the amounts, then **Send · Telegram** to their group, or **Copy link** and paste it in their Telegram.\n3. The vendor opens the link and ticks what they can deliver. Blue = the supplier ticked it and is ready to deliver."
+  },
+  {
+   "id": "t73",
+   "n": 73,
+   "title": "Receive a delivery",
+   "section": "Buying",
+   "who": "kitchen, bar, manager",
+   "takeMe": "Purchasing app",
+   "href": "/purchasing",
+   "screens": [
+    "/purchasing"
+   ],
+   "area": "staff",
+   "check": true,
+   "needs": [],
+   "words": "delivery receive arrived supplier",
+   "body": "1. In **Purchasing** → **Receive**, open the vendor's order.\n2. **Tick: it arrived** for each item, **Counted at the door**. Type the price for each item that came.\n3. **Receipt photo**, then how it was paid: **Paid from the till · PIN**, **Pay later** or **Paid by owner / bank**.\n4. You'll see **Received. Stock updated.**\nTip: something extra came? **Something else came? Add it…**"
+  },
+  {
+   "id": "t74",
+   "n": 74,
+   "title": "Bought at the market with cash",
+   "section": "Buying",
+   "who": "whoever went to the market",
+   "takeMe": "Purchasing app",
+   "href": "/purchasing",
+   "screens": [
+    "/purchasing"
+   ],
+   "area": "staff",
+   "check": true,
+   "needs": [],
+   "words": "market cash receipt bought",
+   "body": "1. **Purchasing** → **New ticket**. One receipt = one ticket.\n2. **Take photo of the receipt** (or say what you bought and the price).\n3. **Cash from till**: it's recorded as spent on today's shift, under the cashier's name."
+  },
+  {
+   "id": "t75",
+   "n": 75,
+   "title": "Vendors (who we buy from)",
+   "section": "Buying",
+   "who": "manager, owner",
+   "takeMe": "Vendors",
+   "href": "/vendors",
+   "screens": [
+    "/vendors"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "purchasing.vendors.manage",
+    "supplies.manage"
+   ],
+   "words": "",
+   "body": "1. **Vendors** → **Add vendor**: **Vendor name**, **Contact person**, **Telegram number**, **Payment terms (days of credit, 0 = cash)**.\n2. Open a vendor to see what they sell, past orders, and **We owe (unpaid bills)**.\n3. Market vendors with no price list: **Price sheet** (topic 53)."
+  },
+  {
+   "id": "t76",
+   "n": 76,
+   "title": "A vendor's price list (Vendor Catalogues)",
+   "section": "Buying",
+   "who": "manager, owner",
+   "takeMe": "Vendor Catalogues",
+   "href": "/vendor-catalogues",
+   "screens": [
+    "/vendor-catalogues"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "purchasing.vendors.manage",
+    "supplies.manage"
+   ],
+   "words": "",
+   "body": "1. **Vendor Catalogues** → **Import or update a catalogue**: choose the vendor's Excel, CSV or JSON file.\n2. Each vendor item is matched to our ingredient. Nothing links until you accept: **Accept**, **Link**, or **Skip**.\n3. Linked items stay linked on the next import, so updating prices later is one file."
+  },
+  {
+   "id": "t77",
+   "n": 77,
+   "title": "Purchase orders and vendor bills",
+   "section": "Buying",
+   "who": "manager, owner",
+   "takeMe": "Purchase Orders",
+   "href": "/purchase-orders",
+   "screens": [
+    "/purchase-orders"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "payables.manage",
+    "purchasing.receive"
+   ],
+   "words": "",
+   "body": "1. **Purchase Orders** lists every order: **Waiting to arrive**, **Received**, **Unpaid**, **Overdue**.\n2. Open one to see what came and the vendor invoice.\n3. **Pay this bill**: **Paid from the till** (the drawer) or **Paid another way** (bank, owner)."
+  },
+  {
+   "id": "t78",
+   "n": 78,
+   "title": "Ingredients and low stock",
+   "section": "Stock and recipes",
+   "who": "manager, owner",
+   "takeMe": "Inventory",
+   "href": "/inventory",
+   "screens": [
+    "/inventory"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "inventory.manage",
+    "supplies.manage"
+   ],
+   "words": "stock inventory low stock ingredient",
+   "body": "1. **Inventory** lists every ingredient with what's **In stock** and the cost.\n2. **Low stock only** shows what to buy. The **Order list** tops each one up and rounds to whole packs.\n3. **Add supply** for a new ingredient, or **Import ingredients** from a file (you see every change before you confirm)."
+  },
+  {
+   "id": "t79",
+   "n": 79,
+   "title": "Recipes (what goes in each dish)",
+   "section": "Stock and recipes",
+   "who": "manager, chef, owner",
+   "takeMe": "Inventory",
+   "href": "/inventory",
+   "screens": [
+    "/inventory"
+   ],
+   "area": "staff",
+   "check": true,
+   "needs": [
+    "inventory.manage",
+    "supplies.manage"
+   ],
+   "words": "recipe ingredients dish cost",
+   "body": "1. In **Inventory**, open the recipes and tap **Create recipe** (or **Edit recipe**).\n2. Add each ingredient and the amount per serving. **Cost per serving** and **Food cost** show as you go.\n3. **AI help: suggest recipe and photo** gives a starting point. Check the amounts with the chef.\nTip: sales then take the ingredients out of stock by themselves."
+  },
+  {
+   "id": "t80",
+   "n": 80,
+   "title": "The daily report and closing the day",
+   "section": "Reports",
+   "who": "manager, owner",
+   "takeMe": "Reports",
+   "href": "/reports",
+   "screens": [
+    "/reports"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "reports.view"
+   ],
+   "words": "daily report close day telegram z report",
+   "body": "1. **Reports** shows today: sales, how customers paid, shifts.\n2. After the last shift closes: **Close day**.\n3. **Send to Telegram** sends the **Daily report** to the owner's Telegram. **Print** prints it.\nTip: **Download Excel** or **Download CSV** for the accountant."
+  },
+  {
+   "id": "t81",
+   "n": 81,
+   "title": "Sales, items and cost reports",
+   "section": "Reports",
+   "who": "manager, owner",
+   "takeMe": "Reports",
+   "href": "/reports",
+   "screens": [
+    "/reports"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "reports.view"
+   ],
+   "words": "",
+   "body": "- **Item Sales Report**: what sold, by item and category.\n- **Cost and profit**: needs item costs and recipes.\n- **Ingredient usage**: what the sales used.\n- **Refunds · Discounts · Voids**: everything taken off.\nChoose **Report period** and compare with the **Previous period**."
+  },
+  {
+   "id": "t82",
+   "n": 82,
+   "title": "Set up a staff phone (apps)",
+   "section": "Phones and apps",
+   "who": "everyone with a phone app",
+   "takeMe": "Apps",
+   "href": "/home",
+   "screens": [
+    "/home"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [],
+   "words": "phone app install setup code join",
+   "body": "1. The owner makes a setup code (Office → Staff access, topic 55).\n2. On the phone: open the link or scan the QR, then **Set up this phone**.\n3. Type the code from your card, then your PIN. You'll see **You're in ✓**.\n4. **Add to your home screen**, so it opens like an app."
+  },
+  {
+   "id": "t83",
+   "n": 83,
+   "title": "Take orders on a phone (Phone POS)",
+   "section": "Phones and apps",
+   "who": "waiters",
+   "takeMe": "Till",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [],
+   "words": "",
+   "body": "1. Scan the BackStreet staff card with the phone's camera.\n2. The cashier or a manager types their PIN once to let the phone in.\n3. The phone must be on the same Wi-Fi as the till."
+  },
+  {
+   "id": "t84",
+   "n": 84,
+   "title": "Send a receipt photo from a phone",
+   "section": "Phones and apps",
+   "who": "cashier, manager",
+   "takeMe": "Cash → Close shift",
+   "href": "/cash?go=close",
+   "screens": [
+    "/cash"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [],
+   "words": "",
+   "body": "1. On the till, where it asks for a receipt photo, tap **Scan with your phone**.\n2. Scan the code, take the photo, tap **Send**.\n3. The photo appears on the till."
   }
  ]
 }
