@@ -1,0 +1,921 @@
+{
+ "version": 1,
+ "topics": [
+  {
+   "id": "t1",
+   "n": 1,
+   "title": "Log in with your PIN",
+   "section": "Starting and finishing",
+   "who": "everyone",
+   "takeMe": "Till",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "pin login log in password code",
+   "body": "1. On the till, the screen says **Register locked**.\n2. Type your four-digit staff PIN.\n3. Your name shows at the top. You're in.\nTip: if your PIN doesn't work 3 times, wait 15 minutes or ask a manager to reset it."
+  },
+  {
+   "id": "t2",
+   "n": 2,
+   "title": "Open the shift and count the starting cash",
+   "section": "Starting and finishing",
+   "who": "cashier",
+   "takeMe": "Cash",
+   "href": "/cash",
+   "screens": [
+    "/cash"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "1. If the till says **No shift open**, go to **Cash**.\n2. Tap **Open shift — count the float**.\n3. Count the money in the drawer: tap the notes on the right, or type the totals for dollars and riel. Use − if you tap too many.\n4. Tap **Open shift**. You'll see **Float OK. Shift open.**\nTip: riel totals must end in 00."
+  },
+  {
+   "id": "t3",
+   "n": 3,
+   "title": "Log out when you walk away",
+   "section": "Starting and finishing",
+   "who": "everyone",
+   "takeMe": "Till",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "1. Tap your name at the top left of the till.\n2. Tap **Log out**. The screen shows **Register locked**.\n3. To come back, type your PIN.\nTip: if items are in the cart and not sent, the till asks first. OK clears them and logs out; Cancel keeps you logged in. Send them before you leave."
+  },
+  {
+   "id": "t4",
+   "n": 4,
+   "title": "Close the shift and count the cash",
+   "section": "Starting and finishing",
+   "who": "cashier",
+   "takeMe": "Cash → Close shift",
+   "href": "/cash?go=close",
+   "screens": [
+    "/cash"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "close shift end of day count money cash up z report",
+   "body": "1. Go to **Cash** and tap **Close shift**.\n2. **Step 1 · Open tickets**: read each ticket. Take payment, or a manager voids it in Orders. A ticket you can't sort out now: pass it to the next cashier or send it to the owner (see topic 6). When it says **✓ Step 1 done**, go on.\n3. **QR tickets this shift**: check each one came in the ACLEDA group. If the guest really paid cash, tap **Was cash** before you count.\n4. **Step 2 · Count the cash**: count the drawer, the same way as opening.\n5. Check **Expected**, **Counted** and **Difference**. If there's a difference, **Explain the difference (required)**, then close.\nTip: a bill where everything is free ($0) can't be passed on. Tap **Close with manager PIN**."
+  },
+  {
+   "id": "t5",
+   "n": 5,
+   "title": "What to do if the cash doesn't match",
+   "section": "Starting and finishing",
+   "who": "cashier, manager",
+   "takeMe": null,
+   "href": "/cash?go=close",
+   "screens": [
+    "/cash"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "short over missing money wrong cash not match difference",
+   "body": "1. Count again slowly. Most differences are a miscount.\n2. Check **Paid from the drawer** on Close shift: did anyone pay a supplier, wages or an advance from the drawer without adding it?\n3. Check **QR tickets this shift**: a guest who paid cash but was rung as QR? Tap **Was cash**.\n4. Another ticket paid the wrong way (cash rung as card, and so on)? Open it in **Orders** and tap **Change payment**. This only works while the shift is open; after closing, only the owner can fix it in the Office.\n5. Still different? Write what you think happened in **Explain the difference**, and tell the manager.\nTip: a small difference is normal. Writing an honest note is more important than a perfect number."
+  },
+  {
+   "id": "t6",
+   "n": 6,
+   "title": "Hand over to the next cashier",
+   "section": "Starting and finishing",
+   "who": "cashier",
+   "takeMe": "Cash → Close shift",
+   "href": "/cash?go=close",
+   "screens": [
+    "/cash"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "hand over handover next cashier change shift pass tickets",
+   "body": "Handing over = closing your shift. Each cashier closes their own shift, so each drawer is counted by the person who used it.\n1. Go to **Cash** and tap **Close shift**.\n2. In **Step 1 · Open tickets**, under **Can't sort them out now?**, choose **Who takes them?** (the next cashier) and write why for each bill you don't take care of.\n3. Count the cash (**Step 2**) and close.\n4. The next cashier opens their shift. They see every ticket and your note, and can refuse a ticket; then it goes to the owner.\nTip: the owner is there? **Owner is here: pass on with owner PIN**."
+  },
+  {
+   "id": "t7",
+   "n": 7,
+   "title": "Start a dine-in order at a table",
+   "section": "Taking orders",
+   "who": "cashier, waiter",
+   "takeMe": "Till",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "1. Tap **Tap to pick a table** at the top of the bill.\n2. Tap the table on the floor plan. Green = free, orange = busy.\n3. Add the items.\n4. Tap **Send order**. The kitchen and bar get their tickets.\nTip: tap + or − next to the guest count to set how many people."
+  },
+  {
+   "id": "t8",
+   "n": 8,
+   "title": "Open a tab with a guest name",
+   "section": "Taking orders",
+   "who": "cashier, waiter",
+   "takeMe": "Till",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "1. Tap the order type and choose **Tab**.\n2. Type a name, for example \"Birthday party\" or \"John\", and a phone if you have one.\n3. Add items, then tap **Add to tab**.\n4. To add more later, tap **Open** and find the tab by name.\nTip: tabs are for groups and regulars who pay at the end."
+  },
+  {
+   "id": "t9",
+   "n": 9,
+   "title": "Take-away (To Go) order",
+   "section": "Taking orders",
+   "who": "cashier",
+   "takeMe": "Till",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "takeaway take away to go togo pickup",
+   "body": "1. Tap the order type and choose **To Go**.\n2. Type the customer's **Name** (required).\n3. Add their phone if they want the receipt on Telegram. No phone: the receipt is printed only.\n4. Choose **Ready at** (or a time), add items and tap **Send order**, or **Pay** if they pay now."
+  },
+  {
+   "id": "t10",
+   "n": 10,
+   "title": "Add items and add-ons",
+   "section": "Taking orders",
+   "who": "cashier, waiter",
+   "takeMe": "Till",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "1. Tap a menu group on the left, then tap the item.\n2. If the item has choices (size, egg style, extras), a box opens. Pick them and tap **Add to Cart**.\n3. To change an item before sending, tap it on the bill.\nTip: items marked **Out of Stock** can't be added."
+  },
+  {
+   "id": "t11",
+   "n": 11,
+   "title": "Search the menu",
+   "section": "Taking orders",
+   "who": "everyone on the till",
+   "takeMe": "Till",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "1. Tap the search icon at the top.\n2. Type part of the name, for example \"amok\".\n3. Tap the item to add it."
+  },
+  {
+   "id": "t12",
+   "n": 12,
+   "title": "Ring up a manager's special",
+   "section": "Taking orders",
+   "who": "cashier",
+   "takeMe": "Till",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "1. Tap **Special item**.\n2. Write what it is, for example \"Grilled river fish\".\n3. Type the price.\n4. Choose where it goes (kitchen or bar) and tap **Add to bill**.\nTip: no **Special item** button? It isn't set up yet. Ask the owner (Settings → Special items)."
+  },
+  {
+   "id": "t13",
+   "n": 13,
+   "title": "Add a note for the kitchen",
+   "section": "Taking orders",
+   "who": "cashier, waiter",
+   "takeMe": "Till",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "- For one item: tap the item on the bill, tap **Note**, type \"no chili\", **Save note**.\n- For the whole order: tap **Add order note**, for example \"birthday, no ice for the table\".\nTip: if the item was already sent, the kitchen gets a NOTE ticket."
+  },
+  {
+   "id": "t14",
+   "n": 14,
+   "title": "Change the number of guests",
+   "section": "Taking orders",
+   "who": "cashier, waiter",
+   "takeMe": "Till",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "1. On the bill, tap + or − next to the guest count."
+  },
+  {
+   "id": "t15",
+   "n": 15,
+   "title": "Move an order to another table",
+   "section": "Taking orders",
+   "who": "cashier, waiter",
+   "takeMe": "Till",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "1. Open the table's bill.\n2. Tap **Move table**.\n3. Choose which items to move (or all of them).\n4. Tap the new table. Green = a new bill, orange = added to that table's bill."
+  },
+  {
+   "id": "t16",
+   "n": 16,
+   "title": "Join tables",
+   "section": "Taking orders",
+   "who": "cashier, waiter",
+   "takeMe": "Till",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "1. Open one of the tables' bills.\n2. Tap **Combine bills**.\n3. Tap the other table. Its items move onto this bill."
+  },
+  {
+   "id": "t17",
+   "n": 17,
+   "title": "Send items to the kitchen or bar",
+   "section": "Taking orders",
+   "who": "cashier, waiter",
+   "takeMe": "Till",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "1. Add the new items.\n2. Tap **Send order**, or **Send now, pay later**.\n3. Food prints in the kitchen, drinks at the bar.\nTip: **Send and print bill** sends new items and prints the bill in one go."
+  },
+  {
+   "id": "t18",
+   "n": 18,
+   "title": "Remove or change an item",
+   "section": "Taking orders",
+   "who": "cashier, waiter",
+   "takeMe": "Till",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "- Not sent yet: tap the item and remove it. No PIN needed.\n- Already sent: deleting needs a manager PIN. The kitchen gets a CHANGE ticket.\n- Sent more than 5 minutes ago: always needs a manager PIN."
+  },
+  {
+   "id": "t19",
+   "n": 19,
+   "title": "Find an open bill or tab",
+   "section": "Taking orders",
+   "who": "cashier, waiter",
+   "takeMe": "Till",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "1. Tap **Open** at the top of the bill.\n2. Type a name, table, customer or bill number.\n3. Tap **Open** to add items, or **Pay**."
+  },
+  {
+   "id": "t20",
+   "n": 20,
+   "title": "Order for a phone or delivery customer",
+   "section": "Taking orders",
+   "who": "cashier",
+   "takeMe": "Till",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": true,
+   "words": "",
+   "body": "1. Choose **To Go**.\n2. Type the customer's **Name** (required) and their phone, so you can call back and they get the receipt on Telegram.\n3. Add items and tap **Send order**.\n4. When they pick it up, open it from **Open** and tap **Pay**."
+  },
+  {
+   "id": "t21",
+   "n": 21,
+   "title": "Take payment in cash",
+   "section": "Paying",
+   "who": "cashier",
+   "takeMe": "Till → Pay",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "cash change pay money",
+   "body": "1. Open the bill and tap **Pay**.\n2. Choose cash and type what the guest gave you (**Cash received**). Dollars and riel both work.\n3. The till shows **GIVE CHANGE**. Give the change, then press **Done**.\nTip: the exact amount? Tap **exact cash**."
+  },
+  {
+   "id": "t22",
+   "n": 22,
+   "title": "Take payment by QR (ACLEDA)",
+   "section": "Paying",
+   "who": "cashier",
+   "takeMe": "Till → Pay",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "qr aba acleda khqr bank scan transfer",
+   "body": "1. Tap **Pay** and choose the bank QR.\n2. The guest scans and pays.\n3. Check the money arrived in the bar's bank app or the ACLEDA group, then confirm.\nNever mark a QR payment as paid from a customer's screenshot. Check the bar's bank app.\nTip: rung QR but the guest paid cash? See topic 5 (**Was cash** at Close shift, or **Change payment** in Orders)."
+  },
+  {
+   "id": "t23",
+   "n": 23,
+   "title": "Guest pays part cash, part QR or card",
+   "section": "Paying",
+   "who": "cashier",
+   "takeMe": "Till → Pay",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "split payment half cash half qr tip",
+   "body": "1. Tap **Pay**. Add the first payment (for example $10 QR).\n2. **Still to pay** shows what's left. Add the second payment (cash).\n3. When **Still to pay** is 0, finish.\nTip: QR or card more than the bill? The extra is a tip: **Tip → tip jar**. Take it from the drawer, put it in the jar, then press **Done**."
+  },
+  {
+   "id": "t24",
+   "n": 24,
+   "title": "Split the bill",
+   "section": "Paying",
+   "who": "cashier",
+   "takeMe": "Till → bill → Split bill",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": true,
+   "words": "split bill separate pay each",
+   "body": "- **Split evenly**: choose how many people; each pays the same.\n- **Each pays own**: tap the items for each person until **Every item is assigned.**\nThen pay each bill. Tax, discount and service charge are divided on the bills.\nTip: wrong split? Undo it: **Split undone: back to one bill**."
+  },
+  {
+   "id": "t25",
+   "n": 25,
+   "title": "Give a discount",
+   "section": "Paying",
+   "who": "manager (or cashier with permission)",
+   "takeMe": "Till → bill → Discount",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "1. Open the bill. For one item: tap the item → **Discount**. For everything: **Discount whole bill**.\n2. Choose the amount or percent and the reason.\n3. A manager PIN may be asked.\nTip: \"Discounts are turned off in Settings\" = ask the owner."
+  },
+  {
+   "id": "t26",
+   "n": 26,
+   "title": "Print the bill for the customer",
+   "section": "Paying",
+   "who": "cashier, waiter",
+   "takeMe": "Till → bill",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "1. Open the bill and tap **Print bill** (or **Send and print bill** to send new items too)."
+  },
+  {
+   "id": "t27",
+   "n": 27,
+   "title": "Give an item free (comp)",
+   "section": "Free items, changes and voids",
+   "who": "manager",
+   "takeMe": "Orders → the ticket → 🎁 Free an item",
+   "href": "/orders",
+   "screens": [
+    "/orders"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "free comp staff meal owner gift complaint",
+   "body": "1. Open the ticket in **Orders** and tap **🎁 Free an item** (or on the till, tap the item → **Free**).\n2. Choose **Which item?** and the reason: **Staff meal**, **Owner (free)**, **Friends / owner**, **Event (included free)**, **Event person drinks**, **Customer complaint**, **Took too long**, **Other**.\n3. Manager PIN.\nFree = the item was made and given away, it still counts in stock. Void = it should never have been on the bill (topic 29)."
+  },
+  {
+   "id": "t28",
+   "n": 28,
+   "title": "Change an item (guest wants something else)",
+   "section": "Free items, changes and voids",
+   "who": "cashier with a manager PIN",
+   "takeMe": "Till → bill → tap the item",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "change item swap mixer wrong drink",
+   "body": "1. Tap the item on the bill → **Change**.\n2. Choose the new item. If it has choices (mixer, size), pick them.\n3. Manager PIN. The kitchen or bar gets a CHANGE ticket, and the report counts it as \"Changed order\"."
+  },
+  {
+   "id": "t29",
+   "n": 29,
+   "title": "Remove (void) an item that was sent by mistake",
+   "section": "Free items, changes and voids",
+   "who": "manager",
+   "takeMe": "Orders → the ticket → 🗑 Delete an item",
+   "href": "/orders",
+   "screens": [
+    "/orders"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "void delete remove item mistake twice",
+   "body": "1. Open the ticket in **Orders** → **🗑 Delete an item** (**Void an item**).\n2. **Which item?**, then the reason: **Rung in twice**, **Wrong item**, **Customer changed mind**, **Customer left**, **Other**.\n3. Manager PIN."
+  },
+  {
+   "id": "t30",
+   "n": 30,
+   "title": "Void a whole unpaid ticket",
+   "section": "Free items, changes and voids",
+   "who": "manager",
+   "takeMe": "Orders → the ticket",
+   "href": "/orders",
+   "screens": [
+    "/orders"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "void cancel ticket bill whole",
+   "body": "1. Open the ticket → **Void unpaid order** (**Void the whole ticket**).\n2. Write why and enter the manager PIN.\nTip: a $0 bill where everything is free can't be voided or passed on: close it with **Close with manager PIN** (Close shift, Step 1)."
+  },
+  {
+   "id": "t31",
+   "n": 31,
+   "title": "Refund a paid ticket",
+   "section": "Free items, changes and voids",
+   "who": "manager",
+   "takeMe": "Orders → the ticket → Refund",
+   "href": "/orders",
+   "screens": [
+    "/orders"
+   ],
+   "area": "staff",
+   "check": true,
+   "words": "",
+   "body": "1. Find the paid ticket in **Orders** and tap **Refund**.\n2. Choose the items or amount, how the money goes back, and why.\n3. Manager PIN. Cash refunds come out of the drawer and show on Close shift."
+  },
+  {
+   "id": "t32",
+   "n": 32,
+   "title": "Fix how a ticket was paid",
+   "section": "Free items, changes and voids",
+   "who": "cashier, manager",
+   "takeMe": "Orders → the ticket → Change payment",
+   "href": "/orders",
+   "screens": [
+    "/orders"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "wrong payment qr cash card fix change payment customer paid cash",
+   "body": "1. Open the paid ticket in **Orders** and tap **Change payment**.\n2. Choose **Guest really paid by** (cash, QR, card).\n3. Save. Cash goes into this shift's drawer count.\nOnly while the shift is open. After closing, only the owner can fix it in the Office."
+  },
+  {
+   "id": "t33",
+   "n": 33,
+   "title": "Find a ticket in Orders",
+   "section": "Orders screen and kitchen",
+   "who": "cashier, manager",
+   "takeMe": "Orders",
+   "href": "/orders",
+   "screens": [
+    "/orders"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "1. Go to **Orders**.\n2. Use the filters (**Waiting**, **Making**, **Served**, **Paid**, **Not paid**) or search by table, name or bill number.\n3. Tap the ticket to see **Items**, **Payment** and **History**.\nTip: **History** shows who did what and when (removed, free, payment changed)."
+  },
+  {
+   "id": "t34",
+   "n": 34,
+   "title": "Take payment from Orders",
+   "section": "Orders screen and kitchen",
+   "who": "cashier",
+   "takeMe": "Orders → the ticket",
+   "href": "/orders",
+   "screens": [
+    "/orders"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "1. Open an unpaid ticket → **Take payment**. It works the same as **Pay** on the till."
+  },
+  {
+   "id": "t35",
+   "n": 35,
+   "title": "The kitchen screen",
+   "section": "Orders screen and kitchen",
+   "who": "kitchen, bar",
+   "takeMe": "Kitchen screen",
+   "href": "/kds",
+   "screens": [
+    "/kds"
+   ],
+   "area": "staff",
+   "check": true,
+   "words": "",
+   "body": "1. New tickets appear on the left, oldest first.\n2. Tap a ticket when you start it, and again when it's ready.\n3. CHANGE and NOTE tickets show what changed. Read them before you cook.\nTip: the kitchen screen never locks, so the kitchen always sees open tickets."
+  },
+  {
+   "id": "t36",
+   "n": 36,
+   "title": "Put money in the drawer",
+   "section": "Money in and out of the drawer",
+   "who": "cashier, manager",
+   "takeMe": "Till → Actions → Money in or out of the drawer",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "put money in pay in loan thida ashik davidas partner owner change float",
+   "body": "1. On the till, tap **Actions** → **Money in or out of the drawer**.\n2. **What are you doing?** → **Put money in**.\n3. Amount and reason (for example \"change from the bank\", \"loan from Thida\"), then **Record movement**.\nTip: partner money (loans or money put in) is also recorded in **Office** → **Partners** → **Add partner money**."
+  },
+  {
+   "id": "t37",
+   "n": 37,
+   "title": "Pay something from the drawer",
+   "section": "Money in and out of the drawer",
+   "who": "cashier, manager",
+   "takeMe": "Cash → Close shift → Paid from the drawer, or Till → Actions",
+   "href": "/cash?go=close",
+   "screens": [
+    "/cash"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "pay out payout supplier market ice gas receipt expense",
+   "body": "1. **Add something paid from the drawer**.\n2. **1. Receipt photo** (take it, or **Scan with your phone** and take it there).\n3. **2. What for?** (supplier, market, ice, gas…).\n4. **3. How much?** → save.\nTip: staff wages and advances go through **Staff pay** (topic 39), so they're counted as paid to that person."
+  },
+  {
+   "id": "t38",
+   "n": 38,
+   "title": "Move cash to the safe",
+   "section": "Money in and out of the drawer",
+   "who": "manager",
+   "takeMe": "Till → Actions → Money in or out of the drawer",
+   "href": "/pos",
+   "screens": [
+    "/pos"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "safe drop safe",
+   "body": "1. **Actions** → **Money in or out of the drawer** → **Move cash to the safe**.\n2. Amount, then **Record movement**."
+  },
+  {
+   "id": "t39",
+   "n": 39,
+   "title": "Pay staff wages or an advance (Staff pay)",
+   "section": "Money in and out of the drawer",
+   "who": "manager with Staff pay switched on",
+   "takeMe": "Staff pay app (phone) or Payables → Staff pay",
+   "href": "/payables-app?tab=staff",
+   "screens": [
+    "/payables-app"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "salary wages advance pay staff ly thida",
+   "body": "1. Open **Staff pay**. Each person shows what's owed, oldest late first.\n2. Tap the person → **Wages owed** or **Advance**.\n3. Type the amount (part payments are fine) and where the money came from (drawer, bank…). Save.\nTip: the app won't let you pay more than is owed. There's no advance limit: Ly or Thida decide."
+  },
+  {
+   "id": "t40",
+   "n": 40,
+   "title": "Bank deposit (Deposit app)",
+   "section": "Money in and out of the drawer",
+   "who": "whoever takes the envelopes to the bank",
+   "takeMe": "Deposit app on the phone",
+   "href": "/deposit",
+   "screens": [
+    "/deposit"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "bank deposit envelope receipt",
+   "body": "1. Open **Deposit** from the phone's home screen and enter your PIN.\n2. Tick the envelopes you took.\n3. **Take photo** of the bank receipt and type the **Dollars on the receipt** and **Riel on the receipt**.\n4. **Save deposit**. You'll see **Saved. The owner will see it in Office.**\nTip: money not deposited? Say where it is now (**Brought back to the safe**, **Someone is keeping it**, **Something else**)."
+  },
+  {
+   "id": "t41",
+   "n": 41,
+   "title": "Sales check (yesterday in one look)",
+   "section": "Every morning",
+   "who": "owner",
+   "takeMe": "Office → Sales check → Day",
+   "href": "/office?view=day",
+   "screens": [
+    "/office"
+   ],
+   "area": "office",
+   "check": false,
+   "words": "sales check yesterday proven qr missing",
+   "body": "1. Open **Office** → **Sales check**. It opens on yesterday's business day (07:00 to 07:00).\n2. Each ticket has a status:\n   - **Proven** / **Proven + tip** / **Proven · paid together**: the money is confirmed.\n   - **No money arrived**: rung as QR but the bank never got it. Ask the cashier.\n   - **Rung as cash, paid by QR**: a mix-up; the money is there.\n   - **Bank not uploaded**: add the ACLEDA messages first (topic 44).\n   - **Shift was short** / **Shift was over**: the drawer didn't match.\n3. Tap **Needs review · tap to show only these** to see just the tickets to check.\nTip: **Week** shows seven days side by side: sales, cash, card, QR and short/over."
+  },
+  {
+   "id": "t42",
+   "n": 42,
+   "title": "Cashiers (each person's shifts)",
+   "section": "Every morning",
+   "who": "owner",
+   "takeMe": "Office → Cashiers",
+   "href": "/office?view=cashiers",
+   "screens": [
+    "/office"
+   ],
+   "area": "office",
+   "check": false,
+   "words": "",
+   "body": "1. Each cashier shows this month's shifts with flags: **Short**, **Over**, **Over 12 hours**, **QR missing**, **Shared drawer** (someone else paid out from it).\n2. Tap a shift to open it: **Float at start**, **Should be in the drawer**, **Counted**, **Difference**, payments, and everything **Removed**, **Free**, **Discount**, **Refund** or **Payment changed** on that shift.\nTip: one person per drawer. A long shift where someone else paid out from the same drawer is hard to explain. Close the shift at each hand-over."
+  },
+  {
+   "id": "t43",
+   "n": 43,
+   "title": "Bank reconciliation (this month)",
+   "section": "Bank and money",
+   "who": "owner",
+   "takeMe": "Office → Bank reconciliation → This month",
+   "href": "/office?view=bankrec",
+   "screens": [
+    "/office"
+   ],
+   "area": "office",
+   "check": true,
+   "words": "",
+   "body": "1. Shows what the till says came in (cash deposits, QR, card) against what the bank got, for the month.\n2. Anything that doesn't match is listed with what to do: **Bank money with no ticket**, **Card payouts not confirmed yet**, **Card days not paid out yet**.\n3. A bank line that isn't a sale (a partner's transfer, the card company, the landlord): tap **Explain** and say what it was."
+  },
+  {
+   "id": "t44",
+   "n": 44,
+   "title": "Add the ACLEDA bank messages (Bank check)",
+   "section": "Bank and money",
+   "who": "owner, Bobo",
+   "takeMe": "Office → Bank reconciliation → Add bank messages",
+   "href": "/office?view=bank",
+   "screens": [
+    "/office"
+   ],
+   "area": "office",
+   "check": false,
+   "words": "acleda telegram bank messages bank check upload",
+   "body": "1. In Telegram, export or copy the ACLEDA notifications for the days you want.\n2. **1. Add the bank messages**: paste them, or upload the export → **Add messages**.\n3. **2. Result** shows each payment: **Matched**, **Matched + tip**, **Paid together**, **Rung but no money**, **Bank only**, **Rung as other** (the bank got it but the ticket says cash, card or ABA).\nTip: **Large, no ticket** = money with no ticket: a tip, a part payment, or a sale not rung up. Pasting again is safe; the same message isn't counted twice."
+  },
+  {
+   "id": "t45",
+   "n": 45,
+   "title": "Deposits (cash taken to the bank)",
+   "section": "Bank and money",
+   "who": "owner",
+   "takeMe": "Office → Bank reconciliation → Deposits",
+   "href": "/office?view=deposits",
+   "screens": [
+    "/office"
+   ],
+   "area": "office",
+   "check": false,
+   "words": "",
+   "body": "1. Each deposit from the Deposit app (topic 40) shows the envelopes, the receipt photo and the amounts.\n2. Compare with the bank statement. **Matches the envelopes** = fine.\nTip: set up a phone for the Deposit app under **Deposit app** → **Add a phone**."
+  },
+  {
+   "id": "t46",
+   "n": 46,
+   "title": "Card payouts",
+   "section": "Bank and money",
+   "who": "owner",
+   "takeMe": "Office → Bank reconciliation → Card payouts",
+   "href": "/office?view=card",
+   "screens": [
+    "/office"
+   ],
+   "area": "office",
+   "check": false,
+   "words": "",
+   "body": "1. Card sales on the till are listed by day. The card agent pays them later, minus their fee.\n2. When the money arrives, confirm it here. **Card agent owes** = card sales not paid out yet.\nCard report from the bank: still to collect (see \"Things to ask and collect\")."
+  },
+  {
+   "id": "t47",
+   "n": 47,
+   "title": "Payables (bills and who we pay)",
+   "section": "Bank and money",
+   "who": "owner, managers with Payables",
+   "takeMe": "Payables",
+   "href": "/payables",
+   "screens": [
+    "/payables",
+    "/office"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "1. **Who we pay**: suppliers (**Vendors**), **Bills and services** (EDC, water, internet, rent), **Staff**, **Owners and partners**.\n2. For each: **How we pay them** (QR picture, or their bank account), **Due day of the month**, and **Same amount every month** or **Changes every month**.\n3. **Bills** shows **Still to pay**, **Late** and **Paid this month**.\nTip: regular costs (rent, internet) set as **Same amount every month** are the \"fixed costs\" in the shift report (topic 52)."
+  },
+  {
+   "id": "t48",
+   "n": 48,
+   "title": "Partners (loans and monthly payouts)",
+   "section": "Bank and money",
+   "who": "owner",
+   "takeMe": "Office → Partners",
+   "href": "/office?view=partners",
+   "screens": [
+    "/office"
+   ],
+   "area": "office",
+   "check": false,
+   "words": "partner loan payout split profit thida ashik davidas reserve",
+   "body": "1. **Add partner money**: a partner put money in or paid a bill from their own pocket. It's always a loan, paid back from profit before the split, oldest first.\n2. **Month by month**: each finished month shows **Profit**, **Loss covered**, **Loans back**, **Reserve** and **To split**.\n3. **To split** is shared Thida 46 / Ashik 44 / Davidas 10. No profit = nobody is paid and nobody is owed.\n4. **Ask partners for money**: when the bar needs cash, write how much and why.\nTip: Davidas's $16,300 for 10% is not a loan."
+  },
+  {
+   "id": "t49",
+   "n": 49,
+   "title": "Profit and loss",
+   "section": "Reports",
+   "who": "owner",
+   "takeMe": "Office → Reports → Profit and loss",
+   "href": "/office?view=pl",
+   "screens": [
+    "/office"
+   ],
+   "area": "office",
+   "check": true,
+   "words": "",
+   "body": "Sales, cost of food and drinks, running costs and other income and costs, for the month."
+  },
+  {
+   "id": "t50",
+   "n": 50,
+   "title": "Promotions and free items",
+   "section": "Reports",
+   "who": "owner",
+   "takeMe": "Office → Reports → Promotions and free items",
+   "href": "/office?view=promos",
+   "screens": [
+    "/office"
+   ],
+   "area": "office",
+   "check": false,
+   "words": "",
+   "body": "1. **Happy hour**: what the price given up was, sales during it, and anything rung **Outside the hours**.\n2. **Free items** and **Discounts on bills**: **By reason**, **By person**, **Approved by**.\n3. **Removed after ordering**: how soon after ordering, and by whom.\n4. **Events: result**: sales on event nights, **Talent fees**, **By event type** or **By performer or teacher**."
+  },
+  {
+   "id": "t51",
+   "n": 51,
+   "title": "Staff pay setup (salaries)",
+   "section": "Reports",
+   "who": "owner",
+   "takeMe": "Staff → the person → Salary",
+   "href": "/staff",
+   "screens": [
+    "/staff",
+    "/office"
+   ],
+   "area": "office",
+   "check": true,
+   "words": "",
+   "body": "1. Type each person's monthly salary and pay day. Only you enter salaries.\n2. Mark months already paid, so they don't show as owed.\n3. Switch on **Staff pay** for Ly and Thida (Staff access, topic 55) so they can pay wages from their phones."
+  },
+  {
+   "id": "t52",
+   "n": 52,
+   "title": "By shift (is the morning overstaffed?)",
+   "section": "Reports",
+   "who": "owner, managers with \"reports.shift\"",
+   "takeMe": "Office → Reports → By shift (or the Shift report page)",
+   "href": "/shift-report",
+   "screens": [
+    "/office",
+    "/shift-report"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "labour labor staff cost morning evening overstaffed shift report",
+   "body": "1. Choose **Last 7 days**, **Last 30 days**, **This month** or **Last month**.\n2. Each shift (**Morning**, **Evening**) shows **Sales**, **Food and drink**, **Labour**, **Events**, **Staff food**, **Fixed costs** and what's **Left**.\n3. **Labour %** turns red when it's over the limit (33%).\n4. **Sales by hour** shows quiet hours.\nSet up once: **Who usually works which shift** (Morning, Evening, Both) and the shift times (**Morning from** 08:00, **Morning to** 17:00, **Close at**). Managers see the totals but not salaries."
+  },
+  {
+   "id": "t53",
+   "n": 53,
+   "title": "Market price sheets",
+   "section": "Buying",
+   "who": "owner, manager",
+   "takeMe": "Vendors → the vendor → Price sheet",
+   "href": "/vendors",
+   "screens": [
+    "/vendors",
+    "/office"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "market price sheet wet market vendor riel photo",
+   "body": "1. Open the vendor → **Price sheet**. Choose their items, or **Whole categories (for a wet market that may sell anything)**.\n2. **Make and print the sheet**. The vendor writes today's price in riel in the boxes.\n3. Back at the bar: **Enter prices** → **Take or choose a photo of the filled sheet**. The till reads the numbers.\n4. Check each row. Rows that changed a lot are marked to check. New items on the blank rows: choose which ingredient it is.\n5. **Save**. Nothing is saved until you press Save.\nTip: the photo needs the Google AI key on Railway. Without it, type the numbers yourself."
+  },
+  {
+   "id": "t54",
+   "n": 54,
+   "title": "Events (schedule and talent)",
+   "section": "Events, staff and computers",
+   "who": "owner, event coordinator",
+   "takeMe": "Office → Events → Schedule",
+   "href": "/office?view=events",
+   "screens": [
+    "/office"
+   ],
+   "area": "office",
+   "check": false,
+   "words": "",
+   "body": "1. **+ Add your first event type** (or **+ New event type**): yoga, live music, quiz…\n2. **Add an event**: day, time, type, and the person from **Talent** (type their name; **+ Add person** if new). **Fee $** and **Free food and drinks**.\n3. **Copy last week** to repeat the same plan.\nNever write ID numbers, home addresses or bank details here."
+  },
+  {
+   "id": "t55",
+   "n": 55,
+   "title": "Staff access (phones and apps)",
+   "section": "Events, staff and computers",
+   "who": "owner",
+   "takeMe": "Office → Staff access",
+   "href": "/office?view=access",
+   "screens": [
+    "/office"
+   ],
+   "area": "office",
+   "check": false,
+   "words": "",
+   "body": "1. Choose the person and switch on their apps (Staff pay, Purchasing…).\n2. **Make setup code** → **Print codes** or **Copy link for Telegram**. They scan the QR with their phone camera.\n3. **Remove phone** if a phone is lost or the person leaves.\nTip: the person needs a till PIN first (Staff page). A setup code is private: never post it in a group."
+  },
+  {
+   "id": "t56",
+   "n": 56,
+   "title": "Computers (who can use the owner login)",
+   "section": "Events, staff and computers",
+   "who": "owner",
+   "takeMe": "Office → Computers",
+   "href": "/office?view=computers",
+   "screens": [
+    "/office"
+   ],
+   "area": "office",
+   "check": false,
+   "words": "",
+   "body": "1. With **Approval is on**, a new computer waits until you tap **Approve**.\n2. Remove a computer you don't use any more."
+  },
+  {
+   "id": "t58",
+   "n": 58,
+   "title": "Office says \"no access\"",
+   "section": "Events, staff and computers",
+   "who": "everyone",
+   "takeMe": null,
+   "href": null,
+   "screens": [
+    "/office"
+   ],
+   "area": "staff",
+   "check": false,
+   "words": "",
+   "body": "- Office is for the owner only (owner PIN). Managers see only the pages they're allowed (Payables, By shift).\n- Just after a release the server restarts. Wait one minute and tap **Try again**.\n- Still no access? Log out and log in again with the owner login."
+  }
+ ]
+}
