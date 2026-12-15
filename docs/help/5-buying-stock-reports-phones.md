@@ -124,9 +124,17 @@ Tip: "POS on phone is not turned on for you" = ask the owner to switch it on in 
 Who: event coordinator, owner · Take me there: Events app
 1. The owner adds the coordinator on **Staff** (role **Server**, own PIN), then **Office** → **Staff access** → switch on **Events** → **Make setup code**.
 2. On the iPad or phone: open the link or scan the QR, **Set up this phone**, type the code, then the PIN.
-3. Open **Events**: **Schedule** to plan the week, **Talent** for performers and teachers.
+3. Open **Events**: **Calendar** (Day, Week, Month) for Riverside and Bassac Lane, **Posters**, **Posts to make**, **Talent** for performers and teachers.
 4. **Lock** when you're done. Next time, only the PIN.
 Tip: the Events app opens only Events: no sales, bank, salaries or the rest of Office. Not on the staff schedule? Untick the person in **Staff schedule** → **Staff days & jobs ▾**.
+
+### 89. Pay the acts (Payroll → Talent and events)
+Who: owner and the people she allows · Take me there: Payroll app
+1. The owner switches on Payroll: talent and events for the person in **Office** → **Staff access** (same setup code as the other apps). On a computer: **Office** → **Events** → **Talent pay**.
+2. Open **Payroll** → **Talent and events**. **To pay: played** comes first, then **Coming up**.
+3. Tap **Pay**. The performer must give an invoice first: **Take photo or upload**, then tap it to check it.
+4. Choose **From the drawer** (the cashier types their PIN), **Bank (ABA / ACLEDA)** or **Other** → **Paid**. From the drawer it goes on the shift as a pay-out with the invoice photo, so it shows in today's spending at closing. Only Riverside acts are here: Bassac Lane is only planned in Events.
+Tip: no invoice, no pay. Not today? **Pay later** (with a date to pay by): it stays to pay in Payables, Payroll and Events. A drawer payment stays; Bank or Other can be undone with **Undo**.
 
 ### 84. Send a receipt photo from a phone
 Who: cashier, manager · Take me there: Cash → Close shift

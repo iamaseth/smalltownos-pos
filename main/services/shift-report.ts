@@ -60,10 +60,17 @@ function salesFor(db: Db, w: Window, billIds: number[]): ReportSales {
     SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS c FROM refunds
     WHERE ${w.sessionId != null ? '(cash_session_id = ? OR (cash_session_id IS NULL AND created_at >= ? AND created_at < ?))' : '(created_at >= ? AND created_at < ?)'}
   `).get(...(w.sessionId != null ? [w.sessionId, w.start, w.end] : [w.start, w.end])) as { n: number; c: number };
-  const voids = db.prepare(`
+  const itemVoids = db.prepare(`
     SELECT COUNT(*) AS n, COALESCE(SUM(total), 0) AS t FROM order_items
     WHERE status = 'voided' AND datetime(COALESCE(voided_at, updated_at)) >= datetime(?) AND datetime(COALESCE(voided_at, updated_at)) < datetime(?)
   `).get(w.start, w.end) as { n: number; t: number };
+  // "Void ticket" cancels the whole order (its items become cancelled, not voided): count those tickets too,
+  // the same ones the Voids list shows as "Entire order".
+  const ticketVoids = voidsFor(db, w).filter((row) => row.kind === 'order');
+  const voids = {
+    n: Number(itemVoids.n || 0) + ticketVoids.length,
+    t: Number(itemVoids.t || 0) + ticketVoids.reduce((sum, row) => sum + row.amountCents, 0) / 100,
+  };
   const itemComps = db.prepare(`
     SELECT COUNT(*) AS n, COALESCE(SUM(unit_price * quantity), 0) AS t FROM order_items
     WHERE comped_at IS NOT NULL AND datetime(comped_at) >= datetime(?) AND datetime(comped_at) < datetime(?)

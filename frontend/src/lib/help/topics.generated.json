@@ -649,7 +649,7 @@
     "cash.movements.manage"
    ],
    "words": "pay out payout supplier market ice gas receipt expense",
-   "body": "1. **Add something paid from the drawer**.\n2. **1. Receipt photo** (take it, or **Scan with your phone** and take it there).\n3. **2. What for?** (supplier, market, ice, gas…).\n4. **3. How much?** → save.\nTip: staff wages and advances go through **Staff pay** (topic 39), so they're counted as paid to that person."
+   "body": "1. **Add something paid from the drawer**.\n2. **1. Receipt photo** (take it, or **Scan with your phone** and take it there).\n3. **2. What for?** (supplier, market, ice, gas…).\n4. **3. How much?** → save.\nTip: staff wages and advances go through **Payroll** → **Staff** (topic 39), so they're counted as paid to that person."
   },
   {
    "id": "t38",
@@ -673,11 +673,11 @@
   {
    "id": "t39",
    "n": 39,
-   "title": "Pay staff wages or an advance (Staff pay)",
+   "title": "Pay staff wages or an advance (Payroll)",
    "section": "Money in and out of the drawer",
-   "who": "manager with Staff pay switched on",
-   "takeMe": "Staff pay app (phone) or Payables → Staff pay",
-   "href": "/payables-app?tab=staff",
+   "who": "manager with Payroll: staff switched on",
+   "takeMe": "Payroll app (phone)",
+   "href": "/payables-app?tab=payroll",
    "screens": [
     "/payables-app"
    ],
@@ -687,7 +687,7 @@
     "staff.pay"
    ],
    "words": "salary wages advance pay staff ly thida",
-   "body": "1. Open **Staff pay**. Each person shows what's owed, oldest late first.\n2. Tap the person → **Wages owed** or **Advance**.\n3. Type the amount (part payments are fine) and where the money came from (drawer, bank…). Save.\nTip: the app won't let you pay more than is owed. There's no advance limit: Ly or Thida decide."
+   "body": "1. Open **Payroll** → **Staff**. Each person shows what's owed, oldest late first.\n2. Tap the person → **Wages owed** or **Advance**.\n3. Type the amount (part payments are fine) and where the money came from (drawer, bank…). Save.\nTip: the app won't let you pay more than is owed. There's no advance limit: Ly or Thida decide."
   },
   {
    "id": "t40",
@@ -838,7 +838,7 @@
     "payables.manage"
    ],
    "words": "",
-   "body": "1. **Who we pay**: suppliers (**Vendors**), **Bills and services** (EDC, water, internet, rent), **Staff**, **Owners and partners**.\n2. For each: **How we pay them** (QR picture, or their bank account), **Due day of the month**, and **Same amount every month** or **Changes every month**.\n3. **Bills** shows **Still to pay**, **Late** and **Paid this month**.\nTip: regular costs (rent, internet) set as **Same amount every month** are the \"fixed costs\" in the shift report (topic 52)."
+   "body": "1. **Who we pay** is in sections: **Staff**, **Talent and events** (one line per act, tap it for its nights), **Vendors**, **Bills and services** (EDC, water, internet, rent), **Owners and partners**. Tap a heading to open or close it; sections with something to pay open by themselves.\n2. For each: **How we pay them** (QR picture, or their bank account), **Due day of the month**, and **Same amount every month** or **Changes every month**.\n3. **Bills** shows **Still to pay**, **Late** and **Paid this month**.\n4. **Import from a sheet**: choose the Who we pay sheet (Excel or CSV) or paste its rows. Suppliers become vendors, bills go to Who we pay, talent becomes acts in Events. Check the list, then press **Import**. Names already on the till are not changed.\nTip: regular costs (rent, internet) set as **Same amount every month** are the \"fixed costs\" in the shift report (topic 52)."
   },
   {
    "id": "t48",
@@ -895,7 +895,7 @@
     "office.manage"
    ],
    "words": "",
-   "body": "1. **Happy hour**: what the price given up was, sales during it, and anything rung **Outside the hours**.\n2. **Free items** and **Discounts on bills**: **By reason**, **By person**, **Approved by**.\n3. **Removed after ordering**: how soon after ordering, and by whom.\n4. **Events: result**: sales on event nights, **Talent fees**, **By event type** or **By performer or teacher**."
+   "body": "1. **Happy hour**: what the price given up was, sales during it, and anything rung **Outside the hours**.\n2. **Free items** and **Discounts on bills**: **By reason**, **By person**, **Approved by**.\n3. **Removed after ordering**: how soon after ordering, and by whom.\n4. **Events**: Riverside acts from the Events calendar: sales while each act was on, **Talent fees** and the result, then **By act**."
   },
   {
    "id": "t51",
@@ -903,19 +903,19 @@
    "title": "Staff pay setup (salaries)",
    "section": "Reports",
    "who": "owner",
-   "takeMe": "Staff → the person → Salary",
+   "takeMe": "Staff",
    "href": "/staff",
    "screens": [
     "/staff",
     "/office"
    ],
    "area": "office",
-   "check": true,
+   "check": false,
    "needs": [
     "office.manage"
    ],
    "words": "",
-   "body": "1. Type each person's monthly salary and pay day. Only you enter salaries.\n2. Mark months already paid, so they don't show as owed.\n3. Switch on **Staff pay** for Ly and Thida (Staff access, topic 55) so they can pay wages from their phones."
+   "body": "1. **Staff** tab: type each person's monthly salary in **Salary / month**. Only you see and enter salaries; managers never see them.\n2. **Pay** tab: pay day, phone, Telegram, payment QR and papers, and mark months already paid so they don't show as owed.\n3. Switch on Payroll: staff for the people who pay wages (Staff access, topic 55), so they can pay from their phones."
   },
   {
    "id": "t52",
@@ -961,11 +961,11 @@
   {
    "id": "t54",
    "n": 54,
-   "title": "Events (schedule and talent)",
+   "title": "Events calendar (Riverside and Bassac Lane)",
    "section": "Events, staff and computers",
    "who": "owner, event coordinator",
-   "takeMe": "Office → Events → Schedule",
-   "href": "/office?view=events",
+   "takeMe": "Office → Events → Calendar",
+   "href": "/office?view=acts",
    "screens": [
     "/office"
    ],
@@ -974,8 +974,8 @@
    "needs": [
     "office.manage"
    ],
-   "words": "",
-   "body": "1. **+ Add your first event type** (or **+ New event type**): yoga, live music, quiz…\n2. **Add an event**: day, time, type, and the person from **Talent** (type their name; **+ Add person** if new). **Fee $** and **Free food and drinks**.\n3. **Copy last week** to repeat the same plan.\nNever write ID numbers, home addresses or bank details here."
+   "words": "event act band dj singer drag show yoga tai chi class bassac lane riverside calendar day week month book time price invoice",
+   "body": "1. Pick the place at the top: **Riverside** or **Bassac Lane**, and **Day**, **Week** or **Month**. The acts are the same for both places.\n2. **+ New act** for a new band, DJ or class (yoga, tai chi…): the name and the usual price → **Add act**.\n3. **Week** or **Day**: drag the act onto a time. It starts there, 1 hour long. Drag its bottom edge to make it longer or shorter, 30 minutes at a time. Drag the act to move it. On an iPad: tap the act, then tap the time.\n4. **Month**: drag the act onto a day, then add the time in **Day** or **Week**.\n5. Tap the act: **Price $** for that night, **Upload poster**, the invoice (**Take photo or upload**) and posts.\n6. Yellow notes are only a warning: the act is booked twice that night, the times overlap, or there are less than 40 minutes between the two places.\nTip: a set after midnight (01:00 on Saturday) belongs to Saturday night. **Show 10:00 – 17:00** opens the middle of the day. Bassac Lane is only kept here: it is not in Riverside's money or reports."
   },
   {
    "id": "t55",
@@ -994,7 +994,7 @@
     "office.manage"
    ],
    "words": "",
-   "body": "1. Choose the person and switch on their apps (Staff pay, Purchasing…).\n2. **Make setup code** → **Print codes** or **Copy link for Telegram**. They scan the QR with their phone camera.\n3. **Remove phone** if a phone is lost or the person leaves.\nTip: the person needs a till PIN first (Staff page). A setup code is private: never post it in a group."
+   "body": "1. Choose the person and switch on their apps (Payroll, Purchasing…).\n2. **Make setup code** → **Print codes** or **Copy link for Telegram**. They scan the QR with their phone camera.\n3. **Remove phone** if a phone is lost or the person leaves.\nTip: the person needs a till PIN first (Staff page). A setup code is private: never post it in a group."
   },
   {
    "id": "t56",
@@ -1202,7 +1202,7 @@
     "staff.privileged.manage"
    ],
    "words": "add staff new staff employee pin worker cashier waiter",
-   "body": "1. Go to **Staff** → **Add Staff**.\n2. **Name**, **Role** (Cashier, Server, Chef, Manager) and a **PIN (4 digits)**. Managers and owners also need an **Email** and **Password**.\n3. **Save**. They can log in on the till with their PIN straight away.\n4. For their phone apps, see Office → Staff access (topic 55).\nTip: someone leaves: **Deactivate**, never delete, so their sales history stays."
+   "body": "1. Go to **Staff** → **+ Add staff**.\n2. **Name**, **Role** (Cashier, Server, Chef, Manager) and a **PIN (4 digits)**. Managers and owners also need an **Email** and **Password**.\n3. **Save**. They can log in on the till with their PIN straight away.\n4. Then on the same row: **Job**, **Shift**, **Hours each day** (tap a day: **All** → **Off** → **From** a time, for staff at school in the day) and **On schedule**. Each box saves when you leave it.\n5. For their phone apps, see Office → Staff access (topic 55).\nTip: someone leaves: **Deactivate**, never delete, so their sales history stays. A day off: the **Days off** tab → **+ Day off** (person, dates, reason). It shows as Off on the staff schedule."
   },
   {
    "id": "t68",
@@ -1221,7 +1221,7 @@
     "authorization.manage"
    ],
    "words": "permission allow deny access rights manager",
-   "body": "1. Go to **Staff** → **Role permissions**.\n2. **Role defaults** apply to everyone with that role. For one person only: **Select a staff member**, then **Allow** or **Deny** a permission (**Staff exception**).\n3. Changes apply to their next action. Every change is listed in **Permission change history**.\nExample: a manager who should not void items: deny \"orders · item · void\" for that person."
+   "body": "1. Go to **Staff** → **Permissions** → **Role permissions**.\n2. **Role defaults** apply to everyone with that role. For one person only: **Select a staff member**, then **Allow** or **Deny** a permission (**Staff exception**).\n3. Changes apply to their next action. Every change is listed in **Permission change history**.\nExample: a manager who should not void items: deny \"orders · item · void\" for that person."
   },
   {
    "id": "t69",
@@ -1240,7 +1240,7 @@
     "staff.operational.manage"
    ],
    "words": "schedule roster shift plan week",
-   "body": "1. Go to **Staff schedule**. Drag each person onto a day and shift (**Drop staff here**).\n2. **Copy last week ▾** to start from last week's plan.\n3. Times: **Shift times ▾** → **Save times**.\n4. When it's ready: **Publish week**, so staff see it.\nTip: someone who works but has no till login (security, cleaner): **+ Add person** (schedule only, no login).\nTip: someone with a login who shouldn't be on the schedule (shared logins, the event coordinator): **Staff days & jobs ▾** → untick them. They stay greyed out there, so you can tick them back on."
+   "body": "1. Go to **Staff schedule**. Drag each person onto a day and shift (**Drop staff here**).\n2. **Copy last week ▾** to start from last week's plan.\n3. Times: **Shift times ▾** → **Save times**.\n4. When it's ready: **Publish week**, so staff see it.\nTip: someone who works but has no till login (security, cleaner): **+ Add person** (schedule only, no login).\nTip: days off and \"From 17:00\" (Staff → **Days off** and **Hours each day**) show in each person's row. Putting someone on a shift then only warns.\nTip: someone with a login who shouldn't be on the schedule (shared logins, the event coordinator): **Staff days & jobs ▾** → untick them. They stay greyed out there, so you can tick them back on."
   },
   {
    "id": "t70",
@@ -1536,7 +1536,7 @@
     "events.manage"
    ],
    "words": "event coordinator events app ipad phone schedule talent mong",
-   "body": "1. The owner adds the coordinator on **Staff** (role **Server**, own PIN), then **Office** → **Staff access** → switch on **Events** → **Make setup code**.\n2. On the iPad or phone: open the link or scan the QR, **Set up this phone**, type the code, then the PIN.\n3. Open **Events**: **Schedule** to plan the week, **Talent** for performers and teachers.\n4. **Lock** when you're done. Next time, only the PIN.\nTip: the Events app opens only Events: no sales, bank, salaries or the rest of Office. Not on the staff schedule? Untick the person in **Staff schedule** → **Staff days & jobs ▾**."
+   "body": "1. The owner adds the coordinator on **Staff** (role **Server**, own PIN), then **Office** → **Staff access** → switch on **Events** → **Make setup code**.\n2. On the iPad or phone: open the link or scan the QR, **Set up this phone**, type the code, then the PIN.\n3. Open **Events**: **Calendar** (Day, Week, Month) for Riverside and Bassac Lane, **Posters**, **Posts to make**, **Talent** for performers and teachers.\n4. **Lock** when you're done. Next time, only the PIN.\nTip: the Events app opens only Events: no sales, bank, salaries or the rest of Office. Not on the staff schedule? Untick the person in **Staff schedule** → **Staff days & jobs ▾**."
   },
   {
    "id": "t86",
@@ -1556,6 +1556,44 @@
    ],
    "words": "best seller top seller most sold popular slow seller count items profit",
    "body": "1. Tap **Top sellers** in the menu (or **Reports** → **Top sellers**).\n2. Choose the period (**Today**, **Last 7 days**, **Last 30 days**, **This month** or **Pick dates**) and **All food**, **All drinks** or one menu group.\n3. Sort by **Most sold**, **Most money** or **Most profit**. **Show all** for every item.\n4. **Print** or **Excel** to keep it. **Slow sellers** lists menu items sold 0–2 times.\nTip: happy hour counts with the normal item; untick **Count happy hour with the normal item** to see it apart. Profit shows only where the item has a recipe cost (\"no cost yet\" otherwise; \"check recipe\" when the cost looks wrong)."
+  },
+  {
+   "id": "t87",
+   "n": 87,
+   "title": "Event posters and posts",
+   "section": "Events, staff and computers",
+   "who": "owner, event coordinator",
+   "takeMe": "Office → Events → Posters",
+   "href": "/office?view=posters",
+   "screens": [
+    "/office"
+   ],
+   "area": "office",
+   "check": false,
+   "needs": [
+    "office.manage"
+   ],
+   "words": "poster photo advertising social facebook instagram tiktok telegram postiz post marketing",
+   "body": "1. **Posters** shows every poster of the month. Tap one to see it full size → **Looks right** or **Change photo**.\n2. Inside an act: **When** (for example 3 days before) and **At** (the time), tick **All** or each place to post → **+ Add post**. One post for each time.\n3. **Posts to make**: until Postiz is connected, **Copy text**, post it with the poster, then **Posted**.\nTip: change the act's time and its posts move with it."
+  },
+  {
+   "id": "t89",
+   "n": 89,
+   "title": "Pay the acts (Payroll → Talent and events)",
+   "section": "Phones and apps",
+   "who": "owner and the people she allows",
+   "takeMe": "Payroll app",
+   "href": "/payables-app?tab=payroll",
+   "screens": [
+    "/payables-app"
+   ],
+   "area": "staff",
+   "check": false,
+   "needs": [
+    "events.pay"
+   ],
+   "words": "pay band dj act talent performer invoice fee paid drawer bank",
+   "body": "1. The owner switches on Payroll: talent and events for the person in **Office** → **Staff access** (same setup code as the other apps). On a computer: **Office** → **Events** → **Talent pay**.\n2. Open **Payroll** → **Talent and events**. **To pay: played** comes first, then **Coming up**.\n3. Tap **Pay**. The performer must give an invoice first: **Take photo or upload**, then tap it to check it.\n4. Choose **From the drawer** (the cashier types their PIN), **Bank (ABA / ACLEDA)** or **Other** → **Paid**. From the drawer it goes on the shift as a pay-out with the invoice photo, so it shows in today's spending at closing. Only Riverside acts are here: Bassac Lane is only planned in Events.\nTip: no invoice, no pay. Not today? **Pay later** (with a date to pay by): it stays to pay in Payables, Payroll and Events. A drawer payment stays; Bank or Other can be undone with **Undo**."
   }
  ]
 }

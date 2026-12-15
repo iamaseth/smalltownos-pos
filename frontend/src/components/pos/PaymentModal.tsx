@@ -1,14 +1,16 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { X, Wallet, Sparkles, User, Percent, Send, Check, Gift } from 'lucide-react';
+import { X, Wallet, Sparkles, User, Percent, Send, Check, Gift, Ban } from 'lucide-react';
 import { toneStyle } from '@/lib/action-tones';
 import { Button } from '@/components/ui/button';
 import CouponPicker from '@/components/pos/CouponPicker';
 import FreeBillPanel from '@/components/pos/FreeBillPanel';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
-import type { Bill } from '@/lib/types';
+import type { Bill, Order } from '@/lib/types';
+import { VoidCompDialog } from '@/components/orders/VoidCompDialog';
+import VoidTicketDialog from '@/components/pos/VoidTicketDialog';
 import TaxBreakdown from '@/components/pos/TaxBreakdown';
 import { resolveTaxComponents } from '@/lib/printer/tax-components';
 import { useCartStore } from '@/store/cart';
@@ -39,6 +41,8 @@ interface Props {
   onClose: () => void;
   onPaid: () => void;
   onBillUpdate?: (bill: Bill) => void;
+  /** BackStreet: the whole ticket was voided from the Pay screen (the screen closes itself). */
+  onVoided?: (order: Order) => void;
 }
 
 interface Payment {
@@ -62,7 +66,7 @@ const BUILT_IN_PAYMENT_KEYS = {
 
 const ABA_SETUP_TENDER = -1;
 
-export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Props) {
+export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate, onVoided }: Props) {
   const remaining = Number(bill.balance);
   const cartCustomerId = useCartStore((s) => s.customerId);
   const cartCustomer = useCartStore((s) => s.customer);
@@ -103,6 +107,36 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
     idempotencyKeyRef.current = null;
   }, [bill.id]);
   const [justPaid, setJustPaid] = useState(false);
+  // BackStreet: Void item / Void ticket right on the Pay screen (same windows, PIN and reasons as the bill screen).
+  const [voidOrder, setVoidOrder] = useState<Order | null>(null);
+  const [voidMode, setVoidMode] = useState<'choose' | 'item' | 'ticket' | null>(null);
+  const canVoidHere = !justPaid && Number(bill.paid_amount) <= 0 && !bill.split_group_id;
+  const openVoid = async (mode: 'item' | 'ticket') => {
+    try {
+      const { data } = await api.get(`/orders/${bill.order_id}`);
+      setVoidOrder(data.order as Order);
+      setVoidMode(mode);
+    } catch {
+      toast.error('Could not open the ticket');
+    }
+  };
+  const afterItemVoid = async () => {
+    setVoidMode(null);
+    setVoidOrder(null);
+    try {
+      const { data: orderData } = await api.get(`/orders/${bill.order_id}`);
+      const order = orderData.order as Order;
+      if (!order || order.status === 'cancelled') {
+        onVoided?.(order ?? ({ id: bill.order_id } as Order));
+        onClose();
+        return;
+      }
+      const { data } = await api.get(`/bills/${bill.id}`);
+      if (data?.bill) onBillUpdate?.(data.bill as Bill);
+    } catch {
+      toast.error('Item removed, but the total did not refresh. Close and open Pay again.');
+    }
+  };
   const [paidTip, setPaidTip] = useState<{ tip: number; paid: number; bill: number } | null>(null);
   const [extraPanel, setExtraPanel] = useState<'details' | null>(null);
   // BackStreet: Free (whole bill) panel, opened from the Discount | Free pair.
@@ -898,7 +932,7 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
               const canDiscountHere = !bill.split_group_id && discountMode !== 'none' && !String(bill.discount_reason || '').startsWith('Coupon ');
               const canFreeHere = !bill.split_group_id && !(Number(bill.paid_amount) > 0) && !(Number(bill.discount_amount) > 0);
               const hasAppliedCoupon = String(bill.discount_reason || '').startsWith('Coupon ');
-              if (!canDiscountHere && !canFreeHere && !hasAppliedCoupon) return null;
+              if (!canDiscountHere && !canFreeHere && !hasAppliedCoupon && !canVoidHere) return null;
               return (
                 <div className="flex gap-2">
                   {!bill.split_group_id && (
@@ -917,6 +951,12 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
                       <Gift size={16} /> Free
                     </button>
                   ) : <span />}
+                  {canVoidHere && (
+                    <button type="button" data-testid="pay-void" onClick={() => { setShowDiscount(false); setShowFree(false); setVoidMode('choose'); }}
+                      className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl border-2 border-red-500 bg-red-950 px-3 text-base font-bold text-red-200 hover:brightness-125">
+                      <Ban size={16} /> Void
+                    </button>
+                  )}
                 </div>
               );
             })()}
@@ -1143,6 +1183,35 @@ export default function PaymentModal({ bill, onClose, onPaid, onBillUpdate }: Pr
         </div>
       </div>
       {ConfirmDialog}
+      {voidMode === 'choose' && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4" onClick={() => setVoidMode(null)}>
+          <div className="w-full max-w-sm rounded-2xl border-2 border-neutral-700 bg-neutral-950 p-5 text-white" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-xl font-bold">Void what?</h3>
+              <button type="button" onClick={() => setVoidMode(null)} aria-label={t('close')} className="touch-target rounded-lg border-2 border-neutral-600 p-1.5"><X size={18} /></button>
+            </div>
+            <div className="grid gap-3">
+              <button type="button" onClick={() => void openVoid('item')} className="min-h-16 rounded-xl border-2 border-red-500 bg-neutral-900 px-4 text-start hover:bg-red-950">
+                <span className="block text-lg font-bold text-red-200">One item</span>
+                <span className="block text-sm text-neutral-400">Take one thing off this bill</span>
+              </button>
+              <button type="button" onClick={() => void openVoid('ticket')} className="min-h-16 rounded-xl border-2 border-red-500 bg-red-950 px-4 text-start hover:bg-red-900">
+                <span className="block text-lg font-bold text-red-200">Whole ticket</span>
+                <span className="block text-sm text-neutral-400">Everything comes off · manager PIN</span>
+              </button>
+            </div>
+            <p className="mt-3 text-sm text-neutral-400">Both ask for a reason.</p>
+          </div>
+        </div>
+      )}
+      {voidOrder && voidMode === 'item' && (
+        <VoidCompDialog order={voidOrder} action="void" onClose={() => { setVoidMode(null); setVoidOrder(null); }} onDone={() => { void afterItemVoid(); }} />
+      )}
+      {voidOrder && voidMode === 'ticket' && (
+        <VoidTicketDialog order={voidOrder} label={voidOrder.table?.name ? `Table ${voidOrder.table.name}` : (voidOrder.tab_name || bill.bill_number)}
+          onClose={() => { setVoidMode(null); setVoidOrder(null); }}
+          onDone={() => { const o = voidOrder; setVoidMode(null); setVoidOrder(null); onVoided?.(o); onClose(); }} />
+      )}
     </div>
   );
 }

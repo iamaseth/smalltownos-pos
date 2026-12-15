@@ -111,7 +111,6 @@ export function PromotionsView() {
   const [discView, setDisc] = useState<'each' | 'weekday' | 'hour' | 'person' | 'reason'>('each');
   const [freeView, setFree] = useState<'each' | 'reason' | 'person' | 'weekday' | 'daynight' | 'item'>('each');
   const [remView, setRem] = useState<'each' | 'reason' | 'person' | 'after' | 'weekday'>('each');
-  const [evView, setEv] = useState<'type' | 'talent'>('type');
 
   useEffect(() => {
     let live = true;
@@ -217,14 +216,13 @@ export function PromotionsView() {
         {remView === 'weekday' && <GroupTable rows={data.removed.byWeekday} first="Day" />}
       </Section>
 
-      <Section id="promo-events" title="Events" sub="Sales while each event was on (plus an hour after), against the average of the 4 same weekdays before at the same hours, minus talent fees and event free items.">
-        {!data.events.available || data.events.rows.length === 0 ? <p className="text-sm text-neutral-600">No events in this period. Events put on Office → Events show here.</p> : (
+      <Section id="promo-events" title="Events" sub="Riverside acts from the Events calendar: sales while each act was on (plus an hour after, past midnight too), against the average of the 4 same weekdays before with no act, minus the act\u2019s fee and event free items.">
+        {!data.events.available || data.events.rows.length === 0 ? <p className="text-sm text-neutral-600">No acts in this period. Riverside acts on the Events calendar show here.</p> : (
           <>
-            <Rows rows={data.events.rows} limit={30} head={['Event', 'When', 'Bills', 'Sales during it', 'Normal for that time', 'Talent fees', 'Free items', 'Result']}
-              cells={(e) => [`${e.status === 'cancelled' ? `${e.type} (cancelled)` : e.type}${e.talent?.length ? ` · ${e.talent.join(', ')}` : ''}`, `${dayName(e.date)} ${e.start}–${e.end}`, e.bills, usd(e.sales), e.normalWeeks ? usd(e.normal) : 'no earlier weeks', usd(e.fees), usd(e.freeItems), usd(e.result)]} />
-            <Chips value={evView} onChange={setEv} options={[['type', 'By event type'], ['talent', 'By performer or teacher']]} />
-            {evView === 'type' && <GroupTable rows={data.events.byType} first="Event type" count="Events" />}
-            {evView === 'talent' && <GroupTable rows={data.events.byTalent ?? []} first="Performer or teacher" count="Events" />}
+            <Rows rows={data.events.rows} limit={30} head={['Act', 'When', 'Bills', 'Sales during it', 'Normal for that time', 'Talent fees', 'Free items', 'Result']}
+              cells={(e) => [e.type, `${dayName(e.date)} ${e.start}–${e.end}`, e.bills, usd(e.sales), e.normalWeeks ? usd(e.normal) : 'no earlier weeks', usd(e.fees), usd(e.freeItems), usd(e.result)]} />
+            <h3 className="mt-3 text-sm font-bold">By act</h3>
+            <GroupTable rows={data.events.byTalent ?? data.events.byType} first="Act" count="Nights" />
           </>
         )}
       </Section>

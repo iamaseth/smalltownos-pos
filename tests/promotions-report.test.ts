@@ -111,5 +111,19 @@ let threw = false; try { promotionsReport({ from: '2026-12-03', to: '2026-12-01'
 assert(threw, 'end before start is refused');
 assert(cleanText('call 012 345 678 please') === 'call  please' || cleanText('call 012 345 678 please') === 'call please', 'phone numbers are hidden too');
 
+// A late set at Riverside, 23:40–02:40 on Fri 11 Dec (Phnom Penh = UTC+7): a bill at 01:30 Saturday morning
+// (18:30 UTC on the 11th) belongs to it; a Bassac Lane act never shows.
+{
+  const acts = require('../main/services/event-acts');
+  const dj = acts.addAct({ name: 'Late DJ', usualFeeCents: 9000 }).id;
+  acts.saveBooking({ venue: 'riverside', talentId: dj, date: '2026-12-11', start: '23:40', end: '02:40' }, 'u-bobo');
+  acts.saveBooking({ venue: 'bassac', talentId: dj, date: '2026-12-11', start: '20:00' }, 'u-bobo');
+  order('2026-12-11 18:30:00', [['p-angkor', 'Angkor Draft', 10, 1.5]]);
+  const ev = promotionsReport({ from: '2026-12-11', to: '2026-12-11' }).events;
+  assert(ev.available && ev.rows.length === 1, 'only the Riverside act');
+  assert(ev.rows[0].sales === 15 && ev.rows[0].end === '03:40' && ev.rows[0].fees === 90, `sales after midnight count for the late set (got $${ev.rows[0].sales}, ends ${ev.rows[0].end})`);
+  assert(ev.byTalent.length === 1 && ev.byTalent[0].name === 'Late DJ', 'by act');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

@@ -18,9 +18,10 @@ function activeOrderForTable(db: ReturnType<typeof getDatabase>, tableId: string
     ORDER BY created_at DESC LIMIT 1
   `).get(...params) as any);
   if (order) {
-    const split = db.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN payment_status = 'paid' THEN 1 ELSE 0 END), 0) AS paid
-      FROM bills WHERE order_id = ? AND split_group_id IS NOT NULL`).get(order.id) as { total: number; paid: number };
-    if (split.total > 0) Object.assign(order, { split_bills_total: split.total, split_bills_paid: split.paid });
+    const split = db.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN payment_status = 'paid' THEN 1 ELSE 0 END), 0) AS paid,
+      COALESCE(SUM(MIN(COALESCE(paid_amount, 0), total)), 0) AS paid_amount
+      FROM bills WHERE order_id = ? AND split_group_id IS NOT NULL`).get(order.id) as { total: number; paid: number; paid_amount: number };
+    if (split.total > 0) Object.assign(order, { split_bills_total: split.total, split_bills_paid: split.paid, split_bills_paid_amount: Math.round(Number(split.paid_amount) * 100) / 100 });
   }
   if (!order?.customer_id) return order;
 
