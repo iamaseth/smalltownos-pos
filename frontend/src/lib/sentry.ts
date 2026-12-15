@@ -99,9 +99,19 @@ export function reportHandledError(error: unknown, area: string, details: Record
  * 10 minutes per message on this till, so a stuck screen does not flood the quota.
  * Wrong-PIN messages are normal and are not reported.
  */
+/**
+ * Reminders to fill something in ("Choose a reason", "Jameson needs a choice (Mixer)…").
+ * Staff still see them; they are not failures, so they stay out of Sentry.
+ */
+export function isInputReminder(message: string): boolean {
+  const text = message.trim();
+  return /^(please\s+)?(choose|pick|select)\b/i.test(text) || /\bneeds a choice\s*\(/i.test(text);
+}
+
 export function reportErrorToast(message: unknown): void {
   if (!sentry || typeof message !== 'string' || !message.trim()) return;
   if (/\bPIN\b/i.test(message)) return;
+  if (isInputReminder(message)) return;
   const key = message.trim().slice(0, 200);
   const at = Date.now();
   if (at - (lastToastReport.get(key) ?? 0) < TOAST_REPORT_EVERY_MS) return;
