@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { requirePermission } from '../services/authorization';
+import { requireAnyPermission } from '../services/authorization';
 import {
   EventsError, addSuggestedTypes, cancelEvent, copyLastWeek, deleteEvent, moveEvent, restoreEvent,
   saveEvent, saveTalent, saveType, talentHistory, weekPage,
@@ -22,7 +22,8 @@ const me = (req: Request) => String((req as unknown as { user?: { userId?: strin
 const body = (req: Request) => (req.body ?? {}) as Record<string, unknown>;
 
 const router = Router();
-router.use(requirePermission('office.manage'));
+// The owner (Office) or the event coordinator (events · manage, from the Events phone app or the till).
+router.use(requireAnyPermission('office.manage', 'events.manage'));
 
 router.get('/week', (req, res) => { try { res.json(weekPage(req.query.start)); } catch (e) { fail(res, e); } });
 router.get('/talent/:id/history', (req, res) => { try { res.json(talentHistory(req.params.id)); } catch (e) { fail(res, e); } });

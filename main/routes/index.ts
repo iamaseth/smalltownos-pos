@@ -41,6 +41,8 @@ import { paymentChangeRoutes } from './payment-change';
 import { staffPayRoutes } from './staff-pay';
 import { shiftProfitRoutes } from './shift-profit';
 import { priceSheetRoutes } from './price-sheets';
+import { helpRoutes } from './help';
+import { topSellersRoutes } from './top-sellers';
 import { appsRoutes } from './apps';
 import { depositRoutes } from './deposits';
 import { depositAppRoutes } from './deposit-app';
@@ -137,6 +139,7 @@ export function registerRoutes(app: Express): void {
   app.use('/api/staff-pay', staffPayRoutes);
   app.use('/api/shift-profit', shiftProfitRoutes);
   app.use('/api/price-sheets', priceSheetRoutes);
+  app.use('/api/help', helpRoutes);
   app.use('/api/apps', appsRoutes);
   app.use('/api/deposits', depositRoutes);
   app.use('/api/deposit-app', depositAppRoutes);
@@ -155,6 +158,7 @@ export function registerRoutes(app: Express): void {
   app.use('/api/coupons', couponRoutes);
   app.use('/api/settings', settingsRoutes);
   app.use('/api/payment-methods', paymentMethodRoutes);
+  app.use('/api/reports/top-sellers', topSellersRoutes);
   app.use('/api/reports', reportRoutes);
   app.use('/api/kds', kdsRoutes);
   app.use('/api/kds-info', kdsInfoRoutes);

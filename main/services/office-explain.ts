@@ -61,7 +61,11 @@ interface Row {
   created_by_name: string | null; created_at: string;
 }
 
+/** Set only by "Yes, same guest" (office-day confirmSameGuest), never offered as a chip. */
+const OTHER_LABELS: Record<string, string> = { same_guest: 'Same guest: paid by QR' };
+
 function labelFor(reason: string): string {
+  if (OTHER_LABELS[reason]) return OTHER_LABELS[reason];
   for (const list of Object.values(REASONS)) {
     const hit = list.find((r) => r.code === reason);
     if (hit) return hit.label;

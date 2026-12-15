@@ -8,6 +8,7 @@ import { StaffAccessView } from '@/components/office/StaffAccess';
 import { EventsView } from '@/components/office/Events';
 import { PromotionsView } from '@/components/office/Promotions';
 import { ShiftProfitView } from '@/components/office/ShiftProfit';
+import { HelpUsageView } from '@/components/office/HelpUsage';
 import { PersonShifts, type CashierShift } from '@/components/office/CashierShifts';
 import { shrinkPhoto } from '@/lib/receipt-photo';
 import { SalariesCard } from '@/components/staff/StaffPay';
@@ -25,7 +26,9 @@ type ShiftCash = 'balanced' | 'short' | 'over' | 'open' | 'not_counted';
 type ProblemKind = 'no_money' | 'rung_wrong' | 'shift' | 'bank';
 interface Explanation { id: number; reason: string; reasonLabel: string; note: string | null; by: string; at: string; alsoKeys: string[]; auto?: boolean }
 /** What every line that can need checking carries. */
-interface Checkable { key: string; problem?: ProblemKind; explanation?: Explanation; links?: string[] }
+/** "Maybe the same guest": the other line (bank payment or ticket), minutes from the ticket, extra the bank got. */
+interface Maybe { key: string; time: string; amount: number; currency: string; minutes: number; extraUsd: number; table?: string; cashier?: string }
+interface Checkable { key: string; problem?: ProblemKind; explanation?: Explanation; links?: string[]; maybe?: Maybe[] }
 interface Ticket extends Checkable {
   paidOut?: string;
   billId: number; lineIndex: number; time: string; order: string; table: string; takenBy: string;
@@ -123,6 +126,21 @@ const COPY = {
   noteOptional: 'Note (optional)',
   noteNeeded: 'Write a short note',
   alsoCloses: (what: string) => `Also closes: ${what}`,
+  maybe: {
+    titleTicket: 'Maybe this one?',
+    titleBank: 'Maybe this ticket?',
+    bank: 'Bank',
+    ticket: 'Ticket',
+    at: 'at',
+    sameTime: 'same time',
+    earlier: (n: number) => `${n} min earlier`,
+    later: (n: number) => `${n} min later`,
+    more: (amt: string) => `${amt} more (tip)`,
+    same: 'same amount',
+    yes: 'Yes, same guest',
+    no: 'No, explain it another way',
+    hint: 'Bank money with no ticket during this shift (or an hour around it), the same amount up to $3 more. Nothing is paired until you tap Yes.',
+  },
   alsoClosed: (what: string) => `· also closed ${what}`,
   linkShift: (who: string, diff: number) => `${who.charAt(0).toUpperCase()}${who.slice(1)}'s shift ${diff < 0 ? 'short' : 'over'} ${usd(Math.abs(diff))}`,
   linkTicket: (time: string, table: string, amount: string) => `${table} ${amount} at ${time}`,
@@ -134,7 +152,7 @@ const COPY = {
   viewMoney: 'Money out',
   viewBank: 'Bank',
   viewBooks: 'Books',
-  pages: { bankrec: 'Bank reconciliation', sales: 'Sales check', payables: 'Payables', cashiers: 'Cashiers', receivables: 'Receivables', partners: 'Partners', reports: 'Reports', tax: 'Tax', accounting: 'Accounting', computers: 'Computers', events: 'Events', access: 'Staff access' } as Record<string, string>,
+  pages: { bankrec: 'Bank reconciliation', sales: 'Sales check', payables: 'Payables', cashiers: 'Cashiers', receivables: 'Receivables', partners: 'Partners', reports: 'Reports', tax: 'Tax', accounting: 'Accounting', computers: 'Computers', events: 'Events', access: 'Staff access', help: 'Help use' } as Record<string, string>,
   pc: {
     title: 'Computers that can use the owner login',
     intro: 'With approval on, a new computer that signs in with the owner email and password has to wait until you approve it here. Staff PIN logins, phones, the kitchen screen and the deposit app are not affected.',
@@ -568,6 +586,7 @@ function ExplainRow({ item, day, onDay }: { item: Checkable; day: Day; onDay: (d
   const [withLinks, setWithLinks] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [noMaybe, setNoMaybe] = useState(false);
   const e = item.explanation;
 
   const send = (path: string, body: Record<string, unknown>) => {
@@ -604,6 +623,38 @@ function ExplainRow({ item, day, onDay }: { item: Checkable; day: Day; onDay: (d
     );
   }
   if (!item.problem) return null;
+  const maybe = !noMaybe && !open ? (item.maybe ?? []) : [];
+  if (maybe.length > 0) {
+    const isTicket = item.key.startsWith('t:');
+    const money = (m: Maybe) => (m.currency === 'KHR' ? `${Math.round(m.amount).toLocaleString('en-US')} ៛` : usd(m.amount));
+    const gap = (m: Maybe) => {
+      const n = isTicket ? m.minutes : -m.minutes;
+      return n === 0 ? COPY.maybe.sameTime : n < 0 ? COPY.maybe.earlier(-n) : COPY.maybe.later(n);
+    };
+    return (
+      <li className="bg-red-50/70 px-3 pb-2 pl-[4.25rem]">
+        <div className="rounded-lg border border-neutral-300 bg-white px-3 py-2">
+          <p className="mb-1 text-sm font-bold">{isTicket ? COPY.maybe.titleTicket : COPY.maybe.titleBank}</p>
+          {maybe.map((m) => (
+            <div key={m.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1 text-sm">
+              <span>
+                {isTicket ? <>{COPY.maybe.bank} <b>{money(m)}</b> {COPY.maybe.at} <b>{m.time}</b></> : <>{COPY.maybe.ticket} <b>{m.table}</b> <b>{money(m)}</b> {COPY.maybe.at} <b>{m.time}</b>{m.cashier ? ` · ${m.cashier}` : ''}</>}
+                {' · '}{gap(m)}{m.extraUsd > 0.004 ? ` · ${COPY.maybe.more(usd(m.extraUsd))}` : ` · ${COPY.maybe.same}`}
+              </span>
+              <button type="button" disabled={busy}
+                onClick={() => send('/office/explain/same-guest', { date: day.date, ticketKey: isTicket ? item.key : m.key, bankKey: isTicket ? m.key : item.key })}
+                className="h-8 rounded-lg bg-emerald-700 px-3 text-sm font-semibold text-white disabled:opacity-40">{COPY.maybe.yes}</button>
+            </div>
+          ))}
+          <div className="mt-1 flex flex-wrap items-center gap-3">
+            <button type="button" onClick={() => setNoMaybe(true)} className="h-8 rounded-lg border border-neutral-300 px-3 text-sm font-semibold hover:bg-neutral-50">{COPY.maybe.no}</button>
+            <span className="text-xs text-neutral-500">{COPY.maybe.hint}</span>
+          </div>
+          {err && <p className="mt-1 text-sm text-red-700">{err}</p>}
+        </div>
+      </li>
+    );
+  }
   if (!open) {
     return (
       <li className="flex bg-red-50/70 px-3 pb-1.5 pl-[4.25rem]">
@@ -2094,11 +2145,11 @@ function PhonesView() {
   );
 }
 
-type OfficePageKey = 'bankrec' | 'sales' | 'cashiers' | 'payables' | 'receivables' | 'partners' | 'reports' | 'tax' | 'accounting' | 'computers' | 'events' | 'access';
-type View = 'access' | 'events' | 'talent' | 'promos' | 'shifts' | 'partners' | 'sales' | 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec' | 'phones' | 'accounts' | 'computers' | 'cashiers';
-const PAGES: OfficePageKey[] = ['sales', 'cashiers', 'bankrec', 'payables', 'receivables', 'partners', 'reports', 'tax', 'accounting', 'computers', 'events', 'access'];
-const PAGE_OF: Record<View, OfficePageKey> = { access: 'access', events: 'events', talent: 'events', promos: 'reports', shifts: 'reports', partners: 'partners', sales: 'reports', cashiers: 'cashiers', computers: 'computers', accounts: 'bankrec', phones: 'bankrec', bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
-const FIRST_VIEW: Record<OfficePageKey, View> = { access: 'access', events: 'events', partners: 'partners', bankrec: 'bankrec', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'sales', tax: 'tax', accounting: 'books', computers: 'computers', cashiers: 'cashiers' };
+type OfficePageKey = 'bankrec' | 'sales' | 'cashiers' | 'payables' | 'receivables' | 'partners' | 'reports' | 'tax' | 'accounting' | 'computers' | 'events' | 'access' | 'help';
+type View = 'help' | 'access' | 'events' | 'talent' | 'promos' | 'shifts' | 'partners' | 'sales' | 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec' | 'phones' | 'accounts' | 'computers' | 'cashiers';
+const PAGES: OfficePageKey[] = ['sales', 'cashiers', 'bankrec', 'payables', 'receivables', 'partners', 'reports', 'tax', 'accounting', 'computers', 'events', 'access', 'help'];
+const PAGE_OF: Record<View, OfficePageKey> = { help: 'help', access: 'access', events: 'events', talent: 'events', promos: 'reports', shifts: 'reports', partners: 'partners', sales: 'reports', cashiers: 'cashiers', computers: 'computers', accounts: 'bankrec', phones: 'bankrec', bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
+const FIRST_VIEW: Record<OfficePageKey, View> = { help: 'help', access: 'access', events: 'events', partners: 'partners', bankrec: 'bankrec', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'sales', tax: 'tax', accounting: 'books', computers: 'computers', cashiers: 'cashiers' };
 const monthLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 export default function OfficePage() {
@@ -2114,6 +2165,19 @@ export default function OfficePage() {
   const [booksPeriod, setBooksPeriod] = useState<'day' | 'month'>('day');
   const [pl, setPl] = useState<PlData | null>(null);
   const [recv, setRecv] = useState<ReceivablesData | null>(null);
+  // Help → "Take me there" opens Office on a page: /office?view=cashiers
+  useEffect(() => {
+    let live = true;
+    const openFrom = (href: string) => {
+      const wanted = new URLSearchParams(href.split('?')[1] ?? '').get('view');
+      // After the first paint, so the page renders the same on the server and in the browser.
+      if (wanted && wanted in PAGE_OF) void Promise.resolve().then(() => { if (live) setView(wanted as View); });
+    };
+    openFrom(window.location.search);
+    const onHelp = (e: Event) => openFrom(String((e as CustomEvent<string>).detail ?? ''));
+    window.addEventListener('help:open', onHelp);
+    return () => { live = false; window.removeEventListener('help:open', onHelp); };
+  }, []);
   const page = PAGE_OF[view];
   const subs: { id: string; active: boolean; go: () => void }[] =
     page === 'bankrec' ? (['bankrec', 'bank', 'deposits', 'card', 'accounts', 'phones'] as const).map((v) => ({ id: v, active: view === v, go: () => setView(v) }))
@@ -2306,6 +2370,7 @@ export default function OfficePage() {
       {(view === 'events' || view === 'talent') && <EventsView view={view} />}
       {view === 'promos' && <PromotionsView />}
       {view === 'shifts' && <ShiftProfitView />}
+      {view === 'help' && <HelpUsageView />}
       {view === 'pl' && (pl && pl.from.slice(0, 7) === date.slice(0, 7) ? <PlView data={pl} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'receivables' && recv && <ReceivablesView data={recv} />}
       {view === 'phones' && <PhonesView />}

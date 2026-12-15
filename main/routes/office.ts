@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { getDatabase } from '../db';
 import { requirePermission } from '../services/authorization';
-import { OfficeError, explainLine, officeDay, officeToday, officeWeek } from '../services/office-day';
+import { OfficeError, confirmSameGuest, explainLine, officeDay, officeToday, officeWeek } from '../services/office-day';
 import { undoExplanation } from '../services/office-explain';
 import { CardError, cardPage, confirmPayout, setCardFeePercent, undoPayout } from '../services/office-card';
 import { BankCheckError, setCardPayoutSenders } from '../services/bank-check';
@@ -141,6 +141,13 @@ router.post('/explain', (req: Request, res: Response) => {
   } catch (error) {
     fail(res, error);
   }
+});
+
+router.post('/explain/same-guest', (req: Request, res: Response) => {
+  try {
+    const body = req.body ?? {};
+    res.json(confirmSameGuest({ date: body.date, ticketKey: body.ticketKey, bankKey: body.bankKey }, who(req)));
+  } catch (e) { fail(res, e); }
 });
 
 router.post('/explain/:id/undo', (req: Request, res: Response) => {

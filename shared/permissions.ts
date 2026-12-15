@@ -49,6 +49,8 @@ const ALL_STAFF = ROLE_ACCESS.allStaff;
  */
 export const PERMISSION_DEFINITIONS = [
   { id: 'pos.use', area: 'orders', defaultRoles: OWNER_MANAGER_CASHIER, configurable: true, risk: 'standard' },
+  // BackStreet: may use the POS on a phone (Office → Staff access → POS on phone). On for sales roles by default.
+  { id: 'pos.phone', area: 'orders', defaultRoles: SALES, configurable: true, risk: 'standard' },
   { id: 'orders.read', area: 'orders', defaultRoles: SALES, configurable: true, risk: 'standard' },
   { id: 'orders.create', area: 'orders', defaultRoles: SALES, configurable: true, risk: 'standard' },
   { id: 'orders.status.update', area: 'orders', defaultRoles: ALL_STAFF, configurable: true, risk: 'standard' },
@@ -121,6 +123,8 @@ export const PERMISSION_DEFINITIONS = [
   { id: 'staff.operational.manage', area: 'staff', defaultRoles: OWNER_MANAGER, configurable: true, risk: 'sensitive' },
   { id: 'staff.privileged.manage', area: 'staff', defaultRoles: OWNER, configurable: false, risk: 'sensitive' },
   { id: 'staff.pay', area: 'staff', defaultRoles: OWNER, configurable: true, risk: 'sensitive' },
+  // BackStreet: plan events and talent (Office → Events, or the Events phone app) without the rest of Office.
+  { id: 'events.manage', area: 'staff', defaultRoles: OWNER, configurable: true, risk: 'sensitive' },
   { id: 'authorization.manage', area: 'authorization', defaultRoles: OWNER, configurable: false, risk: 'sensitive' },
 
   { id: 'settings.view', area: 'settings', defaultRoles: ALL_STAFF, configurable: true, risk: 'standard' },

@@ -55,6 +55,23 @@ export interface OfficeTicket {
   explanation?: OfficeExplanation;
   /** Other lines one explanation closes too (a QR rung as cash and its short shift). */
   links?: string[];
+  /** No money arrived: bank money with no ticket during the shift that may be this guest's (closest first). */
+  maybe?: OfficeMaybe[];
+}
+
+/** A possible pair for "Yes, same guest": the other line, how far apart and how much more the bank got. */
+export interface OfficeMaybe {
+  key: string;
+  time: string;
+  amount: number;
+  currency: string;
+  /** Minutes from the ticket to the bank payment (negative = the money came first). */
+  minutes: number;
+  /** How much more the bank got than the ticket, in dollars (0 = the same). */
+  extraUsd: number;
+  /** On a bank line: the ticket's table and cashier. */
+  table?: string;
+  cashier?: string;
 }
 
 export interface OfficeShift {
@@ -85,6 +102,8 @@ export interface OfficeBankLine {
   explanation?: OfficeExplanation;
   /** From the owner's Known payers list: labelled without asking (who it is, not the bank name). */
   payer?: { who: string; kindLabel: string };
+  /** Tickets with no money arrived that this may have paid (closest first). */
+  maybe?: OfficeMaybe[];
 }
 
 export interface OfficeDay {
@@ -270,12 +289,15 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
   const start = depositsStart(db);
   const beforeOffice = !!start && date < start;
   const sessionRow = db.prepare('SELECT id, opened_by_name, opened_at, closed_at, status FROM cash_sessions WHERE id = ?');
+  /** Each shift's open and close time (ms), for "maybe the same guest". */
+  const shiftWindow = new Map<string, [number, number]>();
   const recRow = db.prepare(`SELECT expected_usd_cents, actual_usd_cents, variance_usd_cents, variance_khr_riel, variance_combined_usd_cents, status FROM cash_reconciliations WHERE session_id = ?`);
   const ordered = Array.from(sessionIds).sort((a, b) => a - b);
   for (const id of [...ordered, null]) {
     const tickets = (ticketsBySession.get(id) || []).sort((a, b) => a.at - b.at);
     if (id === null && tickets.length === 0) continue;
     const s = id === null ? undefined : sessionRow.get(id) as { id: number; opened_by_name: string | null; opened_at: string; closed_at: string | null; status: string } | undefined;
+    if (s?.opened_at) shiftWindow.set(`s:${id ?? 'none'}`, [parseDbTimestamp(s.opened_at).getTime(), s.closed_at ? parseDbTimestamp(s.closed_at).getTime() : Date.now()]);
     const rec = id === null ? undefined : recRow.get(id) as { expected_usd_cents: number | null; actual_usd_cents: number | null; variance_usd_cents: number | null; variance_khr_riel: number | null; variance_combined_usd_cents: number | null; status: string } | undefined;
     // Dollars and riel together: riel counted as dollars (or changed into dollars) is not a difference.
     const total = rec ? Number(rec.variance_combined_usd_cents ?? rec.variance_usd_cents ?? 0) : 0;
@@ -342,8 +364,9 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
   const bankOnly: OfficeBankLine[] = bank.rows
     .filter((r) => r.status === 'bank_only' || r.status === 'large')
     .map((r) => ({ depositId: r.depositId ?? null, time: localParts(r.time, tz)?.hm ?? '', amount: r.bankAmount ?? 0, currency: r.bankCurrency || 'USD', status: r.status as 'bank_only' | 'large', key: `b:${r.depositId ?? 'none'}`, problem: 'bank' as ProblemKind, at: parseDbTimestamp(r.time).getTime() }))
-    .sort((a, b) => a.at - b.at)
-    .map(({ at: _at, ...line }) => line);
+    .sort((a, b) => a.at - b.at);
+  const bankAt = new Map(bankOnly.map((l) => [l.key, (l as OfficeBankLine & { at: number }).at]));
+  for (const l of bankOnly) delete (l as Partial<OfficeBankLine & { at: number }>).at;
 
   const explained = explanationsFor(date, db);
   const items: { key: string; problem?: ProblemKind; explanation?: OfficeExplanation }[] = [
@@ -362,6 +385,8 @@ export function officeDay(date: string, db: Db = getDatabase()): OfficeDay {
     line.payer = { who: p.who, kindLabel: p.kindLabel };
     if (!line.explanation) line.explanation = { id: 0, reason: p.kind, reasonLabel: p.kindLabel, note: p.who, by: 'Known payers', at: '', alsoKeys: [], auto: true };
   }
+  const rateNow = exchangeRate(db);
+  suggestSameGuest(shifts, bankOnly, bankAt, shiftWindow, rateNow);
   const open = items.filter((it) => it.problem && !it.explanation).length;
   const done = items.filter((it) => it.problem && it.explanation).length;
 
@@ -438,6 +463,79 @@ function dayMoney(shifts: OfficeShift[], all: OfficeTicket[], bankOnly: OfficeBa
     cashNotCounted: shifts.filter((sh) => sh.sessionId !== null && (sh.cash.status === 'open' || sh.cash.status === 'not_counted')).length,
     qrNotUploaded: all.filter((t) => t.status === 'not_uploaded').length,
   };
+}
+
+/** How far around a shift bank money may be for "maybe the same guest": the whole shift, plus an hour
+ * before it opens and after it closes (guests sometimes pay before the cashier opens the shift). */
+const MAYBE_MARGIN_MS = 60 * 60_000;
+/** The bank may have got the same amount or up to $3 more (a tip or rounding up), never less. */
+const MAYBE_MAX_EXTRA = 3;
+
+/**
+ * Tickets rung as QR with no money arrived, and bank money with no ticket: when the bank money is the
+ * same amount or up to $3 more and came during that ticket's shift (± 1 hour), each shows the other as
+ * "maybe the same guest", closest first, at most 3. Nothing is paired until the owner taps Yes.
+ */
+function suggestSameGuest(shifts: OfficeShift[], bankOnly: OfficeBankLine[], bankAt: Map<string, number>, windows: Map<string, [number, number]>, rate: number): void {
+  const open = bankOnly.filter((b) => !b.explanation && b.status === 'bank_only');
+  const usdOf = (b: OfficeBankLine) => (b.currency === 'KHR' ? b.amount / rate : b.amount);
+  const extraFor = (t: OfficeTicket, b: OfficeBankLine): number | null => {
+    const extra = usdOf(b) - t.amount;
+    // Riel at the till's rate is never exact: allow 4% under for riel only.
+    const floor = b.currency === 'KHR' ? -0.04 * t.amount : -0.005;
+    return extra >= floor && extra <= MAYBE_MAX_EXTRA + 0.005 ? round2(Math.max(0, extra)) : null;
+  };
+  const back = new Map<string, OfficeMaybe[]>();
+  for (const sh of shifts) {
+    const w = windows.get(sh.key);
+    if (!w) continue;
+    for (const t of sh.tickets) {
+      if (t.problem !== 'no_money' || t.explanation) continue;
+      const found: OfficeMaybe[] = [];
+      for (const b of open) {
+        const at = bankAt.get(b.key);
+        if (at === undefined || at < w[0] - MAYBE_MARGIN_MS || at > w[1] + MAYBE_MARGIN_MS) continue;
+        const extra = extraFor(t, b);
+        if (extra === null) continue;
+        const minutes = Math.round((at - t.at) / 60_000);
+        found.push({ key: b.key, time: b.time, amount: b.amount, currency: b.currency, minutes, extraUsd: extra });
+        const list = back.get(b.key) ?? [];
+        list.push({ key: t.key, time: t.time, amount: t.amount, currency: 'USD', minutes, extraUsd: extra, table: t.table || t.order, cashier: t.takenBy || sh.cashier });
+        back.set(b.key, list);
+      }
+      found.sort((a, b) => Math.abs(a.minutes) - Math.abs(b.minutes));
+      if (found.length) t.maybe = found.slice(0, 3);
+    }
+  }
+  for (const b of open) {
+    const list = back.get(b.key);
+    if (list) b.maybe = list.sort((a, c) => Math.abs(a.minutes) - Math.abs(c.minutes)).slice(0, 3);
+  }
+}
+
+const fmtUsd = (n: number) => `$${n.toFixed(2)}`;
+
+/**
+ * "Yes, same guest": one explanation closes a ticket with no money arrived and the bank payment that
+ * paid it. Only a pair the day itself suggests is accepted; the note is written for the owner.
+ */
+export function confirmSameGuest(
+  input: { date: unknown; ticketKey: unknown; bankKey: unknown },
+  user: { id: string | null; name: string },
+  db: Db = getDatabase(),
+): OfficeDay {
+  if (!isIsoDate(input.date)) throw new OfficeError(400, 'bad_date', 'Choose a date.');
+  if (typeof input.ticketKey !== 'string' || typeof input.bankKey !== 'string') throw new OfficeError(400, 'bad_line', 'Choose the ticket and the bank payment.');
+  const day = officeDay(input.date, db);
+  const ticket = day.shifts.flatMap((s) => s.tickets).find((t) => t.key === input.ticketKey);
+  if (!ticket || ticket.problem !== 'no_money' || ticket.explanation) throw new OfficeError(404, 'not_a_problem', 'That ticket does not need checking any more. Refresh the day.');
+  const pair = ticket.maybe?.find((m) => m.key === input.bankKey);
+  if (!pair) throw new OfficeError(409, 'not_a_pair', 'That bank payment is not a possible match for this ticket any more. Refresh the day.');
+  const money = pair.currency === 'KHR' ? `${Math.round(pair.amount).toLocaleString('en-US')} riel` : fmtUsd(pair.amount);
+  const when = pair.minutes === 0 ? 'at the same time' : pair.minutes < 0 ? `${-pair.minutes} min before the ticket` : `${pair.minutes} min after the ticket`;
+  const note = `Paid by QR: ${money} at ${pair.time} (${when})${pair.extraUsd > 0.004 ? `, ${fmtUsd(pair.extraUsd)} tip` : ''}.`;
+  saveExplanation({ date: input.date, keys: [ticket.key, pair.key], reason: 'same_guest', note }, user, db);
+  return officeDay(input.date, db);
 }
 
 export function explainLine(
