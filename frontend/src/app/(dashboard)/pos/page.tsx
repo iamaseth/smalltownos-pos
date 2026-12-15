@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { isSpecialItemProduct, specialCartProduct, specialItemFields, type SpecialItemsConfig } from '@/lib/special-items';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import api from '@/lib/api';
+import { getOrderWithRetry } from '@/lib/order-load';
 import { useAuthStore } from '@/store/auth';
 import { useCartStore } from '@/store/cart';
 import { useHeldOrdersStore } from '@/store/held-orders';
@@ -1132,13 +1133,13 @@ export default function POSPage() {
   const fetchActiveTableOrder = async (table: Table): Promise<Order | null> => {
     const known = table.current_order || table.activeOrder;
     if (known) {
-      const { data } = await api.get(`/orders/${known.id}`);
+      const { data } = await getOrderWithRetry(known.id);
       if (data.order && !['completed', 'cancelled'].includes(data.order.status)) return data.order as Order;
     }
     const { data } = await api.get(`/tables/${table.id}`);
     const active = data.table?.activeOrder || data.table?.current_order;
     if (!active) return null;
-    const res = await api.get(`/orders/${active.id}`);
+    const res = await getOrderWithRetry(active.id);
     return (res.data.order as Order) || null;
   };
 

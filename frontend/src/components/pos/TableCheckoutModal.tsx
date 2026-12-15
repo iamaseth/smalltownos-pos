@@ -5,6 +5,7 @@ import { X, ShoppingCart, Users, BadgePercent, Printer, Undo2, ArrowLeftRight, P
 import { Button } from '@/components/ui/button';
 import TaxBreakdown from '@/components/pos/TaxBreakdown';
 import api from '@/lib/api';
+import { getOrderWithRetry } from '@/lib/order-load';
 import { useTranslations } from 'use-intl';
 import { useFormatCurrency } from '@/hooks/useFormatCurrency';
 import toast from 'react-hot-toast';
@@ -95,7 +96,7 @@ export default function TableCheckoutModal({
       try {
         const known = table.current_order || table.activeOrder;
         if (known) {
-          const orderRes = await api.get(`/orders/${known.id}`, { signal: controller.signal });
+          const orderRes = await getOrderWithRetry(known.id, { signal: controller.signal });
           const fetched = orderRes.data.order;
           if (fetched && !['completed', 'cancelled'].includes(fetched.status)) {
             setOrder(fetched);
@@ -106,7 +107,7 @@ export default function TableCheckoutModal({
         const tbl = data.table;
         const activeOrder = tbl.activeOrder || tbl.current_order;
         if (activeOrder) {
-          const orderRes = await api.get(`/orders/${activeOrder.id}`, { signal: controller.signal });
+          const orderRes = await getOrderWithRetry(activeOrder.id, { signal: controller.signal });
           setOrder(orderRes.data.order);
         }
       } catch {
