@@ -19,6 +19,7 @@ import { usePosViewStore } from '@/store/pos-view';
 import { useEffect, useSyncExternalStore } from 'react';
 import { isPhoneLinked } from '@/lib/phone-mode';
 import HelpTab from '@/components/help/HelpTab';
+import StaffMessagePopup from '@/components/layout/StaffMessagePopup';
 
 // Phones (under 768px) are POS-only: no menu on any page, and only the POS and the
 // screens it opens (shift open/close, orders) can be reached. Everything else goes to the POS.
@@ -113,6 +114,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
           )}
           <HelpTab />
+          {isRegister && <StaffMessagePopup />}
           {isRegister && registerAccess.locked && (
             <RegisterLockScreen error={registerAccess.error} onUnlock={registerAccess.unlock}
               onSignOut={() => useAuthStore.getState().logout()} />

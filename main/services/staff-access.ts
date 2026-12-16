@@ -99,7 +99,7 @@ function isStaff(p: Person | undefined): p is Person {
   return !!p && p.is_active === 1 && !String(p.email || '').endsWith('@device.local') && p.id !== 'staff-phone';
 }
 const HIDDEN = 'staff_access_hidden';
-function hiddenIds(): Set<string> {
+export function hiddenIds(): Set<string> {
   try { const v = JSON.parse(getSettingValue(HIDDEN) || '[]'); return new Set(Array.isArray(v) ? v.map(String) : []); } catch { return new Set(); }
 }
 function appOn(userId: string, app: AppDef): boolean {

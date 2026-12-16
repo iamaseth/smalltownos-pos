@@ -42,6 +42,7 @@ import { staffPayRoutes } from './staff-pay';
 import { shiftProfitRoutes } from './shift-profit';
 import { priceSheetRoutes } from './price-sheets';
 import { helpRoutes } from './help';
+import { officeMessageRoutes, staffMessageRoutes } from './staff-messages';
 import { topSellersRoutes } from './top-sellers';
 import { appsRoutes } from './apps';
 import { depositRoutes } from './deposits';
@@ -133,6 +134,8 @@ export function registerRoutes(app: Express): void {
   app.use('/api/phone-access', phoneAccessRoutes);
   app.use('/api/bank-check', bankCheckRoutes);
   app.use('/api/office/staff-access', staffAccessRoutes);
+  app.use('/api/office/messages', officeMessageRoutes);
+  app.use('/api/staff-messages', staffMessageRoutes);
   app.use('/api/talent-pay', talentPayRoutes);
   app.use('/api/staff-board', staffBoardRoutes);
   app.use('/api/office/events/acts', eventActsRoutes);
