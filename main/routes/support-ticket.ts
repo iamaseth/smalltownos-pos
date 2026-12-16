@@ -49,7 +49,8 @@ function supportProfile(req: Request) {
   const contact = currentUser || owner || {};
   return {
     contact_name: String(contact.name || owner?.name || '').trim(),
-    contact_email: String(settings.email || owner?.email || contact.email || '').trim(),
+    // A manager sends with their own email; the owner's email is only used for the owner (or when nobody is signed in).
+    contact_email: String(settings.email || (currentUser ? currentUser.email : owner?.email) || '').trim(),
     contact_phone: String(settings.business_phone || settings.phone || '').trim(),
     restaurant_name: String(settings.business_name || '').trim(),
     country: String(settings.country || '').trim(),

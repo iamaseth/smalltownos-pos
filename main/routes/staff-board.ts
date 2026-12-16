@@ -23,9 +23,12 @@ function who(req: Request): { id: string; name: string } {
   return { id, name: row?.name || user?.email || 'Owner' };
 }
 const canPay = (req: Request) => { const me = who(req).id; return !!me && hasPermission(me, 'staff.pay'); };
+/** Managers never see the owners on the staff board; owners see everyone. */
+const seesOwners = (req: Request) => { const me = who(req).id; return !!me && hasPermission(me, 'staff.privileged.manage'); };
+const boardFor = (req: Request) => { const b = board(canPay(req)); return seesOwners(req) ? b : { ...b, rows: b.rows.filter((r) => r.role !== 'owner') }; };
 
-router.get('/', (req, res) => { try { res.json(board(canPay(req))); } catch (e) { fail(res, e); } });
-router.put('/:id/hours', (req, res) => { try { saveHours(req.params.id, req.body ?? {}, who(req).name); res.json(board(canPay(req))); } catch (e) { fail(res, e); } });
+router.get('/', (req, res) => { try { res.json(boardFor(req)); } catch (e) { fail(res, e); } });
+router.put('/:id/hours', (req, res) => { try { saveHours(req.params.id, req.body ?? {}, who(req).name); res.json(boardFor(req)); } catch (e) { fail(res, e); } });
 router.put('/:id/salary', (req, res) => {
   try {
     if (!canPay(req)) { res.status(403).json({ error: 'Only the owner (or whoever may pay staff) can change salaries.', code: 'no_salary' }); return; }
