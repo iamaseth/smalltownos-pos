@@ -49,7 +49,7 @@ async function main() {
   db.prepare(`INSERT INTO vendors (id, name, phone, notes, is_active, created_at, updated_at) VALUES ('ven-old', 'Gas (Khun Kheang)', '011', 'keep me', 1, datetime('now'), datetime('now'))`).run();
   const owner = token('u-owner', 'owner'); const mgr = token('u-mgr', 'manager'); const cook = token('u-cook', 'server');
   const rows = [
-    { name: 'L-Y (Len-Yen)', contact_name: 'Mak Rotana & Mongkol', phone: '012 22 66 02', phone_2: '012 62 02 08', notes: 'Telegram chat: Supply food', payment_terms_days: '15', bank_names: 'SUM SAM OL' },
+    { name: 'L-Y (Len-Yen)', contact_name: 'Mak Rotana & Mongkol', phone: '012 22 66 02', phone_2: '012 62 02 08', notes: 'Telegram chat: Supply food', payment_terms_days: '15', bank_names: 'SUM SAM OL', bank_account: 'ABA 012 226 602' },
     { name: 'gas (khun kheang)', phone: '999', payment_terms_days: '30', bank_names: 'KHUN KHENG' },
     { name: 'LSH', contact_name: 'Pireakyuth', payment_terms_days: '0', our_account_no: '004672' },
     { name: 'Dada / Ada', payment_terms_days: '' },
@@ -78,6 +78,8 @@ async function main() {
   assert(old.phone === '011' && old.notes === 'keep me', 'the vendor already there is not changed');
   assert(payeeForStatementName('SUM SAM OL') === `v:${ly.id}`, 'L-Y bank name is in Who we pay');
   assert(listPayees().payees.find((p: any) => p.name === 'LSH')?.ourAccountNo === '004672', 'LSH account 004672 is in Who we pay');
+  assert(listPayees().payees.find((p: any) => p.name === 'L-Y (Len-Yen)')?.theirAccount === 'ABA 012 226 602', 'L-Y bank account ABA 012 226 602 is kept');
+  assert(pv.body.to_create.find((v: any) => v.name === 'L-Y (Len-Yen)')?.bank_account === 'ABA 012 226 602', 'the preview shows the bank account');
   assert(payeeForStatementName('KHUN KHENG') === null, 'nothing is added for the vendor that was already there');
   const again = await request(app).post('/api/vendors/import').set('Authorization', owner).send({ rows, dry_run: false });
   assert(again.status === 200 && again.body.created === 0 && db.prepare('SELECT COUNT(*) AS n FROM vendors').get().n === 4, 'the same file again adds nothing');

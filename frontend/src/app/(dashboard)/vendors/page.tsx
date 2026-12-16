@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
 import { Edit, Mail, MapPin, Phone, Plus, Search, Send, Upload } from 'lucide-react';
@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { VendorFields, emptyVendor, vendorPayload, type VendorForm } from '@/components/inventory/VendorsTab';
+import { VendorPayment } from '@/components/purchasing/VendorPayment';
 import { PAY_STYLE, Pill, STATUS_LABEL, day, dollars, errorMessage, moneyTotal, payState, telegramContact, withCountryCode } from '@/components/purchasing/format';
 
 interface VendorRow {
@@ -126,6 +127,7 @@ export default function VendorsPage() {
   const [loadedProfile, setLoadedProfile] = useState<{ key: string; data: Profile } | null>(null);
   const [editing, setEditing] = useState<{ id: string | null; form: VendorForm; active: boolean; notes: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const paySave = useRef<(() => Promise<void>) | null>(null);
 
   const vendors = loaded.vendors;
   const loading = loaded.key !== listKey;
@@ -170,7 +172,10 @@ export default function VendorsPage() {
     setSaving(true);
     try {
       const body = { ...vendorPayload(editing.form), notes: editing.notes.trim() || null, ...(editing.id ? { is_active: editing.active } : {}) };
-      if (editing.id) await api.put(`/vendors/${editing.id}`, body);
+      if (editing.id) {
+        await api.put(`/vendors/${editing.id}`, body);
+        await paySave.current?.();
+      }
       else {
         const { data } = await api.post('/vendors', body);
         setOpenId(data.vendor.id);
@@ -397,6 +402,9 @@ export default function VendorsPage() {
                   <input type="checkbox" checked={editing.active} onChange={(e) => setEditing({ ...editing, active: e.target.checked })} /> Active (we still buy from this vendor)
                 </label>
               )}
+              {editing.id
+                ? <VendorPayment vendorId={editing.id} saveRef={paySave} />
+                : <p className="text-xs text-muted-foreground">Save the vendor first, then add how we pay them.</p>}
             </div>
           )}
           <DialogFooter>

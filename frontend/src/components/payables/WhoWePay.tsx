@@ -11,6 +11,7 @@ import { VendorBills } from '@/components/payables/VendorBills';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import api from '@/lib/api';
+import toast from 'react-hot-toast';
 import { shrinkPhoto } from '@/lib/receipt-photo';
 import { Button } from '@/components/ui/button';
 
@@ -131,7 +132,12 @@ function Editor({ payee, kinds, onClose, onSaved }: { payee: Payee | null; kinds
   const save = () => {
     setBusy(true); setErr(null);
     (current ? api.put(`/payees/${encodeURIComponent(current.key)}`, body()) : api.post('/payees', body()))
-      .then(({ data }) => { setCurrent(data); setForm(toForm(data)); onSaved(); })
+      .then(({ data }) => {
+        onSaved();
+        // An existing card closes with "Saved"; a new one stays open so the QR picture can be added.
+        if (current) { toast.success(COPY.saved); onClose(); return; }
+        setCurrent(data); setForm(toForm(data)); toast.success(COPY.saved);
+      })
       .catch((e) => setErr(errorText(e)))
       .finally(() => setBusy(false));
   };
