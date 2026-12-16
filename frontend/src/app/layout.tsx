@@ -11,6 +11,7 @@ import { SentryReporter } from "@/components/layout/SentryReporter";
 import { DirectionalToaster } from "@/components/layout/DirectionalToaster";
 import DesktopDragSurface from "@/components/layout/DesktopDragSurface";
 import { I18nProvider } from "@/components/providers/I18nProvider";
+import { RegisterDeviceGate } from '@/components/layout/RegisterDeviceGate';
 import { OwnerDeviceGate } from '@/components/layout/OwnerDeviceGate';
 import { OfficePinGate } from '@/components/layout/OfficePinGate';
 
@@ -94,6 +95,7 @@ export default function RootLayout({
           <SentryReporter />
           <AuthGuard>{children}</AuthGuard>
           <OwnerDeviceGate />
+          <RegisterDeviceGate />
           <OfficePinGate />
           <DirectionalToaster />
         </I18nProvider>

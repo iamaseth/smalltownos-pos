@@ -6,6 +6,7 @@ import { SalesReportView } from '@/components/office/SalesReport';
 import { PartnersView } from '@/components/office/Partners';
 import { StaffAccessView } from '@/components/office/StaffAccess';
 import { SignInsView } from '@/components/office/SignIns';
+import { RegisterComputers } from '@/components/office/RegisterComputers';
 import { StaffMessagesView } from '@/components/office/StaffMessages';
 import { EventsView } from '@/components/office/Events';
 import { ActsView } from '@/components/office/EventActs';
@@ -2384,7 +2385,7 @@ export default function OfficePage() {
       {view === 'receivables' && recv && <ReceivablesView data={recv} />}
       {view === 'phones' && <PhonesView />}
       {view === 'accounts' && <AccountsView />}
-      {view === 'computers' && <ComputersView />}
+      {view === 'computers' && <><ComputersView /><RegisterComputers /></>}
       {view === 'cashiers' && <CashiersView />}
       {view === 'bankrec' && (brec && brec.from.slice(0, 7) === date.slice(0, 7) ? <BankRecView data={brec} onChanged={() => setTick((n) => n + 1)} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}
       {view === 'tax' && (tax && tax.from.slice(0, 7) === date.slice(0, 7) ? <TaxView data={tax} /> : <p className="text-neutral-500">{COPY.pl.loading}</p>)}

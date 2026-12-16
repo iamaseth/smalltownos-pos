@@ -70,6 +70,9 @@ api.interceptors.request.use((config) => {
     try {
       const device = localStorage.getItem('owner_device');
       if (device) config.headers['X-Owner-Device'] = device;
+      // BackStreet Riverside: this computer's approval token for the staff logins (see RegisterDeviceGate).
+      const reg = localStorage.getItem('register_device');
+      if (reg) config.headers['X-Register-Device'] = reg;
     } catch { /* no storage: the server asks for approval */ }
     if (registerSessionToken) sentWithRegisterSession.add(config);
   }
@@ -92,6 +95,10 @@ api.interceptors.response.use(
     // BackStreet Riverside: Office, salaries and who we pay need the owner PIN (OfficePinGate asks for it).
     if (error.response?.status === 403 && code === 'office_pin' && typeof window !== 'undefined') {
       window.dispatchEvent(new Event('flo:office-pin'));
+      return Promise.reject(error);
+    }
+    if (error.response?.status === 403 && (code === 'register_device_pending' || code === 'register_device_refused') && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('flo:register-device', { detail: code }));
       return Promise.reject(error);
     }
     if (error.response?.status === 403 && (code === 'device_pending' || code === 'device_refused') && typeof window !== 'undefined') {

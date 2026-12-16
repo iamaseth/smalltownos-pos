@@ -6589,7 +6589,7 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
     // with the time, the address and the browser, so the owner can see who signs in from where.
     // Added only: one new table. Passwords and PINs are never stored.
     version: 129,
-    name: 'add_sign_in_events',
+    name: 'add_sign_in_events_and_register_devices',
     up: () => {
       db.exec(`
         CREATE TABLE IF NOT EXISTS sign_in_events (
@@ -6608,6 +6608,22 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       // The register's own PIN record keeps the browser too, so a device can be told apart (e.g. "Safari on Mac").
       const reg = (db.prepare('PRAGMA table_info(register_access_events)').all() as Array<{ name: string }>).map((c) => c.name);
       if (!reg.includes('user_agent')) db.exec('ALTER TABLE register_access_events ADD COLUMN user_agent TEXT');
+      // Computers that use a staff login (like the register login): approval, like the owner login has.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS register_devices (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          token_hash TEXT NOT NULL UNIQUE,
+          label TEXT NOT NULL DEFAULT '',
+          user_agent TEXT NOT NULL DEFAULT '',
+          last_ip TEXT,
+          last_user TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          last_used_at TEXT,
+          approved_at TEXT,
+          refused_at TEXT,
+          removed_at TEXT
+        );
+      `);
     },
   },
 ];
