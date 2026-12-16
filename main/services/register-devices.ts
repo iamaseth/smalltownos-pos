@@ -81,7 +81,7 @@ export function allowedWhileWaiting(path: string): boolean {
 
 function touch(r: Row, ip: string | null, userName: string | null, db: Db): void {
   db.prepare(`UPDATE register_devices SET last_used_at = datetime('now'), last_ip = COALESCE(?, last_ip), last_user = COALESCE(?, last_user)
-    WHERE id = ? AND (last_used_at IS NULL OR last_used_at < datetime('now', '-5 minutes') OR COALESCE(last_ip, '') <> COALESCE(?, ''))`).run(ip, userName, r.id, ip);
+    WHERE id = ? AND (last_used_at IS NULL OR last_used_at < datetime('now', '-5 minutes'))`).run(ip, userName, r.id);
 }
 
 /** For the auth middleware: null when the request may go on, else why not. */
