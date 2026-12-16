@@ -32,7 +32,6 @@ import { TelegramReportsCard } from '@/components/settings/TelegramReportsCard';
 import { VoidCompSettingsCard } from '@/components/settings/VoidCompSettingsCard';
 import { SpecialPricesCard } from '@/components/settings/SpecialPricesCard';
 import { SpecialItemsCard } from '@/components/settings/SpecialItemsCard';
-import { RegisterDevicesCard } from '@/components/settings/RegisterDevicesCard';
 import { AppsDevicesCard } from '@/components/settings/AppsDevicesCard';
 import { PhoneCardSettings } from '@/components/settings/PhoneCardSettings';
 import { CouponsCard } from '@/components/settings/CouponsCard';
@@ -2985,9 +2984,6 @@ export default function SettingsPage() {
               <SettingsNavItem label="Apps and devices" value="apps-devices" active={activeTab} onClick={handleSettingsTabChange} />
             )}
             {canManageSpecialPrices && (
-              <SettingsNavItem label="Register iPad" value="register-ipad" active={activeTab} onClick={handleSettingsTabChange} />
-            )}
-            {canManageSpecialPrices && (
               <SettingsNavItem label="Staff phone card" value="phone-card" active={activeTab} onClick={handleSettingsTabChange} />
             )}
 
@@ -3827,14 +3823,6 @@ export default function SettingsPage() {
           <TabsContent value="apps-devices">
             <SettingsTabShell>
               <AppsDevicesCard isOwner={isOwner} />
-            </SettingsTabShell>
-          </TabsContent>
-        )}
-
-        {canManageSpecialPrices && (
-          <TabsContent value="register-ipad">
-            <SettingsTabShell>
-              <RegisterDevicesCard />
             </SettingsTabShell>
           </TabsContent>
         )}

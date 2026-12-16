@@ -2,7 +2,7 @@
  * BackStreet Register iPad. Plain JavaScript (no build step) so it runs on old iPads (iPadOS 15).
  * Shows the floor plan with open tables; tap a table to see its items, print its bill, or add one
  * of the 6 best-sellers (a kitchen/bar ticket prints at the till). Uses the device link from
- * Settings → Register iPad; the token is kept on this iPad only.
+ * Office → Staff access (setup code + a manager PIN on the iPad); the token is kept on this iPad only.
  */
 (function () {
   'use strict';
@@ -34,7 +34,7 @@
   function store(key, value) { try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch (e) { void e; /* private mode */ } }
   function read(key) { try { return localStorage.getItem(key); } catch (e) { void e; return null; } }
 
-  // A new link from Settings arrives as /mini.html#t=TOKEN. Keep it in the address too: an icon
+  // An older link (from the old Settings page) arrives as /mini.html#t=TOKEN. Keep it in the address too: an icon
   // saved to the Home Screen or desktop opens with its own empty storage and needs the link.
   (function takeTokenFromLink() {
     var m = /[#&]t=([A-Za-z0-9_-]{20,200})/.exec(location.hash || '');

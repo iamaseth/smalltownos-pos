@@ -1,7 +1,10 @@
 /**
  * BackStreet: the Register iPad (mini app next to the till).
  *
- * - Devices: the owner makes a link in Settings → Register iPad. The link carries a long random
+ * - Devices: the owner makes a setup code in Office → Staff access (the Register iPad card); a manager
+ *   types their PIN once on the iPad to approve it (staff-access.ts). Older devices joined with a link.
+ *   The "Register iPad" switch on that card turns every device off or on at once.
+ * - Devices (how the token is kept): The link carries a long random
  *   token; only its SHA-256 is kept (setting `mini_register_devices`). The iPad stores the token
  *   and sends it as "Authorization: Device <token>". Removing the device stops it at once.
  * - The device can only do what routes/mini.ts allows: see open tables, print a table's bill and
@@ -18,6 +21,7 @@ type Db = ReturnType<typeof getDatabase>;
 
 export const MINI_DEVICE_USER_ID = 'register-ipad';
 const DEVICES = 'mini_register_devices';
+const ENABLED = 'mini_register_enabled';
 const QUEUE = 'mini_print_queue';
 const MAX_DEVICES = 5;
 const CLAIM_SECONDS = 60;
@@ -39,6 +43,21 @@ function readDevices(): StoredDevice[] {
 }
 
 const publicDevice = (d: StoredDevice): DeviceInfo => ({ id: d.id, name: d.name, created_at: d.created_at, last_seen_at: d.last_seen_at });
+
+/** The "Register iPad" switch in Office → Staff access. On unless the owner switched it off. */
+export function registerEnabled(): boolean {
+  return getSettingValue(ENABLED) !== 'false';
+}
+export function setRegisterEnabled(on: boolean): void {
+  upsertSettings({ [ENABLED]: on ? 'true' : 'false' });
+}
+
+/** Removes every Register iPad at once (Office → Staff access → Remove device). */
+export function removeAllDevices(): number {
+  const n = readDevices().length;
+  upsertSettings({ [DEVICES]: '[]' });
+  return n;
+}
 
 export function listDevices(): DeviceInfo[] {
   return readDevices().map(publicDevice);

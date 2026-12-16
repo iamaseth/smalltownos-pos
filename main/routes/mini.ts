@@ -23,7 +23,7 @@ import { isSpecialItemProduct } from '../services/special-items';
 import { activeSpecialPrices, readSpecialPriceEvents } from '../services/special-prices';
 import {
   MINI_DEVICE_USER_ID, authenticateDevice, claimPrint, createDevice, enqueuePrint, ensureDeviceUser,
-  finishPrint, listDevices, removeDevice, waitingPrints,
+  finishPrint, listDevices, registerEnabled, removeDevice, waitingPrints,
 } from '../services/mini-register';
 import { noteTillAddress } from '../services/phone-access';
 
@@ -44,7 +44,11 @@ device.use((req: Request, res: Response, next: NextFunction) => {
   const header = String(req.headers.authorization || '');
   const found = header.startsWith('Device ') ? authenticateDevice(header.slice(7).trim()) : null;
   if (!found) {
-    res.status(401).json({ error: 'This device is not connected. Open the link from Settings → Register iPad.', code: 'device_unknown' });
+    res.status(401).json({ error: 'This device is not connected. Ask the owner for a setup code (Office → Staff access → Register iPad).', code: 'device_unknown' });
+    return;
+  }
+  if (!registerEnabled()) {
+    res.status(403).json({ error: 'The Register iPad is switched off (Office → Staff access).', code: 'device_off' });
     return;
   }
   (req as Request & { miniDevice?: typeof found }).miniDevice = found;

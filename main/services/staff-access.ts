@@ -24,6 +24,7 @@ import * as buy from './purchasing-phone';
 import * as pay from './payables-phone';
 import * as dep from './deposit-app';
 import { cardMatches, getCard } from './phone-access';
+import * as mini from './mini-register';
 
 type Db = ReturnType<typeof getDatabase>;
 
@@ -31,7 +32,7 @@ export class StaffAccessError extends Error {
   constructor(public statusCode: number, public code: string, message: string) { super(message); }
 }
 
-export type AppKey = 'purchasing' | 'payables' | 'phone' | 'events' | 'talentpay' | 'staffpay' | 'deposit';
+export type AppKey = 'purchasing' | 'payables' | 'phone' | 'events' | 'talentpay' | 'staffpay' | 'deposit' | 'register';
 interface AppDef { key: AppKey; name: string; available: boolean; note?: string; path?: string; tokenKey?: string; on?: string[]; any?: string[] }
 
 /** In card order. Only "available" ones can be switched and joined with a setup code. */
@@ -49,6 +50,15 @@ export const APPS: AppDef[] = [
   { key: 'phone', name: 'POS on phone', available: true, path: '/phone', tokenKey: 'flo.phoneCard', on: ['pos.phone'], any: ['pos.phone'], note: 'Each shift: the cashier lets the phone in, on the shop Wi-Fi' },
 ];
 const AVAILABLE = APPS.filter((a) => a.available);
+
+/* ── The Register iPad: a shop device on the same list, with its own card ──
+ * It is the till's "Register iPad" staff account (no PIN of its own). Its card has one switch, the
+ * Register iPad app (all its devices on or off). Same setup code; on the iPad a manager (or the
+ * owner) types their PIN once to approve it. Remove device cuts every Register iPad off at once. */
+const DEVICE_ID = mini.MINI_DEVICE_USER_ID;
+const REGISTER_APP: AppDef = { key: 'register', name: 'Register iPad', available: true, path: '/mini.html', tokenKey: 'bs_register_device_token', note: 'Tables, print bill, add best-sellers' };
+const isDevice = (id: unknown) => id === DEVICE_ID;
+const deviceApps = () => (mini.registerEnabled() ? [REGISTER_APP.name] : []);
 
 export const MIN_DAYS = 1;
 export const MAX_DAYS = 7;
@@ -139,6 +149,8 @@ export interface StaffCard {
   code: { createdAt: string; expiresMs: number; createdBy: string } | null;
   lastJoinedAt: string | null;
   phones: PhoneGroup[];
+  /** The Register iPad card (a shop device, approved with a manager PIN on the device). */
+  device?: boolean;
 }
 
 export function staffAccessPage(): { staff: StaffCard[]; hidden: { id: string; name: string; role: string }[]; days: { min: number; max: number } } {
@@ -156,7 +168,17 @@ export function staffAccessPage(): { staff: StaffCard[]; hidden: { id: string; n
     };
   });
   const hiddenList = rows.filter(isStaff).filter((p) => hidden.has(p.id)).map((p) => ({ id: p.id, name: p.name, role: p.role }));
-  return { staff, hidden: hiddenList, days: { min: MIN_DAYS, max: MAX_DAYS } };
+  mini.ensureDeviceUser(db);
+  const code = liveCodeOf(db, DEVICE_ID);
+  const device: StaffCard = {
+    id: DEVICE_ID, name: 'Register iPad', role: 'device', hasPin: true, device: true,
+    apps: [{ key: 'register', name: REGISTER_APP.name, available: true, on: mini.registerEnabled(), note: REGISTER_APP.note ?? null }],
+    code: code ? { createdAt: code.created_at, expiresMs: code.expires_ms, createdBy: code.created_by_name } : null,
+    lastJoinedAt: lastUsedCodeOf(db, DEVICE_ID)?.used_at ?? null,
+    phones: mini.listDevices().map((d) => ({ label: d.name, joinedAt: d.created_at, lastUsedAt: d.last_seen_at, apps: [REGISTER_APP.name] }))
+      .sort((a, b) => String(b.joinedAt).localeCompare(String(a.joinedAt))),
+  };
+  return { staff: [device, ...staff], hidden: hiddenList, days: { min: MIN_DAYS, max: MAX_DAYS } };
 }
 
 function staffOrFail(userId: unknown): Person {
@@ -167,6 +189,12 @@ function staffOrFail(userId: unknown): Person {
 
 /** Turn one app on or off for one person (writes their till permissions). */
 export function setApp(userId: unknown, appKey: unknown, on: unknown, actorId: string): void {
+  if (isDevice(userId)) {
+    if (appKey !== 'register') throw new StaffAccessError(400, 'bad_app', 'The Register iPad only has the Register iPad switch.');
+    if (typeof on !== 'boolean') throw new StaffAccessError(400, 'bad_switch', 'On or off?');
+    mini.setRegisterEnabled(on);
+    return;
+  }
   const p = staffOrFail(userId);
   const app = AVAILABLE.find((a) => a.key === appKey);
   if (!app) throw new StaffAccessError(400, 'bad_app', 'That app cannot be switched here yet.');
@@ -203,7 +231,7 @@ export function setHidden(userId: unknown, hide: unknown): void {
   upsertSettings({ [HIDDEN]: JSON.stringify([...ids]) });
 }
 
-export interface MadeCode { userId: string; name: string; apps: string[]; code: string; link: string; expiresMs: number }
+export interface MadeCode { userId: string; name: string; apps: string[]; code: string; link: string; expiresMs: number; device?: boolean }
 
 /** One code per chosen person (cancels their older unused code). Skips people who can't join yet. */
 export function makeCodes(userIds: unknown, rawDays: unknown, actor: { id: string; name: string }, origin: string): { made: MadeCode[]; skipped: { userId: string; name: string; reason: string }[] } {
@@ -216,6 +244,17 @@ export function makeCodes(userIds: unknown, rawDays: unknown, actor: { id: strin
   const expiresMs = Date.now() + days * 24 * 60 * 60 * 1000;
   withTxn(() => {
     for (const id of [...new Set(userIds)]) {
+      if (isDevice(id)) {
+        if (!mini.registerEnabled()) { skipped.push({ userId: DEVICE_ID, name: 'Register iPad', reason: 'Switch on Register iPad first' }); continue; }
+        mini.ensureDeviceUser(db);
+        let dcode = '';
+        for (let i = 0; i < 8; i += 1) dcode += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+        db.prepare('UPDATE staff_setup_codes SET cancelled_at = ? WHERE user_id = ? AND used_at IS NULL AND cancelled_at IS NULL').run(now(), DEVICE_ID);
+        db.prepare(`INSERT INTO staff_setup_codes (id, user_id, code_hash, expires_ms, created_by, created_by_name, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`).run(randomUUID(), DEVICE_ID, sha(dcode), expiresMs, actor.id, actor.name, now());
+        made.push({ userId: DEVICE_ID, name: 'Register iPad', apps: deviceApps(), code: pretty(dcode), link: `${origin}/join#join=${dcode}`, expiresMs, device: true });
+        continue;
+      }
       const p = typeof id === 'string' ? person(id) : undefined;
       if (!isStaff(p)) { skipped.push({ userId: String(id), name: '—', reason: 'Not on the staff list' }); continue; }
       if (hiddenIds().has(p.id)) { skipped.push({ userId: p.id, name: p.name, reason: 'Hidden (shared login)' }); continue; }
@@ -234,12 +273,13 @@ export function makeCodes(userIds: unknown, rawDays: unknown, actor: { id: strin
 }
 
 export function cancelCode(userId: unknown): void {
-  const p = staffOrFail(userId);
-  table(getDatabase()).prepare('UPDATE staff_setup_codes SET cancelled_at = ? WHERE user_id = ? AND used_at IS NULL AND cancelled_at IS NULL').run(now(), p.id);
+  const id = isDevice(userId) ? DEVICE_ID : staffOrFail(userId).id;
+  table(getDatabase()).prepare('UPDATE staff_setup_codes SET cancelled_at = ? WHERE user_id = ? AND used_at IS NULL AND cancelled_at IS NULL').run(now(), id);
 }
 
 /** Removes all of this person's own phones from every app, and cancels their unused code. */
 export function removePhones(userId: unknown): number {
+  if (isDevice(userId)) { cancelCode(DEVICE_ID); return mini.removeAllDevices(); }
   const p = staffOrFail(userId);
   cancelCode(p.id);
   return buy.removePhonesOf(p.id) + pay.removePhonesOf(p.id) + dep.removePhonesOf(p.id);
@@ -259,30 +299,60 @@ function findLive(rawCode: unknown): CodeRow {
 }
 
 /** Before the PIN: whose code this is, so the phone can say "Hi Bobo". */
-export function peek(rawCode: unknown): { name: string; apps: string[]; expiresMs: number } {
+export function peek(rawCode: unknown): { name: string; apps: string[]; expiresMs: number; device?: boolean } {
   const row = findLive(rawCode);
+  if (isDevice(row.user_id)) {
+    if (!mini.registerEnabled()) throw new StaffAccessError(400, 'bad_code', 'The Register iPad is switched off. Ask the owner.');
+    return { name: 'Register iPad', apps: deviceApps(), expiresMs: row.expires_ms, device: true };
+  }
   const p = person(row.user_id);
   if (!isStaff(p) || !p.pin_hash || hiddenIds().has(p.id)) throw new StaffAccessError(400, 'bad_code', 'This code cannot be used. Ask the owner for a new one.');
   return { name: p.name, apps: AVAILABLE.filter((a) => appOn(p.id, a)).map((a) => a.name), expiresMs: row.expires_ms };
 }
 
 /** The code + that person's own PIN → the phone joins the phone apps for them. The code is then used up. */
-export async function redeem(rawCode: unknown, pin: unknown, rawLabel: unknown): Promise<{ name: string; tokens: Partial<Record<AppKey, string>>; apps: AppKey[] }> {
+/** A manager's or the owner's PIN (to approve a shop device). Returns who, or null. */
+async function managerByPin(pin: string): Promise<Person | null> {
+  const rows = getDatabase().prepare(`SELECT id, name, role, is_active, pin_hash, email FROM users
+    WHERE is_active = 1 AND role IN ('owner', 'manager') AND pin_hash IS NOT NULL AND pin_hash != ''`).all() as Person[];
+  for (const r of rows) {
+    if (!isStaff(r) || !r.pin_hash) continue;
+    if (await bcrypt.compare(pin, r.pin_hash)) return r;
+  }
+  return null;
+}
+
+async function wrongPin(db: Db, row: CodeRow, forDevice: boolean): Promise<never> {
+  const tries = withTxn(() => {
+    db.prepare('UPDATE staff_setup_codes SET wrong_pins = wrong_pins + 1 WHERE id = ?').run(row.id);
+    const n = (db.prepare('SELECT wrong_pins FROM staff_setup_codes WHERE id = ?').get(row.id) as { wrong_pins: number }).wrong_pins;
+    if (n >= MAX_WRONG_PINS) db.prepare('UPDATE staff_setup_codes SET cancelled_at = ? WHERE id = ?').run(now(), row.id);
+    return n;
+  });
+  if (tries >= MAX_WRONG_PINS) throw new StaffAccessError(401, 'code_cancelled', 'Too many wrong PINs. This code no longer works; ask the owner for a new one.');
+  throw new StaffAccessError(401, 'wrong_pin', `${forDevice ? 'Not a manager PIN' : 'Wrong PIN'}. ${MAX_WRONG_PINS - tries} tries left.`);
+}
+
+export async function redeem(rawCode: unknown, pin: unknown, rawLabel: unknown): Promise<{ name: string; tokens: Partial<Record<AppKey, string>>; apps: AppKey[]; approvedBy?: string }> {
   const row = findLive(rawCode);
+  if (isDevice(row.user_id)) {
+    if (!mini.registerEnabled()) throw new StaffAccessError(400, 'bad_code', 'The Register iPad is switched off. Ask the owner.');
+    if (typeof pin !== 'string' || !/^\d{4,6}$/.test(pin)) throw new StaffAccessError(400, 'bad_pin', 'A manager types their PIN.');
+    const db = table(getDatabase());
+    const approver = await managerByPin(pin);
+    if (!approver) return wrongPin(db, row, true);
+    const label = String(rawLabel ?? '').replace(/\s+/g, ' ').trim().slice(0, 40) || 'Register iPad';
+    const won = db.prepare('UPDATE staff_setup_codes SET used_at = ?, phone_label = ? WHERE id = ? AND used_at IS NULL AND cancelled_at IS NULL')
+      .run(now(), `${label} · approved by ${approver.name}`.slice(0, 80), row.id).changes === 1;
+    if (!won) throw new StaffAccessError(400, 'bad_code', 'That code was just used. Ask the owner for a new one.');
+    const { token } = mini.createDevice(label);
+    return { name: 'Register iPad', tokens: { register: token }, apps: ['register'], approvedBy: approver.name };
+  }
   const p = person(row.user_id);
   if (!isStaff(p) || !p.pin_hash || hiddenIds().has(p.id)) throw new StaffAccessError(400, 'bad_code', 'This code cannot be used. Ask the owner for a new one.');
   if (typeof pin !== 'string' || !/^\d{4,6}$/.test(pin)) throw new StaffAccessError(400, 'bad_pin', 'Type your PIN.');
   const db = table(getDatabase());
-  if (!(await bcrypt.compare(pin, p.pin_hash))) {
-    const tries = withTxn(() => {
-      db.prepare('UPDATE staff_setup_codes SET wrong_pins = wrong_pins + 1 WHERE id = ?').run(row.id);
-      const n = (db.prepare('SELECT wrong_pins FROM staff_setup_codes WHERE id = ?').get(row.id) as { wrong_pins: number }).wrong_pins;
-      if (n >= MAX_WRONG_PINS) db.prepare('UPDATE staff_setup_codes SET cancelled_at = ? WHERE id = ?').run(now(), row.id);
-      return n;
-    });
-    if (tries >= MAX_WRONG_PINS) throw new StaffAccessError(401, 'code_cancelled', 'Too many wrong PINs. This code no longer works; ask the owner for a new one.');
-    throw new StaffAccessError(401, 'wrong_pin', `Wrong PIN. ${MAX_WRONG_PINS - tries} tries left.`);
-  }
+  if (!(await bcrypt.compare(pin, p.pin_hash))) return wrongPin(db, row, false);
   const label = String(rawLabel ?? '').replace(/\s+/g, ' ').trim().slice(0, 40) || `${p.name}'s phone`;
   // Use the code up first (only one phone can win it), then join the apps.
   const won = db.prepare('UPDATE staff_setup_codes SET used_at = ?, phone_label = ? WHERE id = ? AND used_at IS NULL AND cancelled_at IS NULL')
@@ -316,5 +386,6 @@ export function myApps(rawTokens: unknown): AppKey[] {
   if (typeof tokens.deposit === 'string' && dep.deviceCanOpen(tokens.deposit)) out.push('deposit');
   // POS on phone: the phone holds the current shop card (the per-shift approval happens on the phone).
   if (typeof tokens.phone === 'string' && cardMatches(tokens.phone)) out.push('phone');
+  if (typeof tokens.register === 'string' && mini.registerEnabled() && mini.authenticateDevice(tokens.register)) out.push('register');
   return out;
 }
