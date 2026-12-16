@@ -121,6 +121,9 @@ async function main() {
   const acc = await request(app).get('/api/office/accounts').set('Authorization', owner);
   const stands = acc.body.stands.map((a: any) => `${a.stand}:${a.messages}`).sort().join(' ');
   assert(stands === '0001047124:2 0001074034:1', `messages are counted per QR stand (got ${stands})`);
+  assert(acc.body.stands.find((a: any) => a.stand === '0001074034')?.name === 'Day shift QR · ACLEDA …6863-23', 'BackStreet Riverside: the day QR is named until the owner renames it');
+  const { ACCOUNT_BY_CODE } = require('../shared/office-accounts');
+  assert(/evening/.test(ACCOUNT_BY_CODE.get('10215')?.name) && /day/.test(ACCOUNT_BY_CODE.get('10216')?.name) && ACCOUNT_BY_CODE.get('10216')?.type === 'Asset', 'chart of accounts: ACLEDA evening (10215) and day (10216)');
   const named = await request(app).post('/api/office/accounts/name').set('Authorization', owner).send({ stand: '0001047124', name: 'Night QR' });
   assert(named.body.stands.find((a: any) => a.stand === '0001047124')?.name === 'Night QR', 'the owner names a QR stand');
   const badStand = await request(app).post('/api/office/accounts/name').set('Authorization', owner).send({ stand: 'x; drop', name: 'y' });
