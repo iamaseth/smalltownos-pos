@@ -207,6 +207,8 @@ export interface Order {
   whatsapp_receipt_status?: 'sent' | 'partial' | 'pending' | 'failed' | null;
   split_bills_total?: number;
   split_bills_paid?: number;
+  /** Money already paid on the split bills (open tables list shows what is still owed). */
+  split_bills_paid_amount?: number;
 }
 
 export interface OrderItem {

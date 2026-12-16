@@ -111,7 +111,7 @@ const KOT_FONT_STACKS_BY_SCRIPT: Record<string, string> = {
   Hant: `'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Noto Sans TC', monospace`,
   Jpan: `'Yu Gothic', Meiryo, 'Hiragino Sans', 'Noto Sans CJK JP', 'Noto Sans JP', ${KOT_MONOSPACE_TAIL}`,
   Kore: `'Noto Sans', ${KOT_MONOSPACE_TAIL}`,
-  Latn: `'Courier New',monospace`,
+  Latn: `Arial, 'Helvetica Neue', Helvetica, sans-serif`,
   Thai: `'Noto Sans Thai', 'Leelawadee UI', Thonburi, ${KOT_MONOSPACE_TAIL}`,
 };
 
@@ -132,14 +132,16 @@ export function generateKotHtml(
   const base = detectTicketDirection(lang);
   const timezone = resolveKotTimezone(opts.timezone);
 
-  const fontSize = paperWidth === 58 ? '10px' : '12px';
-  const padding = paperWidth === 58 ? '4px' : '6px';
+  // Big print for the kitchen: read from across the room (BackStreet Riverside, Dec 2026).
+  const small = paperWidth === 58;
+  const px = (n80: number) => `${Math.round(small ? n80 * 0.75 : n80)}px`;
+  const fontSize = px(20);
+  const padding = small ? '4px' : '6px';
   const paperWidthCss = paperWidth === 58 ? '58mm' : '80mm';
   const locale = LANGUAGES[lang]?.locale ?? 'en-US';
   const fontFamily = kotFontStackForLanguage(lang);
 
   // Header facts annotated by the direction kernel.
-  const orderNumber = directionalText(String(order.order_number ?? ''), base);
   const createdAt = String(order.created_at ?? '');
   const stationName = String(opts.stationName ?? '');
 
@@ -157,34 +159,43 @@ export function generateKotHtml(
     }));
 
   const itemRows = items.length > 0
-    ? items.map((item) => `
+    ? items.map((item, index) => `
+        ${index > 0 ? '<hr style="border:0;border-top:1px dashed #000;margin:0;">' : ''}
         <div style="margin:${padding} 0;">
-          <div style="font-weight:bold;">${escapeHtml(item.quantity)}x ${directionalValue(item.name, base)}</div>
+          <div style="font-weight:900;font-size:${px(24)};line-height:1.15;">${escapeHtml(item.quantity)} × ${directionalValue(item.name, base)}</div>
           ${item.addons.map((addon) => {
             const qty = ('quantity' in addon && typeof addon.quantity === 'number' && addon.quantity) || 1;
             const suffix = qty > 1 ? ` x${qty}` : '';
-            return `<div style="padding-inline-start:1em;">+ ${escapeHtml(addon.name)}${escapeHtml(suffix)}</div>`;
+            return `<div style="padding-inline-start:1.1em;font-weight:bold;font-size:${px(21)};line-height:1.2;">+ ${escapeHtml(addon.name)}${escapeHtml(suffix)}</div>`;
           }).join('')}
-          ${item.specialInstructions ? `<div style="padding-inline-start:1em;font-style:italic;">&gt;&gt; ${directionalValue(item.specialInstructions, base)}</div>` : ''}
+          ${item.specialInstructions ? `<div style="margin-inline-start:1.1em;margin-top:3px;display:inline-block;background:#000;color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact;font-weight:900;font-size:${px(22)};padding:2px 6px;text-transform:uppercase;">!! ${directionalValue(item.specialInstructions, base)}</div>` : ''}
         </div>
       `).join('')
     : `<div style="margin:${padding} 0;">${escapeHtml(tr('print.kot.noPendingItems'))}</div>`;
 
+  const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
+  const tableName = order.table?.name ? directionalText(String(order.table.name), base) : null;
+  const toGoName = order.type === 'takeaway' && order.tab_name ? directionalText(String(order.tab_name), base) : null;
+  const readyAt = order.type === 'takeaway' ? readyTimeOf(order.special_instructions) : null;
+  const shortNumber = String(order.order_number ?? '').split('-').pop() ?? '';
+  const timeText = formatTime(createdAt, locale, timezone ? { timeZone: timezone } : undefined);
+
   return `
     <div class="kot-container" lang="${escapeHtml(locale)}" dir="${base}" style="width:100%;max-width:${paperWidthCss};min-width:0;box-sizing:border-box;overflow-wrap:anywhere;word-break:break-word;text-align:start;padding:${padding};font-family:${fontFamily};font-size:${fontSize};">
-      <h2 style="margin:0 0 ${padding} 0;font-size:${paperWidth === 58 ? '14px' : '16px'};text-align:center;">${escapeHtml(tr('print.kot.banner'))}</h2>
-      ${stationName ? `<p style="margin:2px 0;">${escapeHtml(tr('print.kot.station'))}: ${directionalValue(directionalText(stationName, base), base)}</p>` : ''}
-      <p style="margin:2px 0;font-weight:bold;">${formatOrderNumberLabel(tr('pos.orderNumber'), orderNumber, base)}</p>
-      ${order.table?.name ? `<p style="margin:2px 0;">${escapeHtml(labelWithoutPlaceholder(tr('pos.tableLabel')))}: ${directionalValue(directionalText(String(order.table.name), base), base)}</p>` : ''}
-      ${orderType ? `<p style="margin:2px 0;">${escapeHtml(tr('print.kot.type'))}: ${escapeHtml(orderType)}</p>` : ''}
-      ${order.type === 'takeaway' && order.tab_name ? `<p style="margin:2px 0;font-weight:bold;font-size:1.2em;">TO GO: ${directionalValue(directionalText(String(order.tab_name), base), base)}</p>` : ''}
-      ${order.type === 'takeaway' && readyTimeOf(order.special_instructions) ? `<p style="margin:2px 0;font-weight:bold;font-size:1.2em;">READY ${escapeHtml(String(readyTimeOf(order.special_instructions)))}</p>` : ''}
-      ${order.customer?.name && !(order.type === 'takeaway' && order.tab_name === order.customer.name) ? `<p style="margin:2px 0;">${escapeHtml(tr('pos.customer'))}: ${directionalValue(directionalText(String(order.customer.name), base), base)}</p>` : ''}
-      <p style="margin:2px 0;">${escapeHtml(`${tr('print.time')}: ${formatTime(createdAt, locale, timezone ? { timeZone: timezone } : undefined)}`)}</p>
-      <hr style="border:1px dashed #000;margin:${padding} 0;">
+      <h2 style="margin:0;font-size:${px(15)};font-weight:bold;text-align:center;">${escapeHtml(tr('print.kot.banner'))}</h2>
+      ${tableName ? `<div style="text-align:center;font-weight:900;font-size:${px(44)};line-height:1.1;">${escapeHtml(labelWithoutPlaceholder(tr('pos.tableLabel')).toUpperCase())} ${directionalValue(tableName, base)}</div>` : ''}
+      ${toGoName ? `<div style="text-align:center;font-weight:900;font-size:${px(34)};line-height:1.1;">TO GO: ${directionalValue(toGoName, base)}</div>` : ''}
+      ${readyAt ? `<div style="text-align:center;font-weight:900;font-size:${px(26)};">READY ${escapeHtml(String(readyAt))}</div>` : ''}
+      <div style="display:flex;justify-content:space-between;gap:6px;font-weight:bold;font-size:${px(18)};margin:2px 0;">
+        <span>${orderType ? escapeHtml(orderType) : ''}</span><span>${escapeHtml(timeText)}</span>
+      </div>
+      ${stationName ? `<p style="margin:0;font-size:${px(14)};">${escapeHtml(tr('print.kot.station'))}: ${directionalValue(directionalText(stationName, base), base)}</p>` : ''}
+      ${order.customer?.name && !(order.type === 'takeaway' && order.tab_name === order.customer.name) ? `<p style="margin:0;font-size:${px(14)};">${escapeHtml(tr('pos.customer'))}: ${directionalValue(directionalText(String(order.customer.name), base), base)}</p>` : ''}
+      <p style="margin:0;font-size:${px(13)};" title="${escapeHtml(String(order.order_number ?? ''))}">${formatOrderNumberLabel(tr('pos.orderNumber'), directionalText(shortNumber, base), base)}</p>
+      <hr style="border:0;border-top:3px solid #000;margin:${padding} 0;">
       ${itemRows}
-      <hr style="border:1px dashed #000;margin:${padding} 0;">
-      <p style="margin:2px 0;text-align:center;">${escapeHtml(`--- ${tr('print.kot.end')} ---`)}</p>
+      <hr style="border:0;border-top:3px solid #000;margin:${padding} 0;">
+      <p style="margin:2px 0;text-align:center;font-size:${px(15)};">${escapeHtml(`${itemCount} · ${tr('print.kot.end')}`)}</p>
     </div>
   `;
 }

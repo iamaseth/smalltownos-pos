@@ -5,6 +5,8 @@
  * internet, the accountant… plus every vendor from Purchasing with its payment extras. The
  * "name on the bank statement" is how the statement upload will recognise each payee later.
  */
+import { TalentPay } from '@/components/payables/TalentPay';
+import { WhoWePayImport } from '@/components/payables/WhoWePayImport';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import api from '@/lib/api';
@@ -212,16 +214,56 @@ function Editor({ payee, kinds, onClose, onSaved }: { payee: Payee | null; kinds
 }
 
 interface OverviewRow {
-  key: string; group: 'bill' | 'vendor' | 'staff' | 'owner'; name: string; kindLabel: string; howMuch: string; due: string;
+  key: string; group: 'bill' | 'vendor' | 'staff' | 'owner' | 'talent'; name: string; kindLabel: string; howMuch: string; due: string;
   status: { text: string; tone: 'ok' | 'warn' | 'neutral' }; dueCents: number; paidCents: number; lateCents: number;
-  open: { payee?: string; staff?: string };
+  open: { payee?: string; staff?: string; act?: string };
 }
 interface Overview {
   month: string; totals: { dueCents: number; paidCents: number; lateCount: number; lateCents: number };
-  counts: Record<'all' | 'bill' | 'vendor' | 'staff' | 'owner', number>; rows: OverviewRow[]; salariesHidden: boolean;
+  counts: Record<'all' | 'bill' | 'vendor' | 'staff' | 'owner' | 'talent', number>; rows: OverviewRow[]; salariesHidden: boolean;
 }
-type Filter = 'all' | 'bill' | 'vendor' | 'staff' | 'owner';
-const FILTERS: [Filter, string][] = [['all', 'All'], ['bill', 'Bills'], ['vendor', 'Vendors'], ['staff', 'Staff'], ['owner', 'Owners and partners']];
+type Filter = 'all' | 'bill' | 'vendor' | 'staff' | 'owner' | 'talent';
+const SECTIONS_KEY = 'backstreet.whoWePay.sections';
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const SECTIONS: { group: Exclude<Filter, 'all'>; label: string; head: string; empty: string; summary: (rows: OverviewRow[]) => string }[] = [
+  { group: 'staff', label: 'Staff', head: 'bg-emerald-50', empty: 'No salaries yet: add them on Staff → Pay.', summary: (r) => plural(r.length, 'person', 'people') },
+  { group: 'talent', label: 'Talent and events', head: 'bg-emerald-50', empty: 'No act nights this month.', summary: (r) => `${plural(new Set(r.map((x) => x.name)).size, 'act', 'acts')}, ${plural(r.length, 'night', 'nights')}` },
+  { group: 'vendor', label: 'Vendors', head: 'bg-emerald-50', empty: 'No vendors yet: add them in Purchasing → Vendors or Import from a sheet.', summary: (r) => `${r.length}${r.some(owing) ? ` · ${plural(r.filter(owing).length, 'to pay', 'to pay')}` : ''}` },
+  { group: 'bill', label: 'Bills and services', head: 'bg-emerald-50', empty: 'Water, garbage, WiFi, rent, EDC: add them or Import from a sheet.', summary: (r) => String(r.length) },
+  { group: 'owner', label: 'Owners and partners', head: 'bg-emerald-50', empty: 'Nothing for owners or partners this month.', summary: (r) => String(r.length) },
+];
+/** Something still to pay (or late) this month. */
+function owing(r: OverviewRow): boolean { return r.dueCents > 0 || r.lateCents > 0; }
+type PillTone = 'late' | 'due' | 'paid' | 'missing' | 'none';
+const PILL: Record<PillTone, string> = {
+  late: 'rounded-md bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800',
+  due: 'rounded-md bg-muted px-2 py-0.5 text-xs text-foreground',
+  paid: 'rounded-md bg-green-100 px-2 py-0.5 text-xs text-green-800',
+  missing: 'rounded-md bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900',
+  none: 'text-xs text-muted-foreground',
+};
+const ROW = 'grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 px-4 py-2.5 text-left hover:bg-muted/60 sm:grid-cols-[minmax(0,1fr)_7rem_5.5rem_7rem]';
+function pillOf(r: OverviewRow): { text: string; tone: PillTone } {
+  if (r.lateCents > 0) return { text: 'Late', tone: 'late' };
+  if (r.group === 'talent' && r.howMuch === 'price?' && r.paidCents === 0) return { text: 'Price missing', tone: 'missing' };
+  if (r.dueCents > 0) return { text: r.status.text.startsWith('Pay later') ? r.status.text : 'To pay', tone: r.status.tone === 'warn' ? 'late' : 'due' };
+  if (r.paidCents > 0) return { text: 'Paid', tone: 'paid' };
+  return { text: r.status.text, tone: 'none' };
+}
+/** Talent rows of the same act together: one line per act, its nights inside. */
+function actGroups(rows: OverviewRow[]) {
+  const by = new Map<string, OverviewRow[]>();
+  for (const r of rows) by.set(r.name, [...(by.get(r.name) ?? []), r]);
+  return [...by.entries()].map(([name, list]) => {
+    const days = list.map((r) => r.kindLabel.replace(/^Act · /, ''));
+    const dueCents = list.reduce((a, r) => a + r.dueCents, 0);
+    const noPrice = list.filter((r) => r.howMuch === 'price?' && r.paidCents === 0).length;
+    const late = list.some((r) => r.lateCents > 0);
+    const pill: { text: string; tone: PillTone } = late ? { text: 'Late', tone: 'late' } : noPrice ? { text: 'Price missing', tone: 'missing' }
+      : dueCents > 0 ? { text: 'To pay', tone: 'due' } : { text: 'Paid', tone: 'paid' };
+    return { name, rows: list, dueCents, noPrice, pill, dates: days[0] === days[days.length - 1] ? days[0] : `${days[0]} – ${days[days.length - 1]}` };
+  }).sort((a, b) => Number(b.pill.tone === 'late') - Number(a.pill.tone === 'late') || b.dueCents - a.dueCents);
+}
 const monthName = (m: string) => new Date(`${m}-01T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const shiftMonth = (m: string, n: number) => { const d = new Date(`${m}-01T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
 
@@ -236,9 +278,14 @@ export function WhoWePayCard() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [err, setErr] = useState<string | null>(null);
-  const [filter, setFilter] = useState<Filter>('all');
   const [q, setQ] = useState('');
+  const [openState, setOpenState] = useState<Record<string, boolean>>(() => {
+    try { return JSON.parse(localStorage.getItem(SECTIONS_KEY) || '{}') as Record<string, boolean>; } catch { return {}; }
+  });
+  const [openActs, setOpenActs] = useState<Record<string, boolean>>({});
+  const [moreVendors, setMoreVendors] = useState(false);
   const [editing, setEditing] = useState<Payee | null | 'new'>(null);
+  const [importing, setImporting] = useState(false);
   const router = useRouter();
   const pathname = usePathname() || '';
   const load = useCallback(() => Promise.all([
@@ -247,62 +294,129 @@ export function WhoWePayCard() {
   ]).catch((e) => setErr(errorText(e))), [month]);
   useEffect(() => { load(); }, [load]);
   const byKey = useMemo(() => new Map(payees.map((p) => [p.key, p])), [payees]);
-  const shown = useMemo(() => (overview?.rows ?? []).filter((r) => (filter === 'all' || r.group === filter)
-    && (!q || `${r.name} ${r.kindLabel} ${(byKey.get(r.key)?.statementNames ?? []).join(' ')}`.toLowerCase().includes(q.toLowerCase()))), [overview, filter, q, byKey]);
+  const shown = useMemo(() => (overview?.rows ?? []).filter((r) => !q
+    || `${r.name} ${r.kindLabel} ${(byKey.get(r.key)?.statementNames ?? []).join(' ')}`.toLowerCase().includes(q.toLowerCase())), [overview, q, byKey]);
+  const sections = useMemo(() => SECTIONS.filter((sec) => sec.group !== 'staff' || (overview && !overview.salariesHidden)).map((sec) => {
+    const rows = shown.filter((r) => r.group === sec.group);
+    return { ...sec, rows, count: rows.length, dueCents: rows.reduce((a, r) => a + r.dueCents, 0), lateCents: rows.reduce((a, r) => a + r.lateCents, 0) };
+  }), [shown, overview]);
+  const isOpen = (sec: { group: string; dueCents: number; lateCents: number }) => (q ? true : openState[sec.group] ?? (sec.dueCents > 0 || sec.lateCents > 0));
+  const toggle = (group: string, now: boolean) => setOpenState((old) => {
+    const next = { ...old, [group]: !now };
+    try { localStorage.setItem(SECTIONS_KEY, JSON.stringify(next)); } catch { /* private mode: not remembered */ }
+    return next;
+  });
+  const [payAct, setPayAct] = useState<string | null>(null);
   const openRow = (r: OverviewRow) => {
+    // An act (Events → Talent pay): open its Pay window right here.
+    if (r.open.act) { if (r.status.tone !== 'ok') setPayAct(r.open.act); return; }
     if (r.open.payee) { const p = byKey.get(r.open.payee); if (p) setEditing(p); return; }
     // Salaries and advances live on the Staff page (not on the Payables phone app).
     if (r.open.staff && !pathname.startsWith('/payables-app')) router.push('/staff');
   };
-  const tone = (t: OverviewRow['status']['tone']) => (t === 'ok' ? 'text-green-700' : t === 'warn' ? 'font-semibold text-amber-700' : 'text-muted-foreground');
+  const rowButton = (r: OverviewRow, nested: boolean) => {
+    const p = r.open.payee ? byKey.get(r.open.payee) : undefined;
+    const extra = p ? [p.qrLabel ? `QR ${p.qrLabel}` : p.hasQr ? 'QR' : 'No QR yet', p.ourAccountNo ? `our no. ${p.ourAccountNo}` : '', p.phone ?? ''].filter(Boolean).join(' · ') : '';
+    const pill = pillOf(r);
+    return (
+      <button type="button" onClick={() => openRow(r)} className={`${ROW} ${nested ? 'ps-8' : ''}`}>
+        <span className="min-w-0">
+          <span className="font-medium">{nested ? r.kindLabel.replace(/^Act · /, '') : r.name}</span>
+          <span className="block truncate text-xs text-muted-foreground">{nested ? (r.howMuch === 'price?' && r.paidCents === 0 ? 'no price yet' : '') : [r.group === 'talent' ? r.kindLabel.replace(/^Act · /, '') : r.kindLabel, extra].filter(Boolean).join(' · ')}</span>
+        </span>
+        <span className="hidden text-xs text-muted-foreground sm:block">{r.due === '—' ? '' : `Due ${r.due}`}</span>
+        <span className="text-right tabular-nums">{r.dueCents ? usd(r.dueCents) : r.paidCents ? usd(r.paidCents) : ''}</span>
+        <span className={`justify-self-end ${PILL[pill.tone]}`}>{pill.text}</span>
+      </button>
+    );
+  };
 
   return (
     <section className="rounded-2xl border border-border bg-card overflow-hidden" aria-label={COPY.title}>
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
         <h2 className="text-lg font-bold me-2">{COPY.title}</h2>
-        {FILTERS.filter(([k]) => k !== 'staff' || (overview && !overview.salariesHidden)).map(([k, text]) => (
-          <button key={k} type="button" onClick={() => setFilter(k)} aria-pressed={filter === k}
-            className={`rounded-lg px-3 py-1 text-sm ${filter === k ? 'bg-foreground text-background' : 'text-muted-foreground hover:bg-muted'}`}>
-            {text}{overview ? ` · ${overview.counts[k]}` : ''}
-          </button>
-        ))}
-        <input aria-label={COPY.search} placeholder={COPY.search} className="ms-auto w-40 rounded-lg border border-border bg-background px-2 py-1 text-sm" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input aria-label={COPY.search} placeholder="Find a name" className="ms-auto w-40 rounded-lg border border-border bg-background px-2 py-1 text-sm" value={q} onChange={(e) => setQ(e.target.value)} />
+        <Button size="sm" variant="outline" onClick={() => setImporting(true)}>Import from a sheet</Button>
         <Button size="sm" onClick={() => setEditing('new')}>{COPY.add}</Button>
       </div>
       {overview && (
-        <div className="grid grid-cols-1 gap-2 border-b border-border px-4 py-3 sm:grid-cols-[auto_1fr_1fr_1fr] sm:items-center">
+        <div className="border-b border-border"><div className="grid max-w-3xl grid-cols-1 gap-2 px-4 py-3 sm:grid-cols-[auto_1fr_1fr_1fr] sm:items-center">
           <div className="flex items-center gap-1 text-sm font-semibold">
             <button type="button" aria-label="Previous month" onClick={() => setMonth((m) => shiftMonth(m, -1))} className="rounded px-2 py-1 hover:bg-muted">‹</button>
             <span className="min-w-28 text-center">{monthName(month)}</span>
             <button type="button" aria-label="Next month" onClick={() => setMonth((m) => shiftMonth(m, 1))} className="rounded px-2 py-1 hover:bg-muted">›</button>
           </div>
-          <div className="rounded-lg bg-muted px-3 py-2"><p className="text-xs text-muted-foreground">Still to pay</p><p className="text-lg font-bold tabular-nums">{usd(overview.totals.dueCents)}</p></div>
-          <div className="rounded-lg bg-muted px-3 py-2"><p className="text-xs text-muted-foreground">Paid this month</p><p className="text-lg font-bold tabular-nums">{usd(overview.totals.paidCents)}</p></div>
-          <div className={`rounded-lg px-3 py-2 ${overview.totals.lateCount ? 'bg-amber-100 text-amber-900' : 'bg-muted'}`}><p className="text-xs">Late</p><p className="text-lg font-bold tabular-nums">{overview.totals.lateCount ? `${overview.totals.lateCount} · ${usd(overview.totals.lateCents)}` : 'None'}</p></div>
-        </div>
+          <div className="rounded-lg border border-slate-200 bg-white px-3 py-2"><p className="text-xs text-slate-500">Still to pay</p><p className="text-xl font-bold tabular-nums">{usd(overview.totals.dueCents)}</p></div>
+          <div className="rounded-lg border border-slate-200 bg-white px-3 py-2"><p className="text-xs text-slate-500">Paid this month</p><p className="text-xl font-bold tabular-nums text-green-700">{usd(overview.totals.paidCents)}</p></div>
+          <div className={`rounded-lg border px-3 py-2 ${overview.totals.lateCount ? 'border-red-200 bg-red-50 text-red-700' : 'border-slate-200 bg-white'}`}><p className="text-xs text-slate-500">Late</p><p className="text-xl font-bold tabular-nums">{overview.totals.lateCount ? `${overview.totals.lateCount} · ${usd(overview.totals.lateCents)}` : 'None'}</p></div>
+        </div></div>
       )}
       {err && <p className="px-4 pt-3 text-sm font-medium text-red-600">{err}</p>}
-      {overview && shown.length === 0 && <p className="px-4 py-6 text-sm text-muted-foreground">{COPY.empty}</p>}
-      <ul className="divide-y divide-border text-sm">
-        {shown.map((r) => {
-          const p = r.open.payee ? byKey.get(r.open.payee) : undefined;
-          const extra = p ? [p.qrLabel ? `QR ${p.qrLabel}` : p.hasQr ? 'QR' : 'No QR yet', p.ourAccountNo ? `our no. ${p.ourAccountNo}` : '', p.phone ?? ''].filter(Boolean).join(' · ') : '';
-          return (
-            <li key={r.key}>
-              <button type="button" onClick={() => openRow(r)} className="grid w-full grid-cols-[1fr_auto] items-center gap-x-3 px-4 py-2.5 text-left hover:bg-muted/50 sm:grid-cols-[1fr_9rem_6rem_14rem]">
-                <span className="min-w-0">
-                  <span className="font-medium">{r.name}</span> <span className="text-muted-foreground">· {r.kindLabel}</span>
-                  {extra && <span className="block truncate text-xs text-muted-foreground">{extra}</span>}
-                </span>
-                <span className="hidden text-xs text-muted-foreground sm:block">{r.howMuch}</span>
-                <span className="hidden text-xs text-muted-foreground sm:block">{r.due === '—' ? '' : `Due ${r.due}`}</span>
-                <span className={`text-right text-xs ${tone(r.status.tone)}`}>{r.status.text}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">Rent, EDC and other bills show &quot;paid&quot; and &quot;late&quot; once their payments are recorded (bill upload or bank statements). Vendor bills and salaries are already counted.</p>
+      {overview && q && shown.length === 0 && <p className="px-4 py-6 text-sm text-muted-foreground">Nobody called &quot;{q}&quot;.</p>}
+      {overview && (overview.rows.length === 0 ? <p className="px-4 py-6 text-sm text-muted-foreground">{COPY.empty}</p> : (
+        <div className="max-w-3xl space-y-3 px-3 py-3 sm:px-4">
+          {sections.filter((sec) => !q || sec.count > 0).map((sec) => {
+            const open = isOpen(sec);
+            const late = sec.lateCents > 0;
+            return (
+              <div key={sec.group} className="overflow-hidden rounded-xl border border-emerald-200">
+                <button type="button" aria-expanded={open} onClick={() => toggle(sec.group, open)}
+                  className={`grid w-full grid-cols-[1fr_auto_auto] items-center gap-3 border-b border-emerald-200 px-4 py-2.5 text-left text-emerald-950 hover:bg-emerald-100 ${sec.head}`}>
+                  <span className="min-w-0"><span className="text-base font-bold">{sec.label}</span> <span className="text-sm text-emerald-800/70">· {sec.summary(sec.rows)}</span></span>
+                  <span className="text-right">
+                    <span className="block text-base font-bold tabular-nums">{usd(sec.dueCents)}</span>
+                    {late ? <span className="mt-0.5 inline-block rounded bg-red-50 px-1.5 text-xs font-semibold text-red-700">late {usd(sec.lateCents)}</span>
+                      : <span className="block text-xs text-emerald-800/70">to pay</span>}
+                  </span>
+                  <span aria-hidden className="w-5 text-center text-emerald-700">{open ? '▾' : '▸'}</span>
+                </button>
+                {open && (
+                  sec.count === 0 ? <p className="border-t border-border px-4 py-3 text-sm text-muted-foreground">{sec.empty}</p>
+                  : sec.group === 'talent' ? (
+                    <ul className="divide-y divide-border border-t border-border text-sm [&>li:nth-child(even)]:bg-muted/40">
+                      {actGroups(sec.rows).map((g) => {
+                        const gOpen = !!openActs[g.name] || g.rows.length === 1;
+                        return (
+                          <li key={g.name}>
+                            {g.rows.length > 1 && (
+                              <button type="button" aria-expanded={gOpen} onClick={() => setOpenActs((o) => ({ ...o, [g.name]: !gOpen }))} className={ROW}>
+                                <span className="min-w-0"><span className="font-medium">{g.name}</span>
+                                  <span className="block truncate text-xs text-muted-foreground">{g.rows.length} nights · {g.dates}{g.noPrice ? ` · ${g.noPrice} with no price` : ''}</span></span>
+                                <span className="hidden text-xs text-muted-foreground sm:block">{gOpen ? 'tap to close' : 'tap to see nights'}</span>
+                                <span className="text-right tabular-nums">{usd(g.dueCents)}</span>
+                                <span className={`justify-self-end ${PILL[g.pill.tone]}`}>{g.pill.text}</span>
+                              </button>
+                            )}
+                            {gOpen && (
+                              <ul className={g.rows.length > 1 ? 'divide-y divide-border bg-muted/20' : ''}>
+                                {g.rows.map((r) => <li key={r.key}>{rowButton(r, g.rows.length > 1)}</li>)}
+                              </ul>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <ul className="divide-y divide-border border-t border-border text-sm [&>li:nth-child(even)]:bg-muted/40">
+                      {(sec.group === 'vendor' && !moreVendors && !q ? sec.rows.filter(owing) : sec.rows).map((r) => <li key={r.key}>{rowButton(r, false)}</li>)}
+                      {sec.group === 'vendor' && !q && sec.rows.some((r) => !owing(r)) && (
+                        <li>
+                          <button type="button" onClick={() => setMoreVendors((v) => !v)} className="w-full px-4 py-2.5 text-left text-sm text-muted-foreground hover:bg-muted/50">
+                            {moreVendors ? 'Hide vendors with nothing to pay' : `${sec.rows.filter((r) => !owing(r)).length} more vendors with nothing to pay this month · Show`}
+                          </button>
+                        </li>
+                      )}
+                    </ul>
+                  )
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+      <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">Rent, EDC and other bills show &quot;paid&quot; and &quot;late&quot; once their payments are recorded (bill upload or bank statements). Vendor bills, salaries and acts (Talent) are already counted.</p>
+      <WhoWePayImport open={importing} onClose={() => setImporting(false)} onDone={() => { void load(); }} />
+      {payAct && <TalentPay key={payAct} payId={payAct} onDone={() => { setPayAct(null); void load(); }} />}
       {editing && <Editor key={editing === 'new' ? 'new' : editing.key} payee={editing === 'new' ? null : editing} kinds={kinds} onClose={() => setEditing(null)} onSaved={load} />}
     </section>
   );

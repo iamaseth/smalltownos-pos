@@ -31,7 +31,7 @@ export class StaffAccessError extends Error {
   constructor(public statusCode: number, public code: string, message: string) { super(message); }
 }
 
-export type AppKey = 'purchasing' | 'payables' | 'phone' | 'events' | 'staffpay' | 'deposit';
+export type AppKey = 'purchasing' | 'payables' | 'phone' | 'events' | 'talentpay' | 'staffpay' | 'deposit';
 interface AppDef { key: AppKey; name: string; available: boolean; note?: string; path?: string; tokenKey?: string; on?: string[]; any?: string[] }
 
 /** In card order. Only "available" ones can be switched and joined with a setup code. */
@@ -39,7 +39,8 @@ export const APPS: AppDef[] = [
   { key: 'purchasing', name: 'Purchasing', available: true, path: '/purchasing', tokenKey: 'backstreet.buyPhone', on: ['purchasing.order'], any: ['purchasing.order', 'purchasing.receive', 'purchasing.vendors.manage'] },
   { key: 'payables', name: 'Payables', available: true, path: '/payables-app', tokenKey: 'backstreet.payPhone', on: ['payables.manage'], any: ['payables.manage'] },
   { key: 'events', name: 'Events', available: true, path: '/events-app', tokenKey: 'backstreet.payPhone', on: ['events.manage'], any: ['events.manage'] },
-  { key: 'staffpay', name: 'Staff pay', available: true, path: '/payables-app?tab=staff', tokenKey: 'backstreet.payPhone', on: ['staff.pay'], any: ['staff.pay'] },
+  { key: 'talentpay', name: 'Payroll: talent and events', available: true, path: '/payables-app?tab=talent', tokenKey: 'backstreet.payPhone', on: ['events.pay'], any: ['events.pay'] },
+  { key: 'staffpay', name: 'Payroll: staff', available: true, path: '/payables-app?tab=staff', tokenKey: 'backstreet.payPhone', on: ['staff.pay'], any: ['staff.pay'] },
   // Bank deposits: the Deposit app (deposit-app.ts) with its own phone token, joined with the same code.
   { key: 'deposit', name: 'Deposit', available: true, path: '/deposit', tokenKey: 'backstreet.depositPhone', on: ['cash.bank-deposits'], any: ['cash.bank-deposits'] },
   // POS on phone: the setup code also gives the phone the shop card, so no card to scan. Each shift the
@@ -93,9 +94,9 @@ interface Person { id: string; name: string; role: string; is_active: number; pi
 function person(userId: string): Person | undefined {
   return getDatabase().prepare('SELECT id, name, role, is_active, pin_hash, email FROM users WHERE id = ?').get(userId) as Person | undefined;
 }
-/** Real staff: not the owner (the Office has its own login), not device accounts. */
+/** Real people with a till login, the owner too (her phone gets the apps, never the Office); not device accounts. */
 function isStaff(p: Person | undefined): p is Person {
-  return !!p && p.is_active === 1 && p.role !== 'owner' && !String(p.email || '').endsWith('@device.local') && p.id !== 'staff-phone';
+  return !!p && p.is_active === 1 && !String(p.email || '').endsWith('@device.local') && p.id !== 'staff-phone';
 }
 const HIDDEN = 'staff_access_hidden';
 function hiddenIds(): Set<string> {
@@ -310,6 +311,8 @@ export function myApps(rawTokens: unknown): AppKey[] {
   if (typeof tokens.payables === 'string' && pay.deviceCanOpen(tokens.payables, 'staff.pay')) out.push('staffpay');
   // Events also rides on the Payables phone approval, with its own switch (events · manage).
   if (typeof tokens.payables === 'string' && pay.deviceCanOpen(tokens.payables, 'events.manage')) out.push('events');
+  // Talent pay (paying the acts) rides on it too, with its own switch (events · pay).
+  if (typeof tokens.payables === 'string' && pay.deviceCanOpen(tokens.payables, 'events.pay')) out.push('talentpay');
   if (typeof tokens.deposit === 'string' && dep.deviceCanOpen(tokens.deposit)) out.push('deposit');
   // POS on phone: the phone holds the current shop card (the per-shift approval happens on the phone).
   if (typeof tokens.phone === 'string' && cardMatches(tokens.phone)) out.push('phone');

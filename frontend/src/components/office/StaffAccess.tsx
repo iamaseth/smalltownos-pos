@@ -10,7 +10,7 @@ import api from '@/lib/api';
  * remove a lost phone. The phone joins with the code plus the person's own PIN (/join).
  */
 
-type AppKey = 'purchasing' | 'payables' | 'events' | 'staffpay' | 'phone';
+type AppKey = 'purchasing' | 'payables' | 'events' | 'talentpay' | 'staffpay' | 'deposit' | 'phone';
 interface AppRow { key: AppKey; name: string; available: boolean; on: boolean; note: string | null }
 interface Phone { label: string; joinedAt: string; lastUsedAt: string | null; apps: string[] }
 interface Card { id: string; name: string; role: string; hasPin: boolean; apps: AppRow[]; code: { createdAt: string; expiresMs: number; createdBy: string } | null; lastJoinedAt: string | null; phones: Phone[] }

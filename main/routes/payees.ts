@@ -5,6 +5,7 @@ import { requirePermission } from '../services/authorization';
 import { hasPermission } from '../services/authorization';
 import { payablesOverview } from '../services/payables-overview';
 import { PayeeError, getPayee, listPayees, payeeQr, removePayee, savePayee, setPayeeQr, type Actor } from '../services/payees';
+import { importWhoWePay, rowsFromTable, tableFromXlsx } from '../services/payee-import';
 
 /** Who we pay (see services/payees.ts). Only people with `payables.manage`: owners, and whoever the owner allows (Ly). */
 const router = Router();
@@ -38,6 +39,23 @@ router.get('/overview', (req, res) => {
   }
 });
 router.get('/', (_req, res) => { try { res.json(listPayees()); } catch (e) { fail(res, e); } });
+// Import from a sheet: preview (dry_run, the default), then confirm. Body: { table: [[…headers], […], …] } or { xlsx: base64 }.
+router.post('/import', async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const table = body.xlsx ? await tableFromXlsx(String(body.xlsx)) : (Array.isArray(body.table) ? body.table : []);
+    const userId = String((req as unknown as { user?: { userId?: string | number } }).user?.userId ?? '');
+    const can = (p: Parameters<typeof hasPermission>[1]) => !!userId && hasPermission(userId, p);
+    res.json(importWhoWePay(rowsFromTable(table), {
+      dryRun: body.dry_run !== false, actorName: actor(req).name,
+      rights: { vendors: can('supplies.manage'), payables: true, events: can('events.manage') },
+    }));
+  } catch (e) {
+    const err = e as { statusCode?: number; message?: string; result?: unknown };
+    if (err.statusCode) { res.status(err.statusCode).json({ error: err.message, result: err.result }); return; }
+    fail(res, e);
+  }
+});
 router.post('/', (req, res) => { try { res.json(savePayee(null, req.body ?? {}, actor(req))); } catch (e) { fail(res, e); } });
 router.get('/:key', (req, res) => { try { res.json(getPayee(req.params.key)); } catch (e) { fail(res, e); } });
 router.put('/:key', (req, res) => { try { res.json(savePayee(req.params.key, req.body ?? {}, actor(req))); } catch (e) { fail(res, e); } });

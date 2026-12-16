@@ -471,7 +471,8 @@ export default function OrdersPage() {
 
   const paymentStatusOf = (order: Order): 'paid' | 'partial' | 'unpaid' | null => {
     if (order.status === 'cancelled') return null;
-    if (order.bill?.payment_status === 'paid') return 'paid';
+    // A refund (part or whole) happens after the bill was paid: it is not money still to collect.
+    if (['paid', 'refunded', 'partially_refunded'].includes(String(order.bill?.payment_status ?? ''))) return 'paid';
     if (order.bill?.payment_status === 'partial') return 'partial';
     return 'unpaid';
   };
@@ -1321,6 +1322,7 @@ export default function OrdersPage() {
           onClose={() => setPaymentBill(null)}
           onPaid={handlePaymentComplete}
           onBillUpdate={(updated) => setPaymentBill(updated)}
+          onVoided={() => { void fetchOrders(); }}
         />
       )}
 

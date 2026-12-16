@@ -1805,6 +1805,16 @@ export default function POSPage() {
           onClose={() => setPaymentBill(null)}
           onPaid={handlePaymentComplete}
           onBillUpdate={(updated) => setPaymentBill(updated)}
+          onVoided={(voided) => {
+            // Voided from the Pay screen: same clean-up as Void ticket on the bill screen.
+            if (pendingOrder && String(pendingOrder.id) === String(voided.id)) {
+              setPendingOrder(null);
+              if (cart.items.length === 0) cart.clearCart();
+            }
+            setCheckoutTable(null);
+            void refreshTables();
+            void refreshOpenTabs();
+          }}
         />
       )}
 

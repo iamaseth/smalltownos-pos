@@ -13,7 +13,7 @@ interface Shift {
 }
 interface ShiftType { id: string; label: string; start_time: string; end_time: string }
 interface StaffMember { id: string; name: string; role: string; schedule_only: number; target_days_per_week: number | null; job_label: string | null; on_schedule?: number }
-interface ScheduleData { shifts: Shift[]; shift_types: ShiftType[]; staff: StaffMember[]; timezone: string; can_manage: boolean }
+interface ScheduleData { shifts: Shift[]; shift_types: ShiftType[]; staff: StaffMember[]; timezone: string; can_manage: boolean; limits?: { off: Record<string, Record<string, string>>; hours: Record<string, string[]> } | null }
 
 const COLORS = [
   'bg-sky-100 border-sky-300 text-sky-950', 'bg-violet-100 border-violet-300 text-violet-950',
@@ -127,18 +127,29 @@ export default function StaffSchedulePage() {
   const belowTarget = staff.filter((p) => p.target_days_per_week != null && daysFor(p.id) < p.target_days_per_week).length;
   const today = todayIn(timezone);
   const name = (id: string) => staff.find((p) => p.id === id)?.name ?? 'Staff';
+  /** Off (a day off or the usual day off) or "From 17:00", from Staff → Staff / Days off. */
+  const limitOf = (staffId: string, day: string): string | null => {
+    const off = data?.limits?.off?.[staffId]?.[day];
+    if (off) return `Off · ${off}`;
+    const h = data?.limits?.hours?.[staffId]?.[(new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7];
+    if (h === 'off') return 'Usual day off';
+    if (h && h !== 'all') return `From ${h}`;
+    return null;
+  };
 
   const place = (staffId: string, workDate: string, typeId: string) => run(async () => {
     try {
-      await api.post('/schedule', { staff_id: staffId, work_date: workDate, shift_type_id: typeId });
-      toast.success(`${name(staffId)} added (draft)`);
+      const res = await api.post('/schedule', { staff_id: staffId, work_date: workDate, shift_type_id: typeId });
+      if (res.data?.warning) toast(`${name(staffId)} added (draft). Check: ${res.data.warning}`, { icon: '⚠️', duration: 6000 });
+      else toast.success(`${name(staffId)} added (draft)`);
       await load();
     } catch (error) { toast.error(errorText(error, 'Could not add the shift')); }
   });
   const update = (shift: Shift, changes: Record<string, unknown>, message?: string) => run(async () => {
     try {
-      await api.patch(`/schedule/${shift.id}`, changes);
-      if (message) toast.success(message);
+      const res = await api.patch(`/schedule/${shift.id}`, changes);
+      if (res.data?.warning) toast(`${message ? `${message}. ` : ''}Check: ${res.data.warning}`, { icon: '⚠️', duration: 6000 });
+      else if (message) toast.success(message);
       setOpenChip(null);
       await load();
     } catch (error) { toast.error(errorText(error, 'Could not update the shift')); }
@@ -329,6 +340,7 @@ export default function StaffSchedulePage() {
                     <div key={d} {...dropProps(cellKey, d, null, p.id)}
                       onClick={(e) => { e.stopPropagation(); if (canManage) setPicker(picker === cellKey ? null : cellKey); }}
                       className={`relative flex min-h-14 flex-col gap-1 border-r p-1.5 last:border-r-0 ${canManage ? 'cursor-pointer hover:bg-muted/40' : ''} ${dropCell === cellKey ? 'bg-emerald-50 outline-2 outline-dashed outline-emerald-400 -outline-offset-4' : ''}`}>
+                      {limitOf(p.id, d) && <span className={`rounded px-1 text-[10px] font-semibold ${limitOf(p.id, d)?.startsWith('From') ? 'bg-sky-50 text-sky-800' : 'bg-amber-100 text-amber-900'}`}>{limitOf(p.id, d)}</span>}
                       {list.map((s) => <Chip key={s.id} shift={s} mode="person" ctx={ctx} />)}
                       {!list.length && canManage && <span className="m-auto text-base text-muted-foreground/40">+</span>}
                       {picker === cellKey && (

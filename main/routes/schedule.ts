@@ -1,3 +1,4 @@
+import { scheduleLimits, shiftWarning } from '../services/staff-board';
 import { Router, Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { dayBoundsInTimezone, getDatabase, now, withTxn } from '../db';
@@ -146,7 +147,9 @@ router.get('/', requirePermission('schedule.view'), (req: Request, res: Response
       FROM users u LEFT JOIN staff_schedule_settings st ON st.user_id = u.id
       WHERE u.is_active = 1 AND u.id NOT IN ('register-ipad', 'staff-phone') ORDER BY u.name
     `).all();
-    res.json({ shifts, shift_types: shiftTypes, staff, timezone: tenantTimezone(), can_manage: canManage });
+    // Days off and hours each day (Staff → Staff / Days off), for the people who plan the schedule.
+    const limits = canManage ? scheduleLimits(from, to) : null;
+    res.json({ shifts, shift_types: shiftTypes, staff, timezone: tenantTimezone(), can_manage: canManage, limits });
   } catch (error) { send(res, error, 'Could not load the staff schedule'); }
 });
 
@@ -163,12 +166,13 @@ router.post('/', requirePermission('staff.operational.manage'), (req: Request, r
       const end = body.end_time == null ? type.end_time : parseTime(body.end_time, 'end_time');
       const instants = shiftInstants(workDate, start, end, tenantTimezone());
       if (overlapping(db, person.id, instants.starts_at, instants.ends_at)) fail(`${person.name} already works then`, 409);
-      return insertShift(db, {
+      const newId = insertShift(db, {
         staff_id: person.id, role: person.role, work_date: workDate, shift_type_id: type.id, ...instants,
         status: 'draft', notes: null, created_by: me,
       }, me, 'created');
+      return { newId, warning: shiftWarning(person.id, workDate, start) };
     });
-    res.status(201).json({ shift: shapeShift(db, id) });
+    res.status(201).json({ shift: shapeShift(db, id.newId), warning: id.warning });
   } catch (error) { send(res, error, 'Could not add the shift'); }
 });
 
@@ -211,7 +215,9 @@ router.patch('/:id', requirePermission('staff.operational.manage'), (req: Reques
         : person.id !== before.staff_id ? 'reassigned' : placementChanged ? 'moved' : 'updated';
       recordEvent(db, before.id, action, before, loadShift(db, before.id), me);
     });
-    res.json({ shift: shapeShift(db, String(req.params.id)) });
+    const after = loadShift(db, String(req.params.id));
+    const localStart = new Intl.DateTimeFormat('en-GB', { timeZone: tenantTimezone(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(`${String(after.starts_at).replace(' ', 'T')}Z`));
+    res.json({ shift: shapeShift(db, String(req.params.id)), warning: after.status === 'cancelled' ? null : shiftWarning(String(after.staff_id), String(after.work_date), localStart) });
   } catch (error) { send(res, error, 'Could not update the shift'); }
 });
 

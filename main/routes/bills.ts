@@ -1915,6 +1915,19 @@ export function cashSplitFields(
   return { cash_usd_in: usdIn, cash_khr_in: khrIn, change_usd_out: usdOut, change_khr_out: khrOut, cash_split_rate: rate };
 }
 
+/**
+ * At the till a split that does not add up must never stop a sale: the payment is saved without
+ * it and that line is counted as dollars at closing (as before), with a note in the log.
+ */
+function cashSplitOrNothing(payment: Record<string, unknown>, isCash: boolean, tenderedMajor: number, changeMajor: number): Record<string, number> {
+  try {
+    return cashSplitFields(payment, isCash, tenderedMajor, changeMajor);
+  } catch (error) {
+    console.warn('[bills] cash USD/KHR split not saved:', error instanceof Error ? error.message : error);
+    return {};
+  }
+}
+
 function paymentTransactionKey(payment: unknown): string | null {
   if (!payment || typeof payment !== 'object' || Array.isArray(payment)) return null;
   const candidate = payment as PaymentInput;
@@ -2052,6 +2065,12 @@ function preparePaymentBatch(
     };
     if (payment.transaction_id !== undefined) normalizedPayment.transaction_id = payment.transaction_id;
     if (payment.notes !== undefined) normalizedPayment.notes = payment.notes;
+    // Keep the dollars/riel the guest gave and the change in each (checked in cashSplitFields),
+    // so closing can count the drawer per currency.
+    for (const field of [...CASH_SPLIT_USD_FIELDS, ...CASH_SPLIT_KHR_FIELDS]) {
+      const value = (payment as unknown as Record<string, unknown>)[field];
+      if (value !== undefined && value !== null) (normalizedPayment as unknown as Record<string, unknown>)[field] = value;
+    }
     const tipCents = payment.tip_amount === undefined || payment.tip_amount === null
       ? 0
       : paymentAmountMinorUnits(payment.tip_amount, currency, 'Tip amount');
@@ -2196,7 +2215,7 @@ function applyPaymentBatch(
       amount_omitted: Boolean(line.amountOmitted),
       ...(line.tipCents ? { tip_amount: line.tipCents / minorFactor } : {}),
       ...(isCash ? { tendered_amount: tenderedMajor, change_amount: changeMajor } : {}),
-      ...cashSplitFields(line.payment as unknown as Record<string, unknown>, isCash, tenderedMajor, changeMajor),
+      ...cashSplitOrNothing(line.payment as unknown as Record<string, unknown>, isCash, tenderedMajor, changeMajor),
       timestamp: now(),
     };
   });

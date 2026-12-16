@@ -47,7 +47,11 @@ export default function OpenTabsModal({ tabs, tables = [], onOpenTable, now, pay
   const shown = all
     .filter((r) => filter === 'all' || r.kind === (filter === 'tabs' ? 'tab' : filter === 'togo' ? 'togo' : 'table'))
     .filter((r) => !q || `${r.title} ${r.order.order_number} ${r.order.customer?.name ?? ''}`.toLowerCase().includes(q));
-  const owedOf = (o: Order) => (o.bill?.payment_status === 'partial' ? Number(o.bill?.balance ?? o.total) : Number(o.total));
+  const owedOf = (o: Order) => {
+    // Split bills: what is left after the guests who already paid.
+    if (Number(o.split_bills_total) > 0) return Math.max(0, Number(o.total) - Number(o.split_bills_paid_amount ?? 0));
+    return o.bill?.payment_status === 'partial' ? Number(o.bill?.balance ?? o.total) : Number(o.total);
+  };
   const totalOwed = all.reduce((sum, r) => sum + owedOf(r.order), 0);
   const filters: { id: Filter; label: string; count: number }[] = [
     { id: 'all', label: 'All', count: all.length },

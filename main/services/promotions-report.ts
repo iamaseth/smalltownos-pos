@@ -14,6 +14,7 @@
  * Days follow the till's business day (a sale at 00:45 counts for the evening before). Free text typed by
  * staff is never shown raw: anything that looks like an email or phone number is hidden.
  */
+import { riversideShows } from './event-acts';
 import { dayBoundsInTimezone, getDatabase, parseDbTimestamp, tenantBusinessDayStartTime } from '../db';
 import { tenantTimezone } from '../routes/cash-closures';
 import { readSpecialPriceEvents } from './special-prices';
@@ -263,15 +264,10 @@ export function promotionsReport(input: { from: unknown; to: unknown }, db: Db =
 
 /** Sales while each event was on, compared with the average of the 4 same weekdays before at the same hours. */
 function eventResults(db: Db, from: string, to: string, clock: (u: string) => Clock, tz: string) {
-  const hasEvents = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'events'").get();
-  if (!hasEvents) return { available: false, rows: [], byType: [], byTalent: [] };
-  const rows = db.prepare(`SELECT e.id, e.event_date, e.starts_at, e.ends_at, e.status, t.name AS type
-    FROM events e LEFT JOIN event_types t ON t.id = e.type_id WHERE e.event_date >= ? AND e.event_date <= ? ORDER BY e.event_date DESC, e.starts_at DESC`).all(from, to) as { id: string; event_date: string; starts_at: string; ends_at: string | null; status: string; type: string | null }[];
-  const fees = db.prepare('SELECT COALESCE(SUM(fee_cents), 0) AS c FROM event_lineup WHERE event_id = ?');
-  const hasTalent = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'event_talent'").get();
-  const lineup = db.prepare(hasTalent
-    ? 'SELECT t.name FROM event_lineup l JOIN event_talent t ON t.id = l.talent_id WHERE l.event_id = ? ORDER BY l.rowid'
-    : 'SELECT NULL AS name WHERE 0');
+  // Riverside's acts from the Events calendar (Bassac Lane is never in this report).
+  const shows = riversideShows(from, to).filter((x) => x.start).reverse();
+  if (!(db.prepare("SELECT 1 FROM event_bookings WHERE venue = 'riverside' LIMIT 1").get())) return { available: false, rows: [], byType: [], byTalent: [] };
+  const rows = shows.map((x) => ({ id: x.id, event_date: x.date, starts_at: x.start as string, ends_at: x.end, status: 'planned', type: x.act, feeCents: x.feeCents }));
   const toUtc = (date: string, hm: string) => {
     // the UTC instant of a local wall-clock time on a date
     const [startUtc] = dayBoundsInTimezone(date, tz, hm);
@@ -281,22 +277,32 @@ function eventResults(db: Db, from: string, to: string, clock: (u: string) => Cl
     AND datetime(COALESCE(NULLIF(b.paid_at, ''), b.created_at)) >= datetime(?) AND datetime(COALESCE(NULLIF(b.paid_at, ''), b.created_at)) < datetime(?)`);
   const freeBetween = db.prepare(`SELECT COALESCE(SUM(COALESCE(unit_price * quantity, 0)), 0) AS v FROM order_items
     WHERE comped_at IS NOT NULL AND comp_reason IN ('event', 'event_person', 'entertainer') AND datetime(comped_at) >= datetime(?) AND datetime(comped_at) < datetime(?)`);
-  const plusHours = (hm: string, h: number) => { const [a, b] = hm.split(':').map(Number); const m = Math.min(23 * 60 + 59, a * 60 + b + h * 60); return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+  // Minutes of the night (06:00 to 06:00): a set after midnight is later the same night, not earlier.
+  const nightMin = (hm: string) => { const [a, b] = hm.split(':').map(Number); const m = a * 60 + b; return m < 360 ? m + 1440 : m; };
+  const hhmm = (m: number) => `${String(Math.floor((m % 1440) / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  /** The UTC instant of a night's minute (1500 = 01:00 the next morning). */
+  const at = (date: string, m: number) => toUtc(m >= 1440 ? addDays(date, 1) : date, hhmm(m));
   const out = rows.map((e) => {
-    const end = plusHours(e.ends_at && e.ends_at > e.starts_at ? e.ends_at : plusHours(e.starts_at, 2), 1); // plus an hour after
-    const a = toUtc(e.event_date, e.starts_at); const b = toUtc(e.event_date, end);
+    const sM = nightMin(e.starts_at);
+    let eM = e.ends_at ? nightMin(e.ends_at) : sM + 120;
+    if (eM <= sM) eM += 1440;
+    eM = Math.min(eM + 60, sM + 12 * 60); // plus an hour after; never more than 12 hours in all
+    const end = hhmm(eM);
+    // A set after midnight (01:00 on the 12th's line) is in the early hours of the next date.
+    const a = at(e.event_date, sM); const b = at(e.event_date, eM);
     const during = salesBetween.get(a, b) as { s: number; n: number };
     let normal = 0; let n = 0;
     for (let k = 1; k <= 4; k += 1) {
       const d = addDays(e.event_date, -7 * k);
-      if (db.prepare("SELECT 1 FROM events WHERE event_date = ? AND status = 'planned' AND starts_at < ? AND COALESCE(ends_at, starts_at) >= ?").get(d, end, e.starts_at)) continue;
-      normal += Number((salesBetween.get(toUtc(d, e.starts_at), toUtc(d, end)) as { s: number }).s); n += 1;
+      // A normal night is one with no act at Riverside.
+      if (db.prepare("SELECT 1 FROM event_bookings WHERE venue = 'riverside' AND show_date = ? AND starts_at IS NOT NULL").get(d)) continue;
+      normal += Number((salesBetween.get(at(d, sM), at(d, eM)) as { s: number }).s); n += 1;
     }
     const normalAvg = n ? normal / n : 0;
-    const feeD = Number((fees.get(e.id) as { c: number }).c) / 100;
+    const feeD = e.feeCents / 100;
     const freeV = Number((freeBetween.get(a, b) as { v: number }).v);
     const result = e.status === 'cancelled' ? 0 : Number(during.s) - normalAvg - feeD - freeV;
-    const talent = (lineup.all(e.id) as { name: string | null }[]).map((x) => x.name).filter((x): x is string => !!x);
+    const talent = [e.type];
     return { id: e.id, type: e.type ?? 'Event', talent, date: e.event_date, start: e.starts_at, end, status: e.status, bills: Number(during.n), sales: r2(Number(during.s)), normal: r2(normalAvg), normalWeeks: n, fees: r2(feeD), freeItems: r2(freeV), result: r2(result) };
   });
   const byType = new Map<string, Group>();
