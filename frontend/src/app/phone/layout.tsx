@@ -1,3 +1,4 @@
+import { AppsHomeButton } from '@/components/apps/AppsHomeButton';
 import type { Metadata } from 'next';
 
 // BackStreet: the staff phone's own name and icon when it is put on the home screen.
@@ -9,5 +10,5 @@ export const metadata: Metadata = {
 };
 
 export default function PhoneLayout({ children }: { children: React.ReactNode }) {
-  return children;
+  return <>{children}<AppsHomeButton /></>;
 }

@@ -9,6 +9,7 @@
  * the kitchen's shared phone) keep opening their one app directly.
  */
 import { useEffect, useState } from 'react';
+import { HOME_APPS_KEY } from '@/components/apps/AppsHomeButton';
 
 interface Tile { key: string; name: string; path: string; icon: string; connected: () => boolean }
 
@@ -41,6 +42,7 @@ export default function RiversideHome() {
     try { buyTok = window.localStorage.getItem('backstreet.buyPhone'); payTok = window.localStorage.getItem('backstreet.payPhone'); depTok = window.localStorage.getItem('backstreet.depositPhone'); } catch { /* storage off */ }
     const show = (list: Tile[]) => {
       setTiles(list);
+      try { window.localStorage.setItem(HOME_APPS_KEY, String(list.length)); } catch { /* storage off */ }
       // Only one app on this phone: open it straight away.
       if (list.length === 1 && list[0].key !== 'office') window.location.replace(list[0].path);
     };

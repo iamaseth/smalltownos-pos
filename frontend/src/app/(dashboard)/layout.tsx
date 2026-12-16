@@ -18,6 +18,7 @@ import { RegisterOperatorProvider } from '@/hooks/register-operator-context';
 import { usePosViewStore } from '@/store/pos-view';
 import { useEffect, useSyncExternalStore } from 'react';
 import { isPhoneLinked } from '@/lib/phone-mode';
+import { AppsHomeButton } from '@/components/apps/AppsHomeButton';
 import HelpTab from '@/components/help/HelpTab';
 import StaffMessagePopup from '@/components/layout/StaffMessagePopup';
 
@@ -73,6 +74,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <SidebarProvider defaultOpen className="flex h-screen min-h-0 flex-col w-full" style={{ minHeight: 0 }}>
         <TitleBar />
         <TrainingBanner />
+        {phoneLinked && <AppsHomeButton />}
         <div className="flex min-h-0 flex-1 w-full overflow-hidden">
           {!fullView && <AppSidebar />}
           <SidebarInset className="h-full min-h-0 overflow-hidden flex flex-col">
