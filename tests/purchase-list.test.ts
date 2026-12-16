@@ -68,6 +68,7 @@ async function main(): Promise<void> {
 
   const app = createApp({ '/api/purchasing': purchasingRoutes });
   const { baseUrl, server } = await startServer(app);
+  const tickAll = (H: any, area: 'kitchen' | 'bar') => api(baseUrl, '/api/purchasing/list/pick-all', { method: 'POST', headers: H, body: { area, picked: true } });
   try {
     console.log('\n─── who can use it ───');
     assertOrThrow(!defaultPermissionIdsForRole('server').includes('purchasing.order'), 'servers do not get Purchasing by default (turned on per person)');
@@ -134,6 +135,11 @@ async function main(): Promise<void> {
     assertEqualOrThrow(k.lines.filter((l: any) => l.supply_id === beef.id).length, 1, 'still one beef line');
 
     console.log('\n─── done ───');
+    const added = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data.lines.filter((l: any) => !l.sent && l.source === 'staff');
+    assertOrThrow(added.length > 0 && added.every((l: any) => l.picked), 'what the kitchen added itself is ticked');
+    await api(baseUrl, '/api/purchasing/list/pick-all', { method: 'POST', headers: K, body: { area: 'kitchen', picked: false } });
+    assertEqualOrThrow((await api(baseUrl, '/api/purchasing/list/done', { method: 'POST', headers: K, body: {} })).status, 400, 'nothing ticked: Send to the manager is refused');
+    await tickAll(K, 'kitchen');
     await api(baseUrl, '/api/purchasing/list/done', { method: 'POST', headers: K, body: {} });
     let all = (await api(baseUrl, '/api/purchasing/list/all', { headers: M })).data;
     assertOrThrow(all.areas.find((a: any) => a.area === 'kitchen').done_by_name === 'srv-kitchen', 'manager sees the kitchen is done, and by whom');
@@ -180,6 +186,7 @@ async function main(): Promise<void> {
     await api(baseUrl, `/api/purchasing/list/lines/${kBeef2.id}/move`, { method: 'POST', headers: M, body: { vendor: 'v-meat', always: true } });
 
     const ordersBefore = count(db, 'SELECT COUNT(*) AS n FROM purchase_orders');
+    await tickAll(B, 'bar');
     const sent = await api(baseUrl, '/api/purchasing/list/send', { method: 'POST', headers: M, body: {} });
     assertEqualOrThrow(sent.status, 200, 'sent');
     const names = sent.data.orders.map((o: any) => o.vendor_name).sort();
@@ -227,6 +234,7 @@ async function main(): Promise<void> {
     assertOrThrow(full.status === 200 && full.data.back_on_list === 0, 'everything came: nothing goes back');
 
     console.log('\n─── after sending, the next list starts ───');
+    await tickAll(K, 'kitchen'); await tickAll(B, 'bar');
     await api(baseUrl, '/api/purchasing/list/done', { method: 'POST', headers: K, body: {} });
     await api(baseUrl, '/api/purchasing/list/send', { method: 'POST', headers: M, body: {} });
     sell('p-burger', 4, '+0 seconds');
@@ -295,18 +303,61 @@ async function main(): Promise<void> {
     const eggsOpen = k.lines.find((l: any) => !l.sent && l.supply_id === eggs.id);
     assertOrThrow(beefOpen && eggsOpen, 'burgers sold: beef and eggs on the kitchen list');
     await api(baseUrl, `/api/purchasing/list/lines/${beefOpen.id}/move`, { method: 'POST', headers: M, body: { vendor: sok, always: false } });
-    const cutBefore = db.prepare(`SELECT value FROM settings WHERE key = 'purchase_list_cut'`).get()?.value;
+    const cutBefore = JSON.parse(db.prepare(`SELECT value FROM settings WHERE key = 'purchase_list_cut'`).get()?.value || '{}');
+    await api(baseUrl, `/api/purchasing/list/lines/${beefOpen.id}/pick`, { method: 'PUT', headers: K, body: { picked: true } });
     const one = (await api(baseUrl, '/api/purchasing/list/send', { method: 'POST', headers: M, body: { vendor: sok } })).data;
     assertOrThrow(one.orders.length === 1 && one.orders[0].vendor_name === 'Sok Meat', 'Send for one supplier makes only that order');
     sell('p-burger', 2, '+0 seconds');
     k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
     assertOrThrow(k.lines.some((l: any) => l.sent && l.supply_id === beef.id), 'the beef shows as sent');
-    assertOrThrow(!k.lines.some((l: any) => !l.sent && l.supply_id === beef.id), 'the beef is not put back on the list while the rest waits');
+    const beefBack = k.lines.find((l: any) => !l.sent && l.supply_id === beef.id);
+    assertOrThrow(beefBack && !beefBack.picked, 'beef sold after it was sent comes back on the list, not ticked');
+    // (Sales in the same second as the send count on both sides in a fast test; real sales are seconds apart.)
+    const partialNow = JSON.parse(db.prepare(`SELECT value FROM settings WHERE key = 'purchase_list_partial'`).get()?.value || '{}');
+    assertOrThrow(typeof partialNow.kitchen?.[beef.id] === 'string', 'the beef remembers when it was sent');
     assertOrThrow(k.lines.some((l: any) => !l.sent && l.supply_id === eggs.id), 'the eggs (another supplier) are still waiting to be sent');
-    assertEqualOrThrow(db.prepare(`SELECT value FROM settings WHERE key = 'purchase_list_cut'`).get()?.value, cutBefore, 'the list keeps counting from the same start until all of it is sent');
+    assertEqualOrThrow(JSON.parse(db.prepare(`SELECT value FROM settings WHERE key = 'purchase_list_cut'`).get()?.value).kitchen, cutBefore.kitchen, 'the list keeps counting from the same start until all of it is sent');
+    await tickAll(K, 'kitchen'); await tickAll(B, 'bar');
     await api(baseUrl, '/api/purchasing/list/send', { method: 'POST', headers: M, body: {} });
     const partialAfter = JSON.parse(db.prepare(`SELECT value FROM settings WHERE key = 'purchase_list_partial'`).get()?.value || '{}');
     assertOrThrow(!partialAfter.kitchen, 'all sent: the next list starts fresh');
+
+    console.log('\n─── ticks: only ticked lines go; the rest stay on the list and add up ───');
+    const fish = createSupply(db, { name: 'Fish fillet', nameKm: 'ត្រីហ្វីលេ', baseUnit: 'kg', stockQuantity: 0, actorUserId: ownerId });
+    db.prepare(`INSERT INTO products (id, category_id, name, price, is_active, sort_order) VALUES ('p-fish', 'c-burgers', 'Fish and chips', 7, 1, 9)`).run();
+    db.prepare(`INSERT INTO recipes (id, product_id, yield_quantity, is_active) VALUES ('r-fish', 'p-fish', 1, 1)`).run();
+    db.prepare(`INSERT INTO recipe_items (id, recipe_id, supply_id, quantity, unit) VALUES ('ri-f', 'r-fish', ?, 200, 'g')`).run(fish.id);
+    // Fish sold, then beef sold; only the beef is ticked and sent. The fish waits.
+    db.prepare('UPDATE purchase_list_areas SET done_at = NULL').run();
+    await new Promise((r) => setTimeout(r, 1100));
+    sell('p-fish', 3, '+0 seconds'); sell('p-burger', 2, '+0 seconds');
+    await new Promise((r) => setTimeout(r, 1100));
+    k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
+    const tb = k.lines.find((l: any) => !l.sent && l.supply_id === beef.id);
+    const tf = k.lines.find((l: any) => !l.sent && l.supply_id === fish.id);
+    assertOrThrow(tb && tf && !tb.picked && !tf.picked, 'the register lines start as suggestions (not ticked)');
+    assertOrThrow(!tf.used_before, 'nothing is "earlier" on a fresh list');
+    const cutBeforeTicks = JSON.parse(db.prepare(`SELECT value FROM settings WHERE key = 'purchase_list_cut'`).get()?.value).kitchen;
+    assertEqualOrThrow((await api(baseUrl, `/api/purchasing/list/lines/${tb.id}/pick`, { method: 'PUT', headers: B, body: { picked: true } })).status, 403, 'the bar cannot tick the kitchen’s line');
+    await api(baseUrl, `/api/purchasing/list/lines/${tb.id}/pick`, { method: 'PUT', headers: K, body: { picked: true } });
+    await api(baseUrl, '/api/purchasing/list/done', { method: 'POST', headers: K, body: {} });
+    const mgr = (await api(baseUrl, '/api/purchasing/list/all', { headers: M })).data;
+    assertOrThrow(mgr.groups.every((g: any) => g.lines.every((l: any) => l.picked)), 'the manager is sent only ticked lines');
+    assertOrThrow(mgr.not_ordered.some((l: any) => l.supply_id === fish.id), 'the fish shows as not ordered yet');
+    const tsent = (await api(baseUrl, '/api/purchasing/list/send', { method: 'POST', headers: M, body: {} })).data;
+    const sentLines = db.prepare('SELECT supply_id FROM purchase_order_lines WHERE order_id IN (' + tsent.orders.map((o: any) => o.id).join(',') + ')').all().map((r: any) => r.supply_id);
+    assertOrThrow(sentLines.includes(beef.id) && !sentLines.includes(fish.id), 'only the ticked beef was ordered, not the fish');
+    assertEqualOrThrow(JSON.parse(db.prepare(`SELECT value FROM settings WHERE key = 'purchase_list_cut'`).get()?.value).kitchen, cutBeforeTicks, 'the kitchen list keeps counting from the same start while the fish waits');
+    k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
+    const fishLeft = k.lines.find((l: any) => !l.sent && l.supply_id === fish.id);
+    assertOrThrow(fishLeft && fishLeft.quantity === tf.quantity && !fishLeft.picked, 'the fish stays on the list, same amount, not ticked (not lost)');
+    assertOrThrow(Math.abs(Number(fishLeft.used_before) - 0.6) < 1e-9, `the fish shows 0.6 kg from before the order (${fishLeft.used_before})`);
+    await new Promise((r) => setTimeout(r, 1100));
+    sell('p-fish', 2, '+0 seconds');
+    k = (await api(baseUrl, '/api/purchasing/list', { headers: K })).data;
+    const fishMore = k.lines.find((l: any) => !l.sent && l.supply_id === fish.id);
+    assertOrThrow(Math.abs(Number(fishMore.used) - 1) < 1e-9 && Math.abs(Number(fishMore.used_before) - 0.6) < 1e-9, `new sales add on to the fish still waiting: ${fishMore.used_before} before + ${Number(fishMore.used) - Number(fishMore.used_before)} new`);
+    assertOrThrow(!k.lines.some((l: any) => !l.sent && l.supply_id === beef.id && l.used_before), 'the beef that was sent has nothing "earlier"');
 
     console.log('\n─── garnish: one item on many dishes ───');
     const parsley = createSupply(db, { name: 'Parsley', baseUnit: 'kg', stockQuantity: 0, actorUserId: ownerId });

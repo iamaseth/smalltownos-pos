@@ -9,6 +9,9 @@
  * - The manager can move a line to another vendor, for this list only or from now on.
  * - Send makes one draft order per vendor (plus one Market list for the rest), using the orders that
  *   already exist, so the vendor link, receiving and bills work as before. Sent lines are locked.
+ * - The register's lines are suggestions: the kitchen (or bar) ticks what to order today and only ticked
+ *   lines are sent. What is not ticked stays on the list and adds up with the next days' sales (each item
+ *   counts its sales from its own last order), until someone ticks it.
  */
 import { dayBoundsInTimezone, getDatabase, getSettingValue, localDateInTimezone, now, tenantBusinessDayStartTime, upsertSettings, withTxn } from '../db';
 import { resolveRegionalSnapshot } from '../countries';
@@ -241,6 +244,37 @@ export function salesUsage(db: Db, window: { from: string; to: string }): Map<st
 const fitsArea = (u: Usage, area: Area) => (area === 'bar' ? u.bar : u.kitchen);
 
 /**
+ * What the menu used for this area's list: all sales since the area's last order, except items sent on their
+ * own while the rest waited, which count from their own send. `today` is the part sold since today's business
+ * day started (the rest was carried from earlier days).
+ */
+function listUsage(db: Db, area: Area): { all: Map<string, Usage>; today: Map<string, Usage> } {
+  const window = salesWindow(db, area);
+  const all = salesUsage(db, window);
+  const own = partialSent()[area] ?? {};
+  // "Earlier" = before the last time this area's list was sent (lines not ticked then). After a full send nothing is earlier.
+  const lastSend = Object.values(own).reduce((m, v) => (v > m ? v : m), window.from);
+  const byFrom = new Map<string, string[]>();
+  for (const [supplyId, from] of Object.entries(own)) {
+    const f = from > window.from ? from : window.from;
+    byFrom.set(f, [...(byFrom.get(f) ?? []), supplyId]);
+  }
+  for (const [from, ids] of byFrom) {
+    const u = salesUsage(db, { from, to: window.to });
+    for (const supplyId of ids) { const x = u.get(supplyId); if (x) all.set(supplyId, x); else all.delete(supplyId); }
+  }
+  const today = new Map<string, Usage>();
+  const todayFrom = lastSend;
+  const t = salesUsage(db, { from: todayFrom, to: window.to });
+  for (const [supplyId, u] of t) {
+    const from = own[supplyId];
+    if (from && from > todayFrom) { const x = all.get(supplyId); if (x) today.set(supplyId, x); continue; }
+    today.set(supplyId, u);
+  }
+  return { all, today };
+}
+
+/**
  * Fills the list from what the menu used since the last order, and keeps it up to date as sales come in.
  * Only things used at least half a step (¼ kg, ¼ l, half a piece): a pinch of pepper is not bought every
  * time, and a long list is hard to read. Lines a person typed, changed, added or took off are never touched.
@@ -249,7 +283,7 @@ function refresh(db: Db, id: number, area: Area): void {
   // The bar orders counted bottles and cases by its levels (Bar → To order); from sales it only gets the
   // drinks nobody counts (juice, soda water…). The kitchen never gets drinks.
   const window = salesWindow(db, area);
-  const usage = salesUsage(db, window);
+  const usage = listUsage(db, area).all;
   // Only this list's lines count: anything changed or taken off before the last order belongs to the old list.
   const lines = (db.prepare(`
     SELECT id, supply_id, quantity, source, updated_by, removed_at, order_id, updated_at FROM purchase_list_lines
@@ -266,9 +300,7 @@ function refresh(db: Db, id: number, area: Area): void {
   const setQty = db.prepare('UPDATE purchase_list_lines SET quantity = ?, removed_at = NULL, updated_at = ? WHERE id = ?');
   const drop = db.prepare('UPDATE purchase_list_lines SET removed_at = ?, updated_at = ? WHERE id = ?');
   const wanted = new Map<string, { quantity: number; unit: string }>();
-  const alreadySent = new Set(partialSent()[area] ?? []);
   for (const [supplyId, u] of usage) {
-    if (alreadySent.has(supplyId)) continue; // sent with its supplier while the rest of this list waits
     const d = drinkInfo(db, supplyId);
     if (area === 'kitchen' && (d.drink || !fitsArea(u, area))) continue;
     if (area === 'bar' && (!d.drink || d.counted)) continue;
@@ -298,11 +330,15 @@ export interface ListLine {
   ordered_at: string | null; edited: boolean;
   /** The kind of thing (meat & seafood, vegetables, breads…), for the kitchen's groups. */
   group: ItemGroup;
+  /** Ticked to order today. Only ticked lines are sent. */
+  picked: boolean;
+  /** Of `used`, how much was sold before today (carried, not ordered yet). */
+  used_before: number | null;
   added_by_name: string | null; vendor_key: string; vendor_name: string; vendor_choice: string | null; usual_vendor_name: string | null;
 }
 
 
-function readLines(db: Db, id: number, area: Area | null, usage: Partial<Record<Area, Map<string, Usage>>> = {}, untilDelivered = false): ListLine[] {
+function readLines(db: Db, id: number, area: Area | null, usage: Partial<Record<Area, Map<string, Usage>>> = {}, untilDelivered = false, usageToday: Partial<Record<Area, Map<string, Usage>>> = {}): ListLine[] {
   // The kitchen's (bar's) screen keeps what was sent, from any day, until that delivery is received.
   const which = untilDelivered
     ? `((l.list_id = ? AND l.order_id IS NULL) OR (l.order_id IS NOT NULL AND o.status IN ('draft', 'ordered', 'confirmed')))`
@@ -333,6 +369,8 @@ function readLines(db: Db, id: number, area: Area | null, usage: Partial<Record<
     else { vendorKey = MARKET; vendorName = MARKET_VENDOR_NAME; }
     const unit = String(r.unit);
     const use = supplyId ? usage[r.area as Area]?.get(supplyId) : undefined;
+    const useToday = supplyId ? usageToday[r.area as Area]?.get(supplyId) : undefined;
+    const before = use && usageToday[r.area as Area] ? Math.max(0, use.used - (useToday?.used ?? 0)) : null;
     return {
       id: Number(r.id), area: r.area as Area, supply_id: supplyId,
       name: (r.name as string | null) ?? String(r.said ?? ''), name_km: (r.name_km as string | null) ?? null,
@@ -346,6 +384,8 @@ function readLines(db: Db, id: number, area: Area | null, usage: Partial<Record<
       edited: r.source === 'pos' && r.updated_by !== null && (r.order_id === null || r.order_id === undefined),
       added_by_name: (r.added_by_name as string | null) ?? null,
       used: use ? Math.round(use.used * 100) / 100 : null, used_by: use?.dishes ?? [],
+      picked: r.picked_at !== null && r.picked_at !== undefined,
+      used_before: before === null ? null : Math.round(before * 100) / 100,
       vendor_key: vendorKey, vendor_name: vendorName, vendor_choice: choice, usual_vendor_name: usualIsMarket ? null : usualName,
     };
   });
@@ -406,10 +446,11 @@ export function areaList(db: Db, area: unknown, actorUserId: string) {
   const row = areaRow(db, id, area);
   const doneBy = row.done_by ? (db.prepare('SELECT name FROM users WHERE id = ?').get(row.done_by) as { name: string } | undefined)?.name ?? null : null;
   const window = salesWindow(db, area);
+  const use = listUsage(db, area);
   return {
     date, area, cutoff: cutoffTime(), done_at: row.done_at, done_by_name: doneBy,
     since: window.from, first: window.first,
-    lines: readLines(db, id, area, { [area]: salesUsage(db, window) }, true),
+    lines: readLines(db, id, area, { [area]: use.all }, true, { [area]: use.today }),
   };
 }
 
@@ -463,16 +504,16 @@ function addOne(db: Db, id: number, area: Area, supply: SupplyRecord | null, sai
       let extra = quantity;
       try { extra = same.unit === unit ? quantity : convertQuantity(quantity, unit, same.unit); } catch { extra = NaN; }
       if (Number.isFinite(extra)) {
-        db.prepare('UPDATE purchase_list_lines SET quantity = ?, updated_by = ?, updated_at = ? WHERE id = ?')
-          .run(roundQuantity(same.quantity + extra), actorUserId, at, same.id);
+        db.prepare('UPDATE purchase_list_lines SET quantity = ?, updated_by = ?, updated_at = ?, picked_at = COALESCE(picked_at, ?) WHERE id = ?')
+          .run(roundQuantity(same.quantity + extra), actorUserId, at, at, same.id);
         return;
       }
     }
   }
   db.prepare(`
-    INSERT INTO purchase_list_lines (list_id, area, supply_id, said, quantity, unit, source, added_by, updated_by, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, 'staff', ?, ?, ?, ?)
-  `).run(id, area, supply?.id ?? null, supply ? null : said, quantity, unit, actorUserId, actorUserId, at, at);
+    INSERT INTO purchase_list_lines (list_id, area, supply_id, said, quantity, unit, source, added_by, updated_by, created_at, updated_at, picked_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'staff', ?, ?, ?, ?, ?)
+  `).run(id, area, supply?.id ?? null, supply ? null : said, quantity, unit, actorUserId, actorUserId, at, at, at);
 }
 
 function saidText(value: unknown): string | null {
@@ -515,10 +556,38 @@ export function addLines(db: Db, area: unknown, input: unknown, actorUserId: str
   });
 }
 
+/** Tick (or untick) a line: ticked lines are ordered today; the rest stay on the list and add up. */
+export function setPicked(db: Db, lineId: unknown, picked: unknown, actorUserId: string, area: Area | null) {
+  withTxn(() => {
+    const line = loadLine(db, lineId);
+    if (area && line.area !== area) throw new PurchasingError(403, 'This line belongs to another list');
+    if (line.order_id) throw new PurchasingError(409, 'Already sent to the vendor');
+    const at = now();
+    db.prepare('UPDATE purchase_list_lines SET picked_at = ?, updated_at = ? WHERE id = ?').run(picked === true ? at : null, at, line.id);
+    // Changing the ticks after "Send to the manager" opens the list again.
+    db.prepare('UPDATE purchase_list_areas SET done_at = NULL, done_by = NULL WHERE list_id = ? AND area = ?').run(line.list_id, line.area);
+    void actorUserId;
+  });
+}
+
+/** Tick every unsent line of an area (or untick them all). */
+export function setAllPicked(db: Db, area: unknown, picked: unknown) {
+  if (!isArea(area)) throw new PurchasingError(400, 'Choose kitchen or bar');
+  withTxn(() => {
+    const id = listId(db, businessToday(db));
+    const at = now();
+    db.prepare('UPDATE purchase_list_lines SET picked_at = ?, updated_at = ? WHERE list_id = ? AND area = ? AND order_id IS NULL AND removed_at IS NULL')
+      .run(picked === true ? at : null, at, id, area);
+    db.prepare('UPDATE purchase_list_areas SET done_at = NULL, done_by = NULL WHERE list_id = ? AND area = ?').run(id, area);
+  });
+}
+
 export function markDone(db: Db, area: unknown, actorUserId: string) {
   if (!isArea(area)) throw new PurchasingError(400, 'Choose kitchen or bar');
   const id = listId(db, businessToday(db));
   areaRow(db, id, area);
+  const ticked = db.prepare('SELECT 1 FROM purchase_list_lines WHERE list_id = ? AND area = ? AND order_id IS NULL AND removed_at IS NULL AND picked_at IS NOT NULL LIMIT 1').get(id, area);
+  if (!ticked) throw new PurchasingError(400, 'Tick what to order today first');
   db.prepare('UPDATE purchase_list_areas SET done_at = ?, done_by = ? WHERE list_id = ? AND area = ?').run(now(), actorUserId, id, area);
 }
 
@@ -534,8 +603,10 @@ export function managerList(db: Db) {
     `).get(id, area) as { seeded_at: string | null; done_at: string | null; done_by_name: string | null } | undefined;
     return { area, since: salesWindow(db, area).from, opened: Boolean(row?.seeded_at), done_at: row?.done_at ?? null, done_by_name: row?.done_by_name ?? null };
   });
-  const lines = readLines(db, id, null, { kitchen: salesUsage(db, salesWindow(db, 'kitchen')), bar: salesUsage(db, salesWindow(db, 'bar')) });
-  const toSend = lines.filter((l) => !l.sent);
+  const uk = listUsage(db, 'kitchen'); const ub = listUsage(db, 'bar');
+  const lines = readLines(db, id, null, { kitchen: uk.all, bar: ub.all }, false, { kitchen: uk.today, bar: ub.today });
+  const toSend = lines.filter((l) => !l.sent && l.picked);
+  const notOrdered = lines.filter((l) => !l.sent && !l.picked);
   const groups = new Map<string, { key: string; name: string; lines: ListLine[] }>();
   for (const line of toSend) {
     const key = line.is_new ? 'new' : line.vendor_key;
@@ -551,6 +622,7 @@ export function managerList(db: Db) {
   return {
     date, cutoff: cutoffTime(), areas, groups: ordered,
     to_send: toSend.length, new_count: toSend.filter((l) => l.is_new).length, sent_orders: sentOrders,
+    not_ordered: notOrdered,
   };
 }
 
@@ -634,8 +706,21 @@ export function moveLine(db: Db, lineId: unknown, vendor: unknown, always: unkno
  * { kitchen: [supply_id, …], bar: […] }; cleared for an area when its list is all sent.
  */
 const PARTIAL_KEY = 'purchase_list_partial';
-function partialSent(): Partial<Record<Area, string[]>> {
-  try { const v = JSON.parse(getSettingValue(PARTIAL_KEY) || '{}'); return v && typeof v === 'object' ? v as Partial<Record<Area, string[]>> : {}; } catch { return {}; }
+/** Items sent while the rest of their area's list waits: { kitchen: { supplyId: sent at (UTC) } }. Each such item
+ * counts its sales from that moment, so it comes back with new sales and nothing is counted twice. */
+function partialSent(): Partial<Record<Area, Record<string, string>>> {
+  try {
+    const v = JSON.parse(getSettingValue(PARTIAL_KEY) || '{}');
+    if (!v || typeof v !== 'object') return {};
+    const out: Partial<Record<Area, Record<string, string>>> = {};
+    for (const a of ['kitchen', 'bar'] as Area[]) {
+      const x = (v as Record<string, unknown>)[a];
+      // Older lists kept only the ids: those count from when the area last started (nothing double-counted).
+      if (Array.isArray(x)) out[a] = Object.fromEntries(x.map((id) => [String(id), cuts()[a] ?? now()]));
+      else if (x && typeof x === 'object') out[a] = x as Record<string, string>;
+    }
+    return out;
+  } catch { return {}; }
 }
 
 /** Send: one supplier (vendor = its key, or 'market'), or everything when no vendor is given. */
@@ -644,8 +729,10 @@ export function sendList(db: Db, actorUserId: string, vendor?: unknown) {
     const date = businessToday(db);
     const id = listId(db, date);
     const only = typeof vendor === 'string' && vendor ? vendor : null;
-    const lines = readLines(db, id, null).filter((l) => !l.sent && (only === null || l.vendor_key === only));
-    if (lines.length === 0) throw new PurchasingError(400, 'Nothing new to send');
+    const lines = readLines(db, id, null).filter((l) => !l.sent && l.picked && (only === null || l.vendor_key === only));
+    if (lines.length === 0) throw new PurchasingError(400, 'Nothing ticked to send');
+    // Where each area counts from now, kept before the orders are made (with no cut yet, the window would jump to this send).
+    const fromBefore = Object.fromEntries((['kitchen', 'bar'] as Area[]).map((a) => [a, salesWindow(db, a).from])) as Record<Area, string>;
     const unknown = lines.filter((l) => l.is_new);
     if (unknown.length) throw new PurchasingError(409, `Tidy the new words first: ${unknown.map((l) => l.name).slice(0, 5).join(', ')}`);
     const byVendor = new Map<string, ListLine[]>();
@@ -664,12 +751,17 @@ export function sendList(db: Db, actorUserId: string, vendor?: unknown) {
     const sentAreas = touchedAreas.filter((a) => !leftAfter.some((l) => l.area === a));
     const doneAt = (area: Area) => (db.prepare('SELECT done_at FROM purchase_list_areas WHERE list_id = ? AND area = ?').get(id, area) as { done_at: string | null } | undefined)?.done_at ?? null;
     const partial = partialSent();
+    const sentAt = now();
     for (const a of touchedAreas) {
       if (sentAreas.includes(a)) delete partial[a];
-      else partial[a] = [...new Set([...(partial[a] ?? []), ...lines.filter((l) => l.area === a && l.supply_id).map((l) => l.supply_id as string)])];
+      else partial[a] = { ...(partial[a] ?? {}), ...Object.fromEntries(lines.filter((l) => l.area === a && l.supply_id).map((l) => [l.supply_id as string, sentAt])) };
     }
     upsertSettings({
-      [CUT_KEY]: JSON.stringify({ ...cuts(), ...Object.fromEntries(sentAreas.map((a) => [a, doneAt(a) ?? now()])) }),
+      [CUT_KEY]: JSON.stringify({
+        ...Object.fromEntries(touchedAreas.filter((a) => !sentAreas.includes(a)).map((a) => [a, fromBefore[a]])),
+        ...cuts(),
+        ...Object.fromEntries(sentAreas.map((a) => [a, doneAt(a) ?? now()])),
+      }),
       [PARTIAL_KEY]: JSON.stringify(partial),
     });
     for (const a of sentAreas) db.prepare('UPDATE purchase_list_areas SET done_at = NULL, done_by = NULL WHERE list_id = ? AND area = ?').run(id, a);

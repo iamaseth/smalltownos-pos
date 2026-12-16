@@ -12,7 +12,7 @@ import { arrivingOrders, doorCheck, doorPaymentOf, invoicePhoto, invoicesOf, pay
 import { langOf, setLangOf } from '../services/purchase-list';
 import { makeOrder, onHand, saveCounts, setLevels, spotCheck, suggestLevels, toOrder } from '../services/purchase-count';
 import { saveTicket } from '../services/purchase-tickets';
-import { addLines, areaList, areaOf, isArea, managerList, markDone, moveLine, resolveLine, returnMissingToList, sendList, setAreaOf, setLineQuantity, type Area } from '../services/purchase-list';
+import { addLines, areaList, areaOf, isArea, managerList, markDone, moveLine, resolveLine, returnMissingToList, sendList, setAllPicked, setAreaOf, setLineQuantity, setPicked, type Area } from '../services/purchase-list';
 import {
   PurchasingError,
   addVendorItems,
@@ -331,6 +331,21 @@ router.put('/list/lines/:id', listStaff, handle((req, res) => {
   const manager = hasPermission(me, 'purchasing.vendors.manage');
   setLineQuantity(getDatabase(), req.params.id, req.body?.quantity, me, manager ? null : listArea(req, undefined));
   res.json({ ok: true });
+}));
+
+/** Tick a line to order it today (or untick it: it stays on the list and adds up). */
+router.put('/list/lines/:id/pick', listStaff, handle((req, res) => {
+  const me = userId(req);
+  const manager = hasPermission(me, 'purchasing.vendors.manage');
+  setPicked(getDatabase(), req.params.id, req.body?.picked === true, me, manager ? null : listArea(req, undefined));
+  res.json({ ok: true });
+}));
+
+/** Tick (or untick) everything on the area's list. */
+router.post('/list/pick-all', listStaff, handle((req, res) => {
+  const area = listArea(req, req.body?.area);
+  setAllPicked(getDatabase(), area, req.body?.picked === true);
+  res.json(areaList(getDatabase(), area, userId(req)));
 }));
 
 /* ── stock on hand and counts (phone) ── */

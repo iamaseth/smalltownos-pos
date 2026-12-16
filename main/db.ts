@@ -6573,6 +6573,17 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       if (!cols.includes('name_km')) db.exec('ALTER TABLE products ADD COLUMN name_km TEXT');
     },
   },
+  {
+    // BackStreet kitchen list: the register's lines are suggestions; the kitchen ticks what to order today.
+    // Only ticked lines are sent; the rest stay on the list and add up with the next day's sales.
+    // Added only: one new column, empty (not ticked) until someone ticks.
+    version: 128,
+    name: 'add_purchase_list_ticks',
+    up: () => {
+      const cols = (db.prepare('PRAGMA table_info(purchase_list_lines)').all() as Array<{ name: string }>).map((c) => c.name);
+      if (!cols.includes('picked_at')) db.exec('ALTER TABLE purchase_list_lines ADD COLUMN picked_at TEXT');
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {
