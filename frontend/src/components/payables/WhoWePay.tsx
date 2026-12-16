@@ -7,6 +7,7 @@
  */
 import { TalentPay } from '@/components/payables/TalentPay';
 import { WhoWePayImport } from '@/components/payables/WhoWePayImport';
+import { VendorBills } from '@/components/payables/VendorBills';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import api from '@/lib/api';
@@ -208,6 +209,7 @@ function Editor({ payee, kinds, onClose, onSaved }: { payee: Payee | null; kinds
           {current && !isVendor && <Button variant="ghost" onClick={remove}>{COPY.remove}</Button>}
           {!current && <span className="text-xs text-muted-foreground">Save first, then add the QR picture.</span>}
         </div>
+        {current && isVendor && <VendorBills payeeKey={current.key} onChanged={onSaved} />}
       </div>
     </div>
   );
