@@ -6584,6 +6584,32 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       if (!cols.includes('picked_at')) db.exec('ALTER TABLE purchase_list_lines ADD COLUMN picked_at TEXT');
     },
   },
+  {
+    // BackStreet sign-in log: every email-and-password sign-in (and failed try) and every phone-app PIN,
+    // with the time, the address and the browser, so the owner can see who signs in from where.
+    // Added only: one new table. Passwords and PINs are never stored.
+    version: 129,
+    name: 'add_sign_in_events',
+    up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS sign_in_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          kind TEXT NOT NULL,
+          email_tried TEXT,
+          user_id TEXT,
+          ok INTEGER NOT NULL,
+          reason TEXT,
+          source_ip TEXT,
+          user_agent TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_sign_in_events_created ON sign_in_events(created_at);
+      `);
+      // The register's own PIN record keeps the browser too, so a device can be told apart (e.g. "Safari on Mac").
+      const reg = (db.prepare('PRAGMA table_info(register_access_events)').all() as Array<{ name: string }>).map((c) => c.name);
+      if (!reg.includes('user_agent')) db.exec('ALTER TABLE register_access_events ADD COLUMN user_agent TEXT');
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {

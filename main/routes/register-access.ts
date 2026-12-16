@@ -25,8 +25,8 @@ function recordAccessEvent(
     const actorUserId = (req as Request & { user?: { userId?: string } }).user?.userId ?? null;
     getDatabase().prepare(`
       INSERT INTO register_access_events
-        (event_type, actor_user_id, operator_user_id, session_id, source_ip, created_at)
-      VALUES (?, ?, ?, ?, ?, ?)
+        (event_type, actor_user_id, operator_user_id, session_id, source_ip, created_at, user_agent)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(
       eventType,
       actorUserId,
@@ -34,6 +34,7 @@ function recordAccessEvent(
       sessionId,
       req.ip || req.socket.remoteAddress || null,
       now(),
+      String(req.get('user-agent') || '').slice(0, 300) || null,
     );
   } catch (error) {
     // Auditing must never expose PINs or block the till; retain a server-side diagnostic.

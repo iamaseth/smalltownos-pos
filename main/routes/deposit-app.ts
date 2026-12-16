@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { DepositAppError, checkSession, enrollPhone, lockSession, unlock } from '../services/deposit-app';
 import { DepositError, depositsPage, saveDeposit } from '../services/office-deposits';
+import { recordPhoneFailure, recordSignIn } from '../services/sign-in-log';
 
 /**
  * BackStreet bank deposit app on a person's own phone (/deposit). Not behind the staff login:
@@ -51,8 +52,11 @@ router.post('/enroll', strict, (req: Request, res: Response) => {
 
 router.post('/unlock', strict, async (req: Request, res: Response) => {
   try {
-    res.json(await unlock(deviceToken(req), (req.body ?? {}).pin));
+    const out = await unlock(deviceToken(req), (req.body ?? {}).pin);
+    recordSignIn(req, { kind: 'deposit', ok: true, userId: (() => { try { return checkSession(deviceToken(req), out.session).userId; } catch { return null; } })() });
+    res.json(out);
   } catch (error) {
+    recordPhoneFailure(req, 'deposit', error);
     fail(res, error);
   }
 });

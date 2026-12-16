@@ -3,6 +3,7 @@ import rateLimit from 'express-rate-limit';
 import jwt from 'jsonwebtoken';
 import { getJWTSecret } from '../security/jwt-secret';
 import { PurchasingPhoneError, enrollPhone, lock, phonePeople, unlock } from '../services/purchasing-phone';
+import { recordPhoneFailure, recordSignIn, tokenUser } from '../services/sign-in-log';
 
 /**
  * BackStreet Purchasing on an approved phone (/purchasing, phone mode). Not behind the staff login:
@@ -54,8 +55,11 @@ router.post('/people', normal, (req: Request, res: Response) => {
 router.post('/unlock', strict, async (req: Request, res: Response) => {
   try {
     const body = (req.body ?? {}) as Record<string, unknown>;
-    res.json(await unlock(deviceToken(req), body.pin, body.userId, getJWTSecret()));
+    const out = await unlock(deviceToken(req), body.pin, body.userId, getJWTSecret());
+    recordSignIn(req, { kind: 'purchasing', ok: true, userId: tokenUser(out.access_token) });
+    res.json(out);
   } catch (error) {
+    recordPhoneFailure(req, 'purchasing', error);
     fail(res, error);
   }
 });

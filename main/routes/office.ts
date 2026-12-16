@@ -21,6 +21,7 @@ import { cashierPerformance } from '../services/office-performance';
 import { ShiftDetailError, shiftDetail } from '../services/cashier-shifts';
 import { PAYER_KINDS, PayerError, accounts, addPayer, listPayers, removePayer, setAccountName } from '../services/office-payers';
 import { DepositError, depositsPage, receiptPhoto, saveDeposit, setDepositsStart, undoDeposit } from '../services/office-deposits';
+import { listSignIns } from '../services/sign-in-log';
 
 /**
  * BackStreet Office (/office): the owner's money pages. Owner only, checked here on the server for
@@ -434,6 +435,15 @@ router.post('/deposit-phones/:id/remove', (req: Request, res: Response) => {
 router.get('/receivables', (_req: Request, res: Response) => {
   try {
     res.json(receivables());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+/** Sign-ins: email-and-password sign-ins, phone-app PINs, wrong register PINs, anything from an unusual address. */
+router.get('/signins', (req: Request, res: Response) => {
+  try {
+    res.json(listSignIns(getDatabase(), Number(req.query.days) || 30));
   } catch (error) {
     fail(res, error);
   }

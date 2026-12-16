@@ -6,6 +6,7 @@ import QRCode from 'qrcode';
 import { getDatabase } from '../db';
 import { requirePermission } from '../services/authorization';
 import { CODE_MINUTES, PayablesPhoneError, allowedPeople, createCode, enrollPhone, listPhones, lock, phonePeople, removePhone, unlock } from '../services/payables-phone';
+import { recordPhoneFailure, recordSignIn, tokenUser } from '../services/sign-in-log';
 
 /**
  * BackStreet Riverside Payables on an approved phone (/payables-app). enroll/people/unlock/lock are
@@ -58,8 +59,11 @@ router.post('/people', normal, (req: Request, res: Response) => {
 router.post('/unlock', strict, async (req: Request, res: Response) => {
   try {
     const body = (req.body ?? {}) as Record<string, unknown>;
-    res.json(await unlock(deviceToken(req), body.pin, body.userId, getJWTSecret()));
+    const out = await unlock(deviceToken(req), body.pin, body.userId, getJWTSecret());
+    recordSignIn(req, { kind: 'payables', ok: true, userId: tokenUser(out.access_token) });
+    res.json(out);
   } catch (error) {
+    recordPhoneFailure(req, 'payables', error);
     fail(res, error);
   }
 });
