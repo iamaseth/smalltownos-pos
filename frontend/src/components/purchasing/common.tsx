@@ -347,6 +347,9 @@ export function PhotoBoxes({ photos, onChange, slots }: { photos: Photo[]; onCha
 
 /* ── item search (for fixing a line or adding by hand) ────────────────── */
 
+/** On a phone or tablet, don't open the keyboard by itself: it covers most of the screen. Tap the box to type. */
+export const focusOnOpen = () => typeof window !== 'undefined' && !(window.matchMedia?.('(pointer: coarse)').matches ?? false);
+
 export function ItemSearch({ onPick, placeholder, autoFocus }: { onPick: (item: Item) => void; placeholder?: string; autoFocus?: boolean }) {
   const [q, setQ] = useState('');
   const [results, setResults] = useState<Item[]>([]);
@@ -363,7 +366,7 @@ export function ItemSearch({ onPick, placeholder, autoFocus }: { onPick: (item: 
     <div className="space-y-1">
       <div className="flex items-center gap-2 rounded-xl border bg-white px-3">
         <Search className="size-4 text-neutral-400" />
-        <input autoFocus={autoFocus} value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder ?? T('ស្វែងរកគ្រឿងផ្សំ', 'Search ingredients…')} className="h-12 w-full bg-transparent text-base outline-none" />
+        <input autoFocus={autoFocus && focusOnOpen()} value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder ?? T('ស្វែងរកគ្រឿងផ្សំ', 'Search ingredients…')} className="h-12 w-full bg-transparent text-base outline-none" />
       </div>
       {shown.map((item) => (
         <button key={item.id} type="button" onClick={() => { if (shown.length > 1) void api.post('/purchasing/words', { word: q.trim(), supply_id: item.id }).catch(() => {}); onPick(item); setQ(''); }}
@@ -390,7 +393,7 @@ export function VendorPicker({ onPick, onNew, onCancel, canAdd }: { onPick: (v: 
   return (
     <Card className="space-y-2">
       <div className="flex gap-2">
-        <input autoFocus className={inputClass} placeholder={T('ស្វែងរកអ្នកផ្គត់ផ្គង់', 'Search vendor')} value={q} onChange={(e) => setQ(e.target.value)} />
+        <input autoFocus={focusOnOpen()} className={inputClass} placeholder={T('ស្វែងរកអ្នកផ្គត់ផ្គង់', 'Search vendor')} value={q} onChange={(e) => setQ(e.target.value)} />
         <Btn onClick={onCancel}>Cancel</Btn>
       </div>
       <div className="max-h-72 space-y-1 overflow-y-auto">
