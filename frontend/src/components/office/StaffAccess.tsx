@@ -10,12 +10,12 @@ import api from '@/lib/api';
  * remove a lost phone. The phone joins with the code plus the person's own PIN (/join).
  */
 
-type AppKey = 'purchasing' | 'payables' | 'events' | 'talentpay' | 'staffpay' | 'deposit' | 'phone';
+type AppKey = 'purchasing' | 'payables' | 'events' | 'talentpay' | 'staffpay' | 'deposit' | 'phone' | 'register';
 interface AppRow { key: AppKey; name: string; available: boolean; on: boolean; note: string | null }
 interface Phone { label: string; joinedAt: string; lastUsedAt: string | null; apps: string[] }
-interface Card { id: string; name: string; role: string; hasPin: boolean; apps: AppRow[]; code: { createdAt: string; expiresMs: number; createdBy: string } | null; lastJoinedAt: string | null; phones: Phone[] }
+interface Card { id: string; name: string; role: string; hasPin: boolean; apps: AppRow[]; code: { createdAt: string; expiresMs: number; createdBy: string } | null; lastJoinedAt: string | null; phones: Phone[]; device?: boolean }
 interface Page { staff: Card[]; hidden: { id: string; name: string; role: string }[]; days: { min: number; max: number } }
-interface Made { userId: string; name: string; apps: string[]; code: string; link: string; expiresMs: number; qr: string }
+interface Made { userId: string; name: string; apps: string[]; code: string; link: string; expiresMs: number; qr: string; device?: boolean }
 
 const errText = (x: unknown) => String((x as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not save. Try again.');
 const when = (iso: string | null) => {
@@ -58,7 +58,7 @@ export function StaffAccessView() {
   };
   const flip = (c: Card, a: AppRow) => post('/app', { userId: c.id, app: a.key, on: !a.on }).then((d) => { if (d) setData(d); });
   const removePhones = (c: Card) => {
-    if (!window.confirm(`Remove ${c.name}'s phone from every app? They will need a new setup code.`)) return;
+    if (!window.confirm(c.device ? 'Remove every Register iPad? Each one will need a new setup code.' : `Remove ${c.name}'s phone from every app? They will need a new setup code.`)) return;
     post('/remove-phones', { userId: c.id }).then((d) => { if (d) setData(d); });
   };
   const hide = (c: { id: string; name: string }, h: boolean) => {
@@ -74,7 +74,9 @@ export function StaffAccessView() {
     setPicked(new Set());
   });
   const copy = (m: Made) => {
-    const text = `BackStreet Riverside: set up your phone\n${m.link}\nType your own till PIN. Works once, until ${day(m.expiresMs)}.`;
+    const text = m.device
+      ? `BackStreet Riverside: add the Register iPad\n${m.link}\nOpen on the iPad. A manager types their PIN. Works once, until ${day(m.expiresMs)}.`
+      : `BackStreet Riverside: set up your phone\n${m.link}\nType your own till PIN. Works once, until ${day(m.expiresMs)}.`;
     navigator.clipboard?.writeText(text).then(() => { setCopied(m.userId); setTimeout(() => setCopied(null), 2000); }).catch(() => setErr('Could not copy. Select the link and copy it.'));
   };
 
@@ -121,11 +123,19 @@ export function StaffAccessView() {
                   <p className="text-lg font-bold">{m.name}</p>
                   <p>Apps: <b>{m.apps.join(', ')}</b></p>
                   <p className="font-semibold text-amber-800">Use before {day(m.expiresMs)} · one time only</p>
-                  <ol className="list-decimal pl-4">
-                    <li>Scan the QR code with your phone camera.</li>
-                    <li>Type your own till PIN.</li>
-                    <li>Add to home screen. iPhone (Safari): Share → Add to Home Screen. Android (Chrome): ⋮ → Install app.</li>
-                  </ol>
+                  {m.device ? (
+                    <ol className="list-decimal pl-4">
+                      <li>Scan the QR code with the iPad camera.</li>
+                      <li>A manager or the owner types their PIN.</li>
+                      <li>Add to home screen: Share → Add to Home Screen.</li>
+                    </ol>
+                  ) : (
+                    <ol className="list-decimal pl-4">
+                      <li>Scan the QR code with your phone camera.</li>
+                      <li>Type your own till PIN.</li>
+                      <li>Add to home screen. iPhone (Safari): Share → Add to Home Screen. Android (Chrome): ⋮ → Install app.</li>
+                    </ol>
+                  )}
                   <p className="text-xs text-neutral-600">Keep this card private. Throw it away after you join.</p>
                   <button type="button" onClick={() => copy(m)} className="no-print mt-1 h-9 rounded-lg border border-neutral-300 px-3 text-xs font-semibold">{copied === m.userId ? 'Copied ✓' : 'Copy link for Telegram'}</button>
                 </div>
@@ -143,12 +153,12 @@ export function StaffAccessView() {
               <div className="flex items-center gap-3">
                 <input type="checkbox" aria-label={`Choose ${c.name}`} disabled={!able} checked={picked.has(c.id)}
                   onChange={() => setPicked((s) => { const n = new Set(s); if (n.has(c.id)) n.delete(c.id); else n.add(c.id); return n; })} className="h-5 w-5" />
-                <div className="min-w-0"><p className="truncate text-base font-bold">{c.name}</p><p className="text-xs capitalize text-neutral-600">{c.role}</p></div>
+                <div className="min-w-0"><p className="truncate text-base font-bold">{c.name}</p><p className={`text-xs text-neutral-600 ${c.device ? '' : 'capitalize'}`}>{c.device ? 'Shop device · at the counter' : c.role}</p></div>
               </div>
               <div className="border-t border-neutral-100 pt-1">
                 {c.apps.map((a) => (
                   <div key={a.key} className={`flex min-h-9 items-center justify-between gap-2 text-sm ${a.available ? (a.on ? 'font-semibold' : 'text-neutral-600') : 'text-neutral-400'}`}>
-                    <span>{a.name}{!a.available && a.note && <span className="block text-[11px] font-normal leading-tight">{a.note}</span>}</span>
+                    <span>{a.name}{(!a.available || c.device) && a.note && <span className="block text-[11px] font-normal leading-tight text-neutral-500">{a.note}</span>}</span>
                     <Switch on={a.on} disabled={!a.available || busy} label={`${a.name} for ${c.name}`} onChange={() => flip(c, a)} />
                   </div>
                 ))}
@@ -159,13 +169,14 @@ export function StaffAccessView() {
                 {c.phones.map((p) => (
                   <p key={`${p.label}${p.joinedAt}`} className="text-emerald-800"><b>{p.label}</b> · joined {when(p.joinedAt)}{p.lastUsedAt ? ` · last used ${when(p.lastUsedAt)}` : ''}</p>
                 ))}
-                {c.hasPin && !c.code && c.phones.length === 0 && <p className="text-neutral-600">{able ? 'No phone yet.' : 'Switch on an app to make a code.'}</p>}
+                {c.device && <p className="text-neutral-600">A manager types their PIN on the iPad once. Its bills and tickets print on the cashier computer.</p>}
+                {c.hasPin && !c.code && c.phones.length === 0 && <p className="text-neutral-600">{able ? (c.device ? 'No iPad yet.' : 'No phone yet.') : 'Switch on an app to make a code.'}</p>}
                 <div className="flex flex-wrap gap-2 pt-1">
                   <button type="button" disabled={!able || busy} onClick={() => makeFor([c.id])} className="h-9 rounded-lg bg-teal-700 px-3 font-semibold text-white disabled:opacity-40">{c.code ? 'New code' : 'Make setup code'}</button>
                   {c.code && <button type="button" disabled={busy} onClick={() => cancel(c)} className="h-9 rounded-lg border border-neutral-300 px-3 font-semibold">Cancel code</button>}
-                  {c.phones.length > 0 && <button type="button" disabled={busy} onClick={() => removePhones(c)} className="h-9 rounded-lg border border-red-200 px-3 font-semibold text-red-700">Remove phone</button>}
+                  {c.phones.length > 0 && <button type="button" disabled={busy} onClick={() => removePhones(c)} className="h-9 rounded-lg border border-red-200 px-3 font-semibold text-red-700">{c.device ? 'Remove device' : 'Remove phone'}</button>}
                 </div>
-                <button type="button" disabled={busy} onClick={() => hide(c, true)} className="pt-1 text-xs text-neutral-500 underline">Hide (shared login, not a person)</button>
+                {!c.device && <button type="button" disabled={busy} onClick={() => hide(c, true)} className="pt-1 text-xs text-neutral-500 underline">Hide (shared login, not a person)</button>}
               </div>
             </article>
           );

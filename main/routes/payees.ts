@@ -6,6 +6,7 @@ import { hasPermission } from '../services/authorization';
 import { payablesOverview } from '../services/payables-overview';
 import { PayeeError, getPayee, listPayees, payeeQr, removePayee, savePayee, setPayeeQr, type Actor } from '../services/payees';
 import { importWhoWePay, rowsFromTable, tableFromXlsx } from '../services/payee-import';
+import { OwedBillError, addOwedBill, listOwedBills, owedBillPhoto } from '../services/owed-bills';
 
 /** Who we pay (see services/payees.ts). Only people with `payables.manage`: owners, and whoever the owner allows (Ly). */
 const router = Router();
@@ -64,5 +65,25 @@ router.get('/:key/qr', (req, res) => {
   try { const pic = payeeQr(req.params.key); res.set('Content-Type', pic.mime); res.set('Cache-Control', 'private, no-store'); res.send(pic.bytes); } catch (e) { fail(res, e); }
 });
 router.post('/:key/remove', (req, res) => { try { removePayee(req.params.key); res.json({ ok: true }); } catch (e) { fail(res, e); } });
+
+// A vendor's bills, and "Add a bill we owe" (date, number, amount, photo; no stock). Vendors only: key "v:<vendor id>".
+function vendorIdOf(key: string): string {
+  if (!key.startsWith('v:') || key.length < 3) throw new OwedBillError(400, 'Bills are only for vendors');
+  return key.slice(2);
+}
+function billFail(res: Response, e: unknown): void {
+  if (e instanceof OwedBillError) { res.status(e.statusCode).json({ error: e.message }); return; }
+  fail(res, e);
+}
+router.get('/:key/bills', (req, res) => { try { res.json({ bills: listOwedBills(getDatabase(), vendorIdOf(req.params.key)) }); } catch (e) { billFail(res, e); } });
+router.post('/:key/bills', (req, res) => {
+  try {
+    const userId = String((req as unknown as { user?: { userId?: string | number } }).user?.userId ?? '');
+    res.status(201).json({ bill: addOwedBill(getDatabase(), vendorIdOf(req.params.key), req.body ?? {}, userId) });
+  } catch (e) { billFail(res, e); }
+});
+router.get('/:key/bills/:id/photo/:invoice', (req, res) => {
+  try { res.set('Cache-Control', 'private, no-store'); res.json({ photo: owedBillPhoto(getDatabase(), vendorIdOf(req.params.key), req.params.id, req.params.invoice) }); } catch (e) { billFail(res, e); }
+});
 
 export { router as payeeRoutes };

@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 interface Preview {
-  to_create: { row: number; name: string; contact_name: string | null; phone: string | null; payment_terms_days: number | null; bank_names: string[]; our_account_no: string | null }[];
+  to_create: { row: number; name: string; contact_name: string | null; phone: string | null; payment_terms_days: number | null; bank_names: string[]; our_account_no: string | null; bank_account?: string | null }[];
   already_there: { row: number; name: string }[];
   errors: { row: number; name: string; error: string }[];
   payables_skipped: boolean;
@@ -56,8 +56,8 @@ export function VendorImport({ open, onClose, onDone }: { open: boolean; onClose
       <DialogContent className="max-w-2xl">
         <DialogHeader><DialogTitle>Import vendors</DialogTitle></DialogHeader>
         <p className="text-sm text-muted-foreground">
-          A CSV with the columns name, contact_name, phone, phone_2, telegram, address, notes, payment_terms_days, bank_names, our_account_no.
-          Vendors already in the list are skipped and never changed. Bank names and our account number go to Payables → Who we pay.
+          A CSV with the columns name, contact_name, phone, phone_2, telegram, address, notes, payment_terms_days, bank_names, bank_account, our_account_no.
+          Vendors already in the list are skipped and never changed. Bank names, their bank account and our account number go to How we pay them.
         </p>
         <input type="file" accept=".csv,text/csv" onChange={(e) => void choose(e.target.files?.[0])} className="w-full text-sm" />
         {preview && (
@@ -69,7 +69,7 @@ export function VendorImport({ open, onClose, onDone }: { open: boolean; onClose
                   <span className="font-medium">{v.name}</span>
                   <span className="block text-xs text-muted-foreground">
                     {[v.contact_name, v.phone, v.payment_terms_days != null ? `${v.payment_terms_days}-day terms` : 'terms not set',
-                      v.bank_names.length ? `bank name: ${v.bank_names.join(', ')}` : '', v.our_account_no ? `our no. ${v.our_account_no}` : ''].filter(Boolean).join(' · ')}
+                      v.bank_names.length ? `bank name: ${v.bank_names.join(', ')}` : '', v.bank_account ? `account ${v.bank_account}` : '', v.our_account_no ? `our no. ${v.our_account_no}` : ''].filter(Boolean).join(' · ')}
                   </span>
                 </li>
               ))}

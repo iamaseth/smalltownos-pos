@@ -20,6 +20,12 @@ return hasPermission(requesterId, 'staff.privileged.manage');
   return hasPermission(requesterId, 'staff.operational.manage');
 }
 
+/** Only owners see owners (name, email) in the staff list; managers never see an owner's details. */
+function seesOwners(req: Request): boolean {
+  const id = String((req as unknown as { user?: { userId?: string | number } }).user?.userId ?? '');
+  return !!id && hasPermission(id, 'staff.privileged.manage');
+}
+
 function isOperationalRole(role: string): boolean {
   return hasRole(role, OPERATIONAL_ROLES);
 }
@@ -66,6 +72,7 @@ router.get('/', requirePermission('staff.view'), (req: Request, res: Response) =
       query += ' AND role = ?';
       params.push(req.query.role);
     }
+    if (!seesOwners(req)) query += " AND role != 'owner'";
     if (req.query.active === 'true') {
       query += ' AND is_active = 1';
     }
@@ -92,7 +99,7 @@ router.get('/:id', requirePermission('staff.view'), (req: Request, res: Response
       `SELECT ${STAFF_SELECT_FIELDS} FROM users WHERE id = ?`
     ).get(req.params.id) as any;
 
-    if (!member) {
+    if (!member || (member.role === 'owner' && !seesOwners(req))) {
       return res.status(404).json({ error: 'Staff member not found' });
     }
 

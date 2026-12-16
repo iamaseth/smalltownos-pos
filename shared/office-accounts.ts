@@ -27,8 +27,10 @@ export const OFFICE_ACCOUNTS: OfficeAccount[] = [
   a('10110', 'Riverside cash drawer', 'Asset', 'A21'),
   a('10150', 'Safe – envelopes not yet banked', 'Asset', 'A21'),
   a('10200', 'Bank', 'Asset', 'A22', null, 'ធានាគារ', true),
-  a('10210', 'ABA bank account', 'Asset', 'A22'),
-  a('10215', 'ACLEDA bank account', 'Asset', 'A22'),
+  a('10210', 'ABA bank account (card machine)', 'Asset', 'A22'),
+  // BackStreet Riverside has two ACLEDA accounts, one per shift QR (16 Dec 2026).
+  a('10215', 'ACLEDA – evening shift QR (…6863-12)', 'Asset', 'A22'),
+  a('10216', 'ACLEDA – day shift QR (…6863-23)', 'Asset', 'A22'),
   a('10220', 'Card payments waiting', 'Asset', 'A26'),
   a('10230', 'QR payments waiting', 'Asset', 'A26'),
   a('11000', 'Accounts receivable', 'Asset', 'A18', null, 'គណនីត្រូវទទូល'),

@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import { PAYABLES_GATE, PURCHASING_GATE } from '@/components/purchasing/PhoneGate';
 import { setRegisterSessionToken } from '@/lib/api';
 
-const KEYS = { purchasing: 'backstreet.buyPhone', payables: 'backstreet.payPhone', deposit: 'backstreet.depositPhone', phone: 'flo.phoneCard' } as const;
+const KEYS = { purchasing: 'backstreet.buyPhone', payables: 'backstreet.payPhone', deposit: 'backstreet.depositPhone', phone: 'flo.phoneCard', register: 'bs_register_device_token' } as const;
 const GATES = { purchasing: { gate: PURCHASING_GATE, path: '/purchasing' }, payables: { gate: PAYABLES_GATE, path: '/payables-app' } } as const;
 
 async function call<T>(path: string, body: unknown): Promise<T> {
@@ -23,7 +23,7 @@ const day = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { weekday: 
 
 export default function JoinPage() {
   const [code, setCode] = useState('');
-  const [who, setWho] = useState<{ name: string; apps: string[]; expiresMs: number } | null>(null);
+  const [who, setWho] = useState<{ name: string; apps: string[]; expiresMs: number; device?: boolean } | null>(null);
   const [pin, setPin] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -31,7 +31,7 @@ export default function JoinPage() {
 
   const look = (c: string) => {
     setBusy(true);
-    call<{ name: string; apps: string[]; expiresMs: number }>('/peek', { code: c })
+    call<{ name: string; apps: string[]; expiresMs: number; device?: boolean }>('/peek', { code: c })
       .then((w) => { setWho(w); setMsg(null); })
       .catch((e: Error) => { setWho(null); setMsg(e.message); })
       .finally(() => setBusy(false));
@@ -56,7 +56,7 @@ export default function JoinPage() {
   };
 
   const join = () => {
-    if (pin.length < 4) { setMsg('Type your PIN.'); return; }
+    if (pin.length < 4) { setMsg(who?.device ? 'A manager types their PIN.' : 'Type your PIN.'); return; }
     setBusy(true);
     call<{ name: string; tokens: Partial<Record<keyof typeof KEYS, string>>; apps: string[] }>('/redeem', { code, pin })
       .then(async (r) => {
@@ -69,6 +69,8 @@ export default function JoinPage() {
           if (r.tokens.deposit) window.localStorage.setItem('backstreet.depositName', r.name);
         } catch { /* storage off: the apps will ask for a code */ }
         setDone(true);
+        // The Register iPad: open it straight away (no PIN on the iPad after this).
+        if (r.tokens.register) { window.location.replace('/mini.html'); return; }
         // Only one app: open it already unlocked with the PIN just typed, so they don't type it twice.
         const only = r.apps.length === 1 ? GATES[r.apps[0] as keyof typeof GATES] : undefined;
         const tok = only ? r.tokens[r.apps[0] as keyof typeof KEYS] : undefined;
@@ -95,8 +97,8 @@ export default function JoinPage() {
       <p className="font-bold text-[#0c4a5e]">BackStreet Riverside</p>
       {done ? (
         <section className="rounded-2xl bg-white p-6">
-          <h1 className="text-2xl font-bold">You&apos;re in ✓</h1>
-          <p className="mt-2 text-neutral-700">Opening your apps…</p>
+          <h1 className="text-2xl font-bold">{who?.device ? 'iPad approved ✓' : <>You&apos;re in ✓</>}</h1>
+          <p className="mt-2 text-neutral-700">{who?.device ? 'Opening the Register iPad…' : 'Opening your apps…'}</p>
         </section>
       ) : !who ? (
         <section className="space-y-3">
@@ -111,8 +113,13 @@ export default function JoinPage() {
       ) : (
         <section className="space-y-4">
           <div>
-            <h1 className="text-3xl font-bold">Hi {who.name}</h1>
-            <p className="mt-1 text-neutral-700">Type your till PIN to set up this phone for {who.apps.join(' and ')}. You only do this once.</p>
+            {who.device ? (<>
+              <h1 className="text-3xl font-bold">Add this Register iPad</h1>
+              <p className="mt-1 text-neutral-700">A manager or the owner types their PIN to approve this iPad. After that it stays connected; nobody types a PIN on it.</p>
+            </>) : (<>
+              <h1 className="text-3xl font-bold">Hi {who.name}</h1>
+              <p className="mt-1 text-neutral-700">Type your till PIN to set up this phone for {who.apps.join(' and ')}. You only do this once.</p>
+            </>)}
           </div>
           <div className="flex justify-center gap-3 py-1" aria-label={`${pin.length} digits typed`}>
             {[0, 1, 2, 3].map((i) => <span key={i} className={`h-4 w-4 rounded-full ${i < pin.length ? 'bg-neutral-900' : 'border-2 border-neutral-400'}`} />)}
@@ -127,7 +134,7 @@ export default function JoinPage() {
             <button type="button" disabled={busy || pin.length < 4} onClick={join} className="h-16 rounded-2xl bg-[#0c4a5e] text-lg font-bold text-white disabled:opacity-40">OK</button>
           </div>
           {msg && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800">{msg}</p>}
-          <p className="text-center text-xs text-neutral-600">Code for {who.name} · works once · until {day(who.expiresMs)}</p>
+          <p className="text-center text-xs text-neutral-600">Code for {who.name} · works once · until {day(who.expiresMs)}{who.device ? ' · manager PIN' : ''}</p>
         </section>
       )}
     </main>

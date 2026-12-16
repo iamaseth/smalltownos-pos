@@ -45,7 +45,7 @@ async function main(): Promise<void> {
   seedPerson(db, 'bobo', 'server', '2468');
   seedPerson(db, 'alex', 'cashier', '3691');
   seedPerson(db, 'nopin', 'server', null);
-  seedPerson(db, 'ipad', 'server', null, 'register-ipad@device.local');
+  seedPerson(db, 'register-ipad', 'server', null, 'register-ipad@device.local');
   seedPerson(db, 'mong', 'server', '5791');
   // POS on phone is on by default for sales roles; switch it off here so the app lists below stay simple.
   for (const id of ['ly', 'bobo', 'alex', 'nopin', 'mong']) db.prepare(`INSERT INTO user_permission_overrides (user_id, permission_id, effect, updated_by, created_at, updated_at) VALUES (?, 'pos.phone', 'deny', ?, ?, ?)`).run(id, ownerId, now(), now());
@@ -78,7 +78,7 @@ async function main(): Promise<void> {
     console.log('\n─── the page ───');
     let page = (await api(baseUrl, P, { headers: O })).data;
     const names = page.staff.map((s: any) => s.id);
-    assertOrThrow(names.includes('bobo') && names.includes('ly') && names.includes('nopin') && !names.includes('ipad') && page.staff.some((s: any) => s.role === 'owner'), 'all staff with a login and the owner, not device accounts');
+    assertOrThrow(names.includes('bobo') && names.includes('ly') && names.includes('nopin') && !page.staff.some((s: any) => s.id === 'register-ipad' && !s.device) && page.staff.some((s: any) => s.role === 'owner'), 'all staff with a login and the owner, not device accounts');
     const bobo0 = page.staff.find((s: any) => s.id === 'bobo');
     assertOrThrow(bobo0.apps.map((a: any) => a.key).join() === 'purchasing,payables,events,talentpay,staffpay,deposit,phone', 'seven apps in card order');
     assertOrThrow(bobo0.apps.find((a: any) => a.key === 'events').available === true && bobo0.apps.find((a: any) => a.key === 'phone').available === true, 'Events and POS on phone can be switched');

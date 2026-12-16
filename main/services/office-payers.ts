@@ -140,6 +140,12 @@ export function payersForDeposits(ids: number[], db: Db = getDatabase()): Map<nu
 
 // ── Accounts (QR stands) ──────────────────────────────────────────────────
 
+/** BackStreet Riverside's two ACLEDA QR stands, until the owner names them himself in Office. */
+const DEFAULT_STAND_NAMES: Record<string, string> = {
+  '0001047124': 'Evening shift QR · ACLEDA …6863-12',
+  '0001074034': 'Day shift QR · ACLEDA …6863-23',
+};
+
 const ACCOUNT_NAMES_KEY = 'office_account_names';
 
 function accountNames(db: Db): Record<string, string> {
@@ -177,7 +183,7 @@ export function accounts(db: Db = getDatabase()): { stands: MoneyAccount[]; with
     ? db.prepare(`SELECT COUNT(*) AS n, MAX(deposited_on) AS last FROM office_deposits WHERE undone_at IS NULL AND bank = 'ABA'`).get() as { n: number; last: string | null }
     : { n: 0, last: null };
   return {
-    stands: rows.map((r) => ({ stand: r.stand, name: names[r.stand] || '', messages: Number(r.n), first: r.first, last: r.last })),
+    stands: rows.map((r) => ({ stand: r.stand, name: names[r.stand] || DEFAULT_STAND_NAMES[r.stand] || '', messages: Number(r.n), first: r.first, last: r.last })),
     withoutStand,
     aba: { deposits: Number(aba.n), last: aba.last },
   };

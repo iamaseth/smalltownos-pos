@@ -5,6 +5,7 @@ import { BankCheck } from '@/components/reports/BankCheck';
 import { SalesReportView } from '@/components/office/SalesReport';
 import { PartnersView } from '@/components/office/Partners';
 import { StaffAccessView } from '@/components/office/StaffAccess';
+import { StaffMessagesView } from '@/components/office/StaffMessages';
 import { EventsView } from '@/components/office/Events';
 import { ActsView } from '@/components/office/EventActs';
 import { TalentPay } from '@/components/payables/TalentPay';
@@ -154,7 +155,7 @@ const COPY = {
   viewMoney: 'Money out',
   viewBank: 'Bank',
   viewBooks: 'Books',
-  pages: { bankrec: 'Bank reconciliation', sales: 'Sales check', payables: 'Payables', cashiers: 'Cashiers', receivables: 'Receivables', partners: 'Partners', reports: 'Reports', tax: 'Tax', accounting: 'Accounting', computers: 'Computers', events: 'Events', access: 'Staff access', help: 'Help use' } as Record<string, string>,
+  pages: { bankrec: 'Bank reconciliation', sales: 'Sales check', payables: 'Payables', cashiers: 'Cashiers', receivables: 'Receivables', partners: 'Partners', reports: 'Reports', tax: 'Tax', accounting: 'Accounting', computers: 'Computers', events: 'Events', access: 'Staff access', messages: 'Messages', help: 'Help use' } as Record<string, string>,
   pc: {
     title: 'Computers that can use the owner login',
     intro: 'With approval on, a new computer that signs in with the owner email and password has to wait until you approve it here. Staff PIN logins, phones, the kitchen screen and the deposit app are not affected.',
@@ -2147,11 +2148,11 @@ function PhonesView() {
   );
 }
 
-type OfficePageKey = 'bankrec' | 'sales' | 'cashiers' | 'payables' | 'receivables' | 'partners' | 'reports' | 'tax' | 'accounting' | 'computers' | 'events' | 'access' | 'help';
-type View = 'help' | 'access' | 'acts' | 'posters' | 'posts' | 'pay' | 'events' | 'talent' | 'promos' | 'shifts' | 'partners' | 'sales' | 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec' | 'phones' | 'accounts' | 'computers' | 'cashiers';
-const PAGES: OfficePageKey[] = ['sales', 'cashiers', 'bankrec', 'payables', 'receivables', 'partners', 'reports', 'tax', 'accounting', 'computers', 'events', 'access', 'help'];
-const PAGE_OF: Record<View, OfficePageKey> = { help: 'help', access: 'access', acts: 'events', posters: 'events', posts: 'events', pay: 'events', events: 'events', talent: 'events', promos: 'reports', shifts: 'reports', partners: 'partners', sales: 'reports', cashiers: 'cashiers', computers: 'computers', accounts: 'bankrec', phones: 'bankrec', bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
-const FIRST_VIEW: Record<OfficePageKey, View> = { help: 'help', access: 'access', events: 'acts', partners: 'partners', bankrec: 'bankrec', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'sales', tax: 'tax', accounting: 'books', computers: 'computers', cashiers: 'cashiers' };
+type OfficePageKey = 'bankrec' | 'sales' | 'cashiers' | 'payables' | 'receivables' | 'partners' | 'reports' | 'tax' | 'accounting' | 'computers' | 'events' | 'access' | 'messages' | 'help';
+type View = 'help' | 'access' | 'messages' | 'acts' | 'posters' | 'posts' | 'pay' | 'events' | 'talent' | 'promos' | 'shifts' | 'partners' | 'sales' | 'day' | 'week' | 'money' | 'deposits' | 'card' | 'bank' | 'books' | 'receivables' | 'pl' | 'tax' | 'bankrec' | 'phones' | 'accounts' | 'computers' | 'cashiers';
+const PAGES: OfficePageKey[] = ['sales', 'cashiers', 'bankrec', 'payables', 'receivables', 'partners', 'reports', 'tax', 'accounting', 'computers', 'events', 'access', 'messages', 'help'];
+const PAGE_OF: Record<View, OfficePageKey> = { help: 'help', access: 'access', messages: 'messages', acts: 'events', posters: 'events', posts: 'events', pay: 'events', events: 'events', talent: 'events', promos: 'reports', shifts: 'reports', partners: 'partners', sales: 'reports', cashiers: 'cashiers', computers: 'computers', accounts: 'bankrec', phones: 'bankrec', bankrec: 'bankrec', day: 'sales', week: 'sales', money: 'payables', deposits: 'bankrec', card: 'bankrec', bank: 'bankrec', books: 'accounting', receivables: 'receivables', pl: 'reports', tax: 'tax' };
+const FIRST_VIEW: Record<OfficePageKey, View> = { help: 'help', access: 'access', messages: 'messages', events: 'acts', partners: 'partners', bankrec: 'bankrec', sales: 'day', payables: 'money', receivables: 'receivables', reports: 'sales', tax: 'tax', accounting: 'books', computers: 'computers', cashiers: 'cashiers' };
 const monthLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 export default function OfficePage() {
@@ -2369,6 +2370,7 @@ export default function OfficePage() {
       {view === 'sales' && today && <SalesReportView today={today} />}
       {view === 'partners' && <PartnersView />}
       {view === 'access' && <StaffAccessView />}
+      {view === 'messages' && <StaffMessagesView />}
       {(view === 'acts' || view === 'events' || view === 'posters' || view === 'posts') && <ActsView view={view === 'events' ? 'acts' : view} />}
       {view === 'pay' && <div className="max-w-2xl"><TalentPay /></div>}
       {view === 'talent' && <EventsView view="talent" />}
