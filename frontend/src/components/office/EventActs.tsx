@@ -11,21 +11,21 @@ import api from '@/lib/api';
  * Posters: every poster of the month, tap for full size. Posts to make: until Postiz is connected.
  */
 
-type Venue = 'riverside' | 'bassac';
+export type Venue = 'riverside' | 'bassac';
 interface Act { id: string; name: string; usualFeeCents: number | null; active: boolean }
 interface Post { id: string; when: string; whenName: string; at: string | null; channels: string[]; body: string | null; status: 'waiting' | 'done'; doneBy: string | null; sendAt: string | null }
-interface Booking {
+export interface Booking {
   id: string; venue: Venue; talentId: string; act: string; date: string; start: string | null; end: string | null; priceCents: number | null; note: string | null;
   paid: { at: string; by: string | null; how: string | null } | null; payBy?: string | null; poster: { id: string; mime: string } | null; invoice: { id: string; mime: string } | null;
   posts: Post[]; warnings: string[];
 }
-interface Month {
+export interface Month {
   month: string; venue: Venue; venueName: string; venues: { id: Venue; name: string }[]; days: string[]; talent: Act[]; bookings: Booking[];
   channels: string[]; postWhen: { id: string; name: string; needsTime: boolean }[];
   totals: { riversideCents: number; bassacCents: number; toPayCents: number; acts: number; postsWaiting: number; postersMissing: number };
 }
 
-const CHANNEL_NAME: Record<string, string> = { facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok', telegram: 'Telegram' };
+export const CHANNEL_NAME: Record<string, string> = { facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok', telegram: 'Telegram' };
 const VENUE_KEY = 'backstreet.eventsVenue';
 /** Acts get soft rainbow colours in the order of the acts list, so the list reads red → orange → … → pink. */
 const ACT_COLOURS = [
@@ -44,8 +44,8 @@ const ACT_COLOURS = [
   { block: 'border border-pink-200 border-l-4 border-l-pink-500 bg-pink-100 text-pink-950', chip: 'border-pink-300 bg-pink-100 text-pink-900', dot: 'bg-pink-500', soft: 'bg-pink-50 text-pink-900 border-pink-300' },
 ];
 const actOrder = new Map<string, number>();
-function setActOrder(ids: string[]) { actOrder.clear(); ids.forEach((id, i) => actOrder.set(id, i)); }
-function actColour(key: string) {
+export function setActOrder(ids: string[]) { actOrder.clear(); ids.forEach((id, i) => actOrder.set(id, i)); }
+export function actColour(key: string) {
   const i = actOrder.get(key);
   if (i != null) return ACT_COLOURS[Math.floor((i * ACT_COLOURS.length) / Math.max(actOrder.size, 1)) % ACT_COLOURS.length];
   let h = 0;
@@ -58,21 +58,21 @@ const shadeOf = (d: string) => WEEK_SHADES[(new Date(`${d}T12:00:00Z`).getUTCDay
 const PICK_ON = 'bg-fuchsia-600 text-white shadow-sm';
 const PICK_OFF = 'text-violet-950 hover:bg-violet-200';
 const STAT_TONES = ['text-violet-800', 'text-purple-800', 'text-fuchsia-700', 'text-pink-700'];
-const money = (c: number | null | undefined) => (c == null ? 'price?' : `$${(c / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}`);
+export const money = (c: number | null | undefined) => (c == null ? 'price?' : `$${(c / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}`);
 const toCents = (s: string): number | null => { const t = s.trim().replace(/^\$/, ''); if (!t) return null; const n = Math.round(Number(t) * 100); return Number.isFinite(n) && n >= 0 ? n : NaN; };
-const dayName = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', timeZone: 'UTC' });
-const longDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
-const monthTitle = (m: string) => new Date(`${m}-01T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+export const dayName = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', timeZone: 'UTC' });
+export const longDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+export const monthTitle = (m: string) => new Date(`${m}-01T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const shiftMonth = (m: string, n: number) => { const [y, mm] = m.split('-').map(Number); const x = new Date(Date.UTC(y, mm - 1 + n, 1)); return x.toISOString().slice(0, 7); };
-const timeText = (b: Booking) => (b.start ? `${b.start}${b.end ? `–${b.end}` : ''}` : 'time?');
+export const timeText = (b: Booking) => (b.start ? `${b.start}${b.end ? `–${b.end}` : ''}` : 'time?');
 const errText = (x: unknown) => String((x as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not save. Try again.');
 const loadErr = (x: unknown) => String((x as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not load the calendar. Check the connection, then tap Try again.');
 const input = 'h-10 w-full rounded-lg border border-neutral-300 bg-white px-2 text-sm';
 const label = 'block text-xs font-semibold text-neutral-600';
 const isWeekend = (d: string) => [0, 5, 6].includes(new Date(`${d}T12:00:00Z`).getUTCDay());
 
-function readVenue(): Venue { try { return localStorage.getItem(VENUE_KEY) === 'bassac' ? 'bassac' : 'riverside'; } catch { return 'riverside'; } }
-function keepVenue(v: Venue) { try { localStorage.setItem(VENUE_KEY, v); } catch { /* private mode */ } }
+export function readVenue(): Venue { try { return localStorage.getItem(VENUE_KEY) === 'bassac' ? 'bassac' : 'riverside'; } catch { return 'riverside'; } }
+export function keepVenue(v: Venue) { try { localStorage.setItem(VENUE_KEY, v); } catch { /* private mode */ } }
 
 /** Photos are made smaller before upload (long side 1600 px); a PDF goes as it is. */
 async function fileToData(file: File): Promise<string> {
@@ -90,7 +90,7 @@ async function fileToData(file: File): Promise<string> {
 
 /** Posters and invoices need the login, so they are fetched and shown as a data URL
  * (the page's security rules only allow data: pictures, not blob:). */
-function useFileUrl(id: string | null | undefined): string | null {
+export function useFileUrl(id: string | null | undefined): string | null {
   const [got, setGot] = useState<{ id: string; url: string } | null>(null);
   useEffect(() => {
     if (!id) return undefined;
@@ -107,19 +107,19 @@ function useFileUrl(id: string | null | undefined): string | null {
   return got && got.id === id ? got.url : null;
 }
 /** A PDF invoice opens in a new tab (a blob: link is fine for that, just not as a picture). */
-function openPdf(id: string) {
+export function openPdf(id: string) {
   const tab = window.open('', '_blank');
   api.get(`/office/events/acts/file/${id}`, { responseType: 'blob' })
     .then(({ data }) => { const url = URL.createObjectURL(data as Blob); if (tab) tab.location.href = url; else window.location.href = url; })
     .catch(() => { tab?.close(); });
 }
 
-function Thumb({ id, className, alt }: { id: string | null | undefined; className: string; alt: string }) {
+export function Thumb({ id, className, alt }: { id: string | null | undefined; className: string; alt: string }) {
   const url = useFileUrl(id);
   return url ? <img src={url} alt={alt} className={`${className} object-cover`} /> : <span className={`${className} block bg-neutral-100`} />;
 }
 
-function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
       <aside role="dialog" aria-label={title} className="h-full w-full max-w-md overflow-y-auto bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
@@ -159,9 +159,10 @@ function BigPoster({ b, busy, onClose, onChange }: { b: Booking; busy: boolean; 
   );
 }
 
-export function ActsView({ view }: { view: 'acts' | 'posters' | 'posts' }) {
+export function ActsView({ view, fixedVenue }: { view: 'acts' | 'posters' | 'posts'; fixedVenue?: Venue }) {
   const [page, setPage] = useState<Month | null>(null);
-  const [venue, setVenue] = useState<Venue>('riverside');
+  const [venueState, setVenue] = useState<Venue>('riverside');
+  const venue = fixedVenue ?? venueState;
   const [mode, setMode] = useState<Mode>('week');
   const [anchor, setAnchor] = useState<string>(todayLocal());
   const [err, setErr] = useState<string | null>(null);
@@ -245,12 +246,12 @@ export function ActsView({ view }: { view: 'acts' | 'posters' | 'posts' }) {
   const top = (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex rounded-xl border-2 border-violet-300 bg-violet-100 p-1" role="radiogroup" aria-label="Place">
+        {!fixedVenue && <div className="flex rounded-xl border-2 border-violet-300 bg-violet-100 p-1" role="radiogroup" aria-label="Place">
           {page.venues.map((v) => (
             <button key={v.id} type="button" role="radio" aria-checked={venue === v.id} onClick={() => switchVenue(v.id)}
               className={`h-9 rounded-lg px-4 text-sm font-bold ${venue === v.id ? PICK_ON : PICK_OFF}`}>{v.name}</button>
           ))}
-        </div>
+        </div>}
         {view === 'acts' && (
           <div className="flex rounded-xl border-2 border-violet-300 bg-violet-100 p-1" role="radiogroup" aria-label="View">
             {(['day', 'week', 'month'] as Mode[]).map((m) => (
@@ -421,8 +422,8 @@ export function ActsView({ view }: { view: 'acts' | 'posters' | 'posts' }) {
 }
 
 /* ── the calendar: Day, Week and Month ── */
-type Mode = 'day' | 'week' | 'month';
-const MODE_NAME: Record<Mode, string> = { day: 'Day', week: 'Week', month: 'Month' };
+export type Mode = 'day' | 'week' | 'month';
+export const MODE_NAME: Record<Mode, string> = { day: 'Day', week: 'Week', month: 'Month' };
 const MODE_KEY = 'backstreet.eventsView';
 /** The last view used; the first time, Day on a phone (a week does not fit) and Week on an iPad or computer. */
 function readMode(): Mode {
@@ -430,21 +431,21 @@ function readMode(): Mode {
   try { const m = localStorage.getItem(MODE_KEY); return m === 'day' || m === 'week' || m === 'month' ? m : first; } catch { return first; }
 }
 function keepMode(m: Mode) { try { localStorage.setItem(MODE_KEY, m); } catch { /* private mode */ } }
-function todayLocal(): string { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
-function plusDays(d: string, n: number): string { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
-function mondayOf(d: string): string { return plusDays(d, -((new Date(`${d}T12:00:00Z`).getUTCDay() + 6) % 7)); }
-function rangeOf(m: Mode, a: string): Record<string, string> {
+export function todayLocal(): string { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+export function plusDays(d: string, n: number): string { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
+export function mondayOf(d: string): string { return plusDays(d, -((new Date(`${d}T12:00:00Z`).getUTCDay() + 6) % 7)); }
+export function rangeOf(m: Mode, a: string): Record<string, string> {
   if (m === 'month') return { month: a.slice(0, 7) };
   if (m === 'day') return { from: a, to: a };
   const mon = mondayOf(a);
   return { from: mon, to: plusDays(mon, 6) };
 }
-function step(m: Mode, a: string, n: number): string {
+export function step(m: Mode, a: string, n: number): string {
   if (m === 'day') return plusDays(a, n);
   if (m === 'week') return plusDays(a, 7 * n);
   return `${shiftMonth(a.slice(0, 7), n)}-01`;
 }
-function rangeTitle(m: Mode, a: string): string {
+export function rangeTitle(m: Mode, a: string): string {
   if (m === 'month') return monthTitle(a.slice(0, 7));
   if (m === 'day') return longDay(a);
   const mon = mondayOf(a); const sun = plusDays(mon, 6);
