@@ -562,10 +562,10 @@ export function payStaff(input: { userId: unknown; amount: unknown; source: unkn
   const due = dueMonths(db, userId, today.slice(0, 7)).filter((m) => !settled(db, userId, m)).map((m) => owedMonth(db, p, m, today)).filter((m) => m.owedCents > 0);
   const month = input.month ? String(input.month) : due[0]?.month;
   const target = due.find((m) => m.month === month);
-  if (!month || !target) throw new StaffPayError(409, 'nothing_owed', 'Nothing is owed for that month. Give an advance instead.');
+  if (!month || !target) throw new StaffPayError(409, 'nothing_owed', 'Nothing is owed for that month. Choose Staff borrows money instead.');
   const amount = cents(input.amount, 'Amount');
   if (amount > target.owedCents) {
-    throw new StaffPayError(409, 'more_than_owed', `Only $${(target.owedCents / 100).toFixed(2)} is owed for ${monthName(month)}. Pay that, and give the rest as an advance.`);
+    throw new StaffPayError(409, 'more_than_owed', `Only $${(target.owedCents / 100).toFixed(2)} is owed for ${monthName(month)}. Pay that. The rest is money the staff borrows.`);
   }
   const paid = withTxn(() => {
     const made = giveAdvance({ userId, amount: input.amount, source: input.source, note: input.note, forMonth: month, on: today }, actor, db);

@@ -11,7 +11,7 @@ Version 1, 14 Dec 2026. Written from the till's code as it is now. English only.
 Who: kitchen, bar, manager · Take me there: Purchasing app
 1. Open **Purchasing** on the phone (or Order & Receive on the till).
 2. **Say or tap what we need**: say "two kilos lemongrass", or **Or add an item by name…**.
-3. Not sure what's needed? **AI list from sales** suggests what to buy from what sold.
+3. Not sure what's needed? **Kitchen list** suggests what to buy from what sold.
 4. Tap **Send**. The manager sees it.
 Tip: something that isn't on the list yet: **Make new item**. The manager tidies the name later.
 *[check on demo]*
