@@ -30,7 +30,8 @@ import { resolveContainedPath } from './lib/path-containment';
 import { setServerPort } from './server-state';
 import { consumeExpiredRegisterSession, touchRegisterSession } from './services/register-session';
 import { noteTillAddress, phoneLinkProblem, phoneRequestProblem } from './services/phone-access';
-import { ownerDeviceProblem } from './services/owner-devices';
+import { approvalOn as ownerApprovalOn, deviceState as ownerDeviceState, ownerDeviceProblem } from './services/owner-devices';
+import { registerDeviceProblem } from './services/register-devices';
 import { officePinProblem } from './services/office-pin';
 export { getServerPort, getLocalIP, getAllLocalIPs } from './server-state';
 
@@ -180,6 +181,16 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     const deviceProblem = ownerDeviceProblem({ ...decoded, role: status.role }, req.get('x-owner-device'), req.path);
     if (deviceProblem) {
       res.status(deviceProblem.statusCode).json({ error: deviceProblem.message, code: deviceProblem.code });
+      return;
+    }
+
+    // BackStreet Riverside: a staff login (like the register login) and the PIN sessions on it must be on a
+    // computer the owner approved (when that approval is on).
+    // (An owner computer approved in Office → Computers may also use staff PINs.)
+    const ownerComputer = ownerApprovalOn() && ownerDeviceState(req.get('x-owner-device')) === 'approved';
+    const regProblem = ownerComputer ? null : registerDeviceProblem({ ...decoded, role: status.role }, req.get('x-register-device'), req.path, req.ip || null);
+    if (regProblem) {
+      res.status(regProblem.statusCode).json({ error: regProblem.message, code: regProblem.code });
       return;
     }
 

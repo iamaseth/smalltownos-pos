@@ -592,6 +592,8 @@ function usePhoneReceipts(sessionId: number) {
   const [qr, setQr] = useState<string | null>(null);
   const [photos, setPhotos] = useState<PhonePhoto[]>([]);
   const [thumbs, setThumbs] = useState<Record<number, string>>({});
+  /** Photos whose file could not be loaded (gone or broken): they can only be deleted. */
+  const [broken, setBroken] = useState<Record<number, boolean>>({});
 
   useEffect(() => {
     let active = true;
@@ -615,16 +617,16 @@ function usePhoneReceipts(sessionId: number) {
 
   useEffect(() => {
     for (const photo of photos) {
-      if (thumbs[photo.id]) continue;
+      if (thumbs[photo.id] || broken[photo.id]) continue;
       api.get(`/cash-handover/media/${photo.id}`, { responseType: 'blob' })
         .then(({ data }) => {
           const reader = new FileReader();
           reader.onload = () => setThumbs((t) => ({ ...t, [photo.id]: String(reader.result) }));
           reader.readAsDataURL(data as Blob);
         })
-        .catch(() => {});
+        .catch(() => setBroken((b) => ({ ...b, [photo.id]: true })));
     }
-  }, [photos, thumbs]);
+  }, [photos, thumbs, broken]);
 
   const used = (id: number) => setPhotos((p) => p.filter((x) => x.id !== id));
   const dismiss = async (id: number) => {
@@ -633,7 +635,7 @@ function usePhoneReceipts(sessionId: number) {
       used(id);
     } catch (error) { toast.error(errorText(error, 'Could not remove the photo')); }
   };
-  return { qr, photos, thumbs, used, dismiss };
+  return { qr, photos, thumbs, broken, used, dismiss };
 }
 
 /** Add payout window: 1. receipt photo, 2. what for, 3. how much. */
@@ -941,6 +943,13 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
   const tolerance = preview?.tolerance_usd_cents ?? 0;
   const needsExplanation = Math.abs(difference) > tolerance || Math.abs(floatGap) > tolerance;
   const phonePending = phone.photos.length;
+  /** Why Close shift is still grey, in plain words (the first thing to do). */
+  const whyNotClose = busy || loading || !preview ? null
+    : ticketsBlock ? 'Finish Step 1 first: open tickets.'
+    : phonePending > 0 ? `${phonePending} receipt photo${phonePending === 1 ? ' is' : 's are'} not finished (step 3): add details or delete.`
+    : openingCombined > 0 && floatCountCombined === 0 ? 'Count the float first (step 2).'
+    : needsExplanation && !reason.trim() ? 'Write a note: why the cash is different.'
+    : null;
 
   const closeShift = () => run(async () => {
     if (!preview) return;
@@ -1159,9 +1168,37 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
               <CloseLine n={3} label="Paid from the drawer" value={'−' + formatUsdCents(payoutTotal)} tone="minus">
                 <button type="button" onClick={() => setAddingPayout(true)}
                   className="ms-2 shrink-0 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white">
-                  + Add something paid{phonePending > 0 ? ` (${phonePending} photo)` : ''}
+                  + Add something paid
                 </button>
               </CloseLine>
+              {phone.photos.length > 0 && (
+                <ul className="mx-4 mb-3 space-y-2" data-testid="close-phone-photos">
+                  {phone.photos.map((photo) => {
+                    const bad = phone.broken[photo.id];
+                    return (
+                      <li key={photo.id} className={'flex items-center gap-3 rounded-lg border p-2 ' + (bad ? 'border-red-300 bg-red-50 dark:bg-red-950/50' : 'border-amber-300 bg-amber-50 dark:bg-amber-950/50')}>
+                        {phone.thumbs[photo.id]
+                          // eslint-disable-next-line @next/next/no-img-element
+                          ? <img src={phone.thumbs[photo.id]} alt="Receipt photo" className="h-12 w-12 shrink-0 rounded object-cover" />
+                          : <span className={'flex h-12 w-12 shrink-0 items-center justify-center rounded text-xl ' + (bad ? 'bg-red-100' : 'bg-amber-100')}>{bad ? '⚠' : '🧾'}</span>}
+                        <span className="min-w-0 flex-1 text-sm">
+                          <span className={'block font-bold ' + (bad ? 'text-red-800 dark:text-red-200' : 'text-amber-900 dark:text-amber-100')}>
+                            {bad ? 'This receipt photo did not load. Delete it.' : 'Receipt photo from a phone, not finished.'}
+                          </span>
+                          <span className="block text-xs text-muted-foreground">
+                            {bad ? 'រូបថតនេះខូច។ សូមលុបវា។' : 'Add what it was for and how much, or delete it. · បន្ថែមព័ត៌មាន ឬលុប។'}
+                          </span>
+                        </span>
+                        {!bad && (
+                          <button type="button" onClick={() => setAddingPayout(true)} className="shrink-0 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white">Add details</button>
+                        )}
+                        <button type="button" onClick={() => { void phone.dismiss(photo.id); }}
+                          className={'shrink-0 rounded-lg px-3 py-2 text-sm font-bold ' + (bad ? 'bg-red-700 text-white' : 'border border-neutral-300 bg-white text-neutral-800')}>Delete</button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
               {spent.length > 0 && (
                 <ul className="-mt-1 space-y-1 px-4 pb-3 ps-[3.75rem] text-sm">
                   {spent.map((item) => (
@@ -1199,6 +1236,7 @@ function SimpleClose({ header, sessionId, rate, openedBy, openedAt, closingAs, o
             <span className="block text-xl font-bold">{busy ? 'Closing…' : 'Close shift'}</span>
             <span className="block text-sm">Print shift report</span>
           </button>
+          {whyNotClose && <p className="text-center text-sm font-semibold text-amber-800 dark:text-amber-200" data-testid="close-why-not">{whyNotClose}</p>}
         </main>
 
         <aside className={'rounded-xl border-2 bg-card p-3 ' + (activeLine === 'float' ? 'border-sky-600' : 'border-emerald-600') + (ticketsBlock ? ' pointer-events-none opacity-50' : '')}>

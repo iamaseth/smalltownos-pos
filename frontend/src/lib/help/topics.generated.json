@@ -88,7 +88,7 @@
    "check": false,
    "needs": [],
    "words": "short over missing money wrong cash not match difference",
-   "body": "1. Count again slowly. Most differences are a miscount.\n2. Check **Paid from the drawer** on Close shift: did anyone pay a supplier, wages or an advance from the drawer without adding it?\n3. Check **QR tickets this shift**: a guest who paid cash but was rung as QR? Tap **Was cash**.\n4. Another ticket paid the wrong way (cash rung as card, and so on)? Open it in **Orders** and tap **Change payment**. This only works while the shift is open; after closing, only the owner can fix it in the Office.\n5. Still different? Write what you think happened in **Explain the difference**, and tell the manager.\nTip: a small difference is normal. Writing an honest note is more important than a perfect number."
+   "body": "1. Count again slowly. Most differences are a miscount.\n2. Check **Paid from the drawer** on Close shift: did anyone pay a supplier, wages or money a staff borrowed from the drawer without adding it?\n3. Check **QR tickets this shift**: a guest who paid cash but was rung as QR? Tap **Was cash**.\n4. Another ticket paid the wrong way (cash rung as card, and so on)? Open it in **Orders** and tap **Change payment**. This only works while the shift is open; after closing, only the owner can fix it in the Office.\n5. Still different? Write what you think happened in **Explain the difference**, and tell the manager.\nTip: a small difference is normal. Writing an honest note is more important than a perfect number."
   },
   {
    "id": "t6",
@@ -649,7 +649,7 @@
     "cash.movements.manage"
    ],
    "words": "pay out payout supplier market ice gas receipt expense",
-   "body": "1. **Add something paid from the drawer**.\n2. **1. Receipt photo** (take it, or **Scan with your phone** and take it there).\n3. **2. What for?** (supplier, market, ice, gas…).\n4. **3. How much?** → save.\nTip: staff wages and advances go through **Payroll** → **Staff** (topic 39), so they're counted as paid to that person."
+   "body": "1. **Add something paid from the drawer**.\n2. **1. Receipt photo** (take it, or **Scan with your phone** and take it there).\n3. **2. What for?** (supplier, market, ice, gas…).\n4. **3. How much?** → save.\nTip: staff wages and money staff borrow go through **Payroll** → **Staff** (topic 39), so they're counted as paid to that person."
   },
   {
    "id": "t38",
@@ -673,7 +673,7 @@
   {
    "id": "t39",
    "n": 39,
-   "title": "Pay staff wages or an advance (Payroll)",
+   "title": "Pay staff wages, or staff borrows money (Payroll)",
    "section": "Money in and out of the drawer",
    "who": "manager with Payroll: staff switched on",
    "takeMe": "Payroll app (phone)",
@@ -687,7 +687,7 @@
     "staff.pay"
    ],
    "words": "salary wages advance pay staff ly thida",
-   "body": "1. Open **Payroll** → **Staff**. Each person shows what's owed, oldest late first.\n2. Tap the person → **Wages owed** or **Advance**.\n3. Type the amount (part payments are fine) and where the money came from (drawer, bank…). Save.\nTip: the app won't let you pay more than is owed. There's no advance limit: Ly or Thida decide."
+   "body": "1. Open **Payroll** → **Staff**. Each person shows what's owed, oldest late first.\n2. Tap the person → Pay (month) wages, for work that is finished, or **Staff borrows money** (taken back from next pay).\n3. Type the amount (part payments are fine) and where the money came from (drawer, bank…). Save.\nTip: the app won't let you pay more than is owed. There's no limit on borrowing: Ly or Thida decide."
   },
   {
    "id": "t40",
@@ -1275,7 +1275,7 @@
    "check": true,
    "needs": [],
    "words": "shopping list order ingredients need buy",
-   "body": "1. Open **Purchasing** on the phone (or Order & Receive on the till).\n2. **Say or tap what we need**: say \"two kilos lemongrass\", or **Or add an item by name…**.\n3. Not sure what's needed? **AI list from sales** suggests what to buy from what sold.\n4. Tap **Send**. The manager sees it.\nTip: something that isn't on the list yet: **Make new item**. The manager tidies the name later."
+   "body": "1. Open **Purchasing** on the phone (or Order & Receive on the till).\n2. **Say or tap what we need**: say \"two kilos lemongrass\", or **Or add an item by name…**.\n3. Not sure what's needed? **Kitchen list** suggests what to buy from what sold.\n4. Tap **Send**. The manager sees it.\nTip: something that isn't on the list yet: **Make new item**. The manager tidies the name later."
   },
   {
    "id": "t72",

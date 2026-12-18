@@ -43,7 +43,7 @@ Tip: a bill where everything is free ($0) can't be passed on. Tap **Close with m
 ### 5. What to do if the cash doesn't match
 Who: cashier, manager
 1. Count again slowly. Most differences are a miscount.
-2. Check **Paid from the drawer** on Close shift: did anyone pay a supplier, wages or an advance from the drawer without adding it?
+2. Check **Paid from the drawer** on Close shift: did anyone pay a supplier, wages or money a staff borrowed from the drawer without adding it?
 3. Check **QR tickets this shift**: a guest who paid cash but was rung as QR? Tap **Was cash**.
 4. Another ticket paid the wrong way (cash rung as card, and so on)? Open it in **Orders** and tap **Change payment**. This only works while the shift is open; after closing, only the owner can fix it in the Office.
 5. Still different? Write what you think happened in **Explain the difference**, and tell the manager.

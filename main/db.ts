@@ -6573,6 +6573,59 @@ export const MIGRATIONS: { version: number; name: string; up: () => void }[] = [
       if (!cols.includes('name_km')) db.exec('ALTER TABLE products ADD COLUMN name_km TEXT');
     },
   },
+  {
+    // BackStreet kitchen list: the register's lines are suggestions; the kitchen ticks what to order today.
+    // Only ticked lines are sent; the rest stay on the list and add up with the next day's sales.
+    // Added only: one new column, empty (not ticked) until someone ticks.
+    version: 128,
+    name: 'add_purchase_list_ticks',
+    up: () => {
+      const cols = (db.prepare('PRAGMA table_info(purchase_list_lines)').all() as Array<{ name: string }>).map((c) => c.name);
+      if (!cols.includes('picked_at')) db.exec('ALTER TABLE purchase_list_lines ADD COLUMN picked_at TEXT');
+    },
+  },
+  {
+    // BackStreet sign-in log: every email-and-password sign-in (and failed try) and every phone-app PIN,
+    // with the time, the address and the browser, so the owner can see who signs in from where.
+    // Added only: one new table. Passwords and PINs are never stored.
+    version: 129,
+    name: 'add_sign_in_events_and_register_devices',
+    up: () => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS sign_in_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          kind TEXT NOT NULL,
+          email_tried TEXT,
+          user_id TEXT,
+          ok INTEGER NOT NULL,
+          reason TEXT,
+          source_ip TEXT,
+          user_agent TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_sign_in_events_created ON sign_in_events(created_at);
+      `);
+      // The register's own PIN record keeps the browser too, so a device can be told apart (e.g. "Safari on Mac").
+      const reg = (db.prepare('PRAGMA table_info(register_access_events)').all() as Array<{ name: string }>).map((c) => c.name);
+      if (!reg.includes('user_agent')) db.exec('ALTER TABLE register_access_events ADD COLUMN user_agent TEXT');
+      // Computers that use a staff login (like the register login): approval, like the owner login has.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS register_devices (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          token_hash TEXT NOT NULL UNIQUE,
+          label TEXT NOT NULL DEFAULT '',
+          user_agent TEXT NOT NULL DEFAULT '',
+          last_ip TEXT,
+          last_user TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          last_used_at TEXT,
+          approved_at TEXT,
+          refused_at TEXT,
+          removed_at TEXT
+        );
+      `);
+    },
+  },
 ];
 
 function syncBackupBeforeMigration(fromVersion: number, toVersion: number): void {

@@ -13,7 +13,7 @@ import { allowedWhileWaiting, approvalOn, deviceState } from './owner-devices';
  */
 type Db = ReturnType<typeof getDatabase>;
 
-const PREFIXES = ['/api/office', '/api/staff-pay', '/api/payees', '/api/owner-device'];
+const PREFIXES = ['/api/office', '/api/staff-pay', '/api/payees', '/api/owner-device', '/api/register-device/manage'];
 
 export function needsOfficePin(path: string): boolean {
   if (allowedWhileWaiting(path)) return false; // a waiting computer's own approval screen

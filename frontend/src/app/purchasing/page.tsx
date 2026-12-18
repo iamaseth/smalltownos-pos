@@ -133,16 +133,16 @@ function PurchasingApp({ phone }: { phone: PhoneMode | null }) {
       )}
       <div className="grid grid-cols-2 gap-3">
         {me.can_manage_vendors && (
-          <Tile tone="bg-[#0362A0]" icon={<ClipboardList className="size-9" />} title={L('ផ្ទះបាយ', 'Kitchen')} sub={S('Kitchen', 'AI list from sales')} onClick={() => setView({ name: 'area', area: 'kitchen' })} />
+          <Tile tone="bg-[#0362A0]" icon={<ClipboardList className="size-9" />} title={L('បញ្ជីផ្ទះបាយ', 'Kitchen list')} sub={S('Kitchen list', 'What the kitchen needs, from sales')} onClick={() => setView({ name: 'area', area: 'kitchen' })} />
         )}
         {me.can_manage_vendors && (
-          <Tile tone="bg-[#6d28d9]" icon={<Wine className="size-9" />} title={L('បារ', 'Bar')} sub={S('Bar', 'To order · on hand · count')} onClick={() => setView({ name: 'area', area: 'bar' })} />
+          <Tile tone="bg-[#6d28d9]" icon={<Wine className="size-9" />} title={L('បញ្ជីបារ', 'Bar list')} sub={S('Bar list', 'To order · on hand · count')} onClick={() => setView({ name: 'area', area: 'bar' })} />
         )}
         {me.can_receive && (
-          <Tile tone="bg-[#c2410c]" icon={<ShoppingBag className="size-9" />} title={L('ផ្សារ', 'Market')} sub={S('Market', 'Bought with cash')} onClick={() => setView({ name: 'market' })} />
+          <Tile tone="bg-[#c2410c]" icon={<ShoppingBag className="size-9" />} title={L('ចំណាយពីថតលុយ', 'Paid from the drawer')} sub={S('Paid from the drawer', 'Market, ice, small buys with till cash')} onClick={() => setView({ name: 'market' })} />
         )}
         {me.can_manage_vendors && (
-          <Tile tone="bg-neutral-900" icon={<Send className="size-9" />} title={L('បញ្ជាទិញ', 'Ordering')} sub={S('Ordering', 'Check · send · copy')}
+          <Tile tone="bg-neutral-900" icon={<Send className="size-9" />} title={L('បញ្ជាទិញតាមអ្នកផ្គត់ផ្គង់', 'Order by vendor')} sub={S('Order by vendor', 'Check · send · copy')}
             badge={toCheck > 0 ? `${toCheck}` : null} onClick={() => setView({ name: 'list' })} />
         )}
         {me.can_receive && (

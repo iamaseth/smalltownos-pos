@@ -25,6 +25,10 @@ export interface ListLine {
   used: number | null; used_by: Array<{ name: string; sold: number; used: number }>;
   ordered_at: string | null; edited: boolean;
   group: ItemGroup;
+  /** Ticked: order it today. Not ticked: it stays on the list and adds up with new sales. */
+  picked: boolean;
+  /** Used before today (not ordered yet then). */
+  used_before: number | null;
 }
 type ItemGroup = 'meat' | 'veg' | 'bread' | 'dairy' | 'dry' | 'sauce' | 'drinks' | 'other';
 const GROUPS: Array<[ItemGroup, string, string]> = [
@@ -42,6 +46,8 @@ interface ManagerData {
   areas: Array<{ area: Area; since: string; opened: boolean; done_at: string | null; done_by_name: string | null }>;
   groups: Array<{ key: string; name: string; lines: ListLine[] }>;
   sent_orders: Array<{ id: number; number: string; vendor_name: string; status: string }>;
+  /** Kitchen and bar did not tick these: they wait for another day. */
+  not_ordered?: ListLine[];
 }
 
 const AREA = { kitchen: { km: 'ផ្ទះបាយ', en: 'Kitchen' }, bar: { km: 'បារ', en: 'Bar' } } as const;
@@ -145,14 +151,23 @@ function kitchenItems(lines: ListLine[]): KitchenItem[] {
  * Kitchen: one row per item. ✓ amount = already ordered (on its way); the pill next to it = the extra to send.
  * Nothing extra: ✓ and + only. Tap the name to see the dishes sold.
  */
-function KitchenRow({ item, onChange, onMore, lang, waiting }: { item: KitchenItem; onChange: (line: ListLine, q: number) => void; onMore: () => void; lang?: Lang; waiting: boolean }) {
+function KitchenRow({ item, onChange, onMore, onPick, lang, waiting, carried }: { item: KitchenItem; onChange: (line: ListLine, q: number) => void; onMore: () => void; onPick: (line: ListLine, picked: boolean) => void; lang?: Lang; waiting: boolean; carried?: boolean }) {
   const [open, setOpen] = useState(false);
   const line = item.open;
   const dishes = (line ?? item.sentLine)?.used_by.filter((d) => d.sold > 0) ?? [];
   const extra = line?.quantity ?? 0;
+  const before = line?.used_before ?? 0;
+  const today = Math.max(0, Math.round(((line?.used ?? 0) - before) * 1000) / 1000);
   return (
     <div className="px-4 py-3">
       <div className="flex items-center gap-2">
+        {line && (
+          <button type="button" role="checkbox" aria-checked={line.picked} aria-label={one(lang, 'បញ្ជាទិញថ្ងៃនេះ', 'Order today')} disabled={waiting && line.picked}
+            onClick={() => onPick(line, !line.picked)}
+            className={`flex size-9 shrink-0 items-center justify-center rounded-lg border-2 active:scale-95 ${line.picked ? 'border-[#1B4332] bg-[#1B4332] text-white' : 'border-[#8A938C] bg-white text-transparent'}`}>
+            <Check className="size-6" strokeWidth={3} />
+          </button>
+        )}
         <button type="button" onClick={() => dishes.length > 0 && setOpen(!open)} aria-expanded={open}
           className="flex min-w-0 flex-1 items-center gap-1 text-left">
           <span className="line-clamp-2 min-w-0 text-[17px] font-semibold leading-snug text-[#1A1C1A]">
@@ -171,6 +186,13 @@ function KitchenRow({ item, onChange, onMore, lang, waiting }: { item: KitchenIt
         {line && waiting && <span className="shrink-0 rounded-full bg-[#F3F4F1] px-3 py-2 text-base font-bold text-[#414844]">{item.ordered > 0 ? '+' : ''}{amountText(extra, item.unit)}</span>}
         {!line && item.ordered > 0 && <RoundBtn label="More" onClick={onMore}><Plus className="size-5" /></RoundBtn>}
       </div>
+      {carried && line && before > 0 && (
+        <p className="ms-11 mt-0.5 text-sm text-amber-900">
+          {today > 0
+            ? one(lang, `${amountText(before, item.unit)} មុន + ${amountText(today, item.unit)} ថ្មី`, `${amountText(before, item.unit)} earlier + ${amountText(today, item.unit)} new`)
+            : one(lang, `${amountText(before, item.unit)} មុន · គ្មានការលក់ថ្មី`, `${amountText(before, item.unit)} earlier · no new sales`)}
+        </p>
+      )}
       {open && <DishList dishes={dishes} />}
     </div>
   );
@@ -217,7 +239,19 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   const change = (line: ListLine, quantity: number) => {
     setData((d) => (d ? { ...d, done_at: null, lines: quantity === 0 ? d.lines.filter((l) => l.id !== line.id) : d.lines.map((l) => (l.id === line.id ? { ...l, quantity } : l)) } : d));
     api.put(`/purchasing/list/lines/${line.id}`, { quantity })
+      .then(() => { if (quantity > 0 && !line.picked) pick(line, true); })
       .catch((error) => { toast.error(errorText(error, 'Could not change it')); load(); });
+  };
+
+  /** Tick = order today. Untick = keep it for another day (it adds up with new sales). */
+  const pick = (line: ListLine, picked: boolean) => {
+    setData((d) => (d ? { ...d, done_at: null, lines: d.lines.map((l) => (l.id === line.id ? { ...l, picked } : l)) } : d));
+    api.put(`/purchasing/list/lines/${line.id}/pick`, { picked })
+      .catch((error) => { toast.error(errorText(error, 'Could not change it')); load(); });
+  };
+  const pickAll = (picked: boolean) => {
+    api.post('/purchasing/list/pick-all', { area: data.area, picked })
+      .then(({ data: d }) => setData(d)).catch((error) => toast.error(errorText(error, 'Could not change it')));
   };
 
   const heard = voice.heard.filter((h) => h.state === 'matched' || h.state === 'new');
@@ -270,22 +304,44 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
   }
 
   const open = data.lines.filter((l) => !l.sent);
+  const ticked = open.filter((l) => l.picked);
+  /** Not ticked when the list was last sent: shown at the bottom, in yellow, with what came before and what today added. */
+  const isCarried = (l: ListLine) => !l.sent && !l.is_new && (l.used_before ?? 0) > 0;
+  const carried = kitchenItems(data.lines.filter(isCarried));
+  const sentOnly = (it: KitchenItem) => !it.open;
   // Grouped by kind of thing (meat, vegetables, breads…). The supplier is Ly's job, not the kitchen's.
-  const groups = [
-    ...(data.lines.some((l) => l.is_new) ? [{ key: 'new', name: one(lang, 'ពាក្យថ្មី', 'New words'), lines: data.lines.filter((l) => l.is_new) }] : []),
-    ...GROUPS.map(([g, km, en]) => ({ key: g, name: one(lang, km, en), lines: data.lines.filter((l) => !l.is_new && (l.group ?? 'other') === g) })),
-  ].filter((g) => g.lines.length > 0).map((g) => ({ ...g, items: kitchenItems(g.lines) }));
+  const topLines = data.lines.filter((l) => !isCarried(l));
+  const all = [
+    ...(topLines.some((l) => l.is_new) ? [{ key: 'new', name: one(lang, 'ពាក្យថ្មី', 'New words'), lines: topLines.filter((l) => l.is_new) }] : []),
+    ...GROUPS.map(([g, km, en]) => ({ key: g, name: one(lang, km, en), lines: topLines.filter((l) => !l.is_new && (l.group ?? 'other') === g) })),
+  ].map((g) => ({ ...g, items: kitchenItems(g.lines) }));
+  // Sent already today, nothing more to add: greyed at the very bottom.
+  const groups = all.map((g) => ({ ...g, items: g.items.filter((it) => !sentOnly(it)) })).filter((g) => g.items.length > 0);
+  const sentItems = all.flatMap((g) => g.items.filter(sentOnly));
+  const row = (item: KitchenItem, isCarry?: boolean) => (
+    <KitchenRow key={item.key} item={item} lang={lang} waiting={Boolean(data.done_at)} carried={isCarry} onChange={change} onPick={pick} onMore={() => item.sentLine && more(item.sentLine)} />
+  );
   return (
     <Phone title={data.area === 'bar' ? one(lang, 'បារ', 'Bar') : one(lang, 'បញ្ជីទិញ', 'AI list')} onBack={onBack} right={right}
       footer={open.length === 0
         ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-full bg-[#F3F4F1] text-base font-semibold text-[#414844]">{one(lang, 'គ្មានអ្វីថ្មីត្រូវផ្ញើ', 'Nothing new to send')}</div>
         : data.done_at
           ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-full bg-[#D5E7DB] text-base font-semibold text-[#1B4332]"><Check className="size-5" /> {one(lang, 'បានផ្ញើទៅ Ly', 'Sent to the manager')} {timeText(data.done_at)}</div>
-          : <Btn tone="green" className="w-full text-lg" onClick={done}><Send className="size-5" /> {one(lang, `ផ្ញើ ${kmNumber(open.length)} មុខទៅ Ly`, `Send ${open.length} item${open.length === 1 ? '' : 's'} to the manager`)}</Btn>}>
+          : ticked.length === 0
+            ? <div className="flex min-h-12 items-center justify-center gap-2 rounded-full bg-[#F3F4F1] text-base font-semibold text-[#414844]">{one(lang, 'ធីកអ្វីដែលត្រូវទិញថ្ងៃនេះ', 'Tick what to order today')}</div>
+            : <Btn tone="green" className="w-full text-lg" onClick={done}><Send className="size-5" /> {one(lang, `ផ្ញើ ${kmNumber(ticked.length)} មុខដែលបានធីកទៅ Ly`, `Send ${ticked.length} ticked to the manager`)}</Btn>}>
       {barTabs}
       {data.area === 'bar' && <BarToOrder lang={lang} onCount={() => setBarTab('count')} />}
       {data.area === 'bar' && <p className="px-1 pt-2 text-sm font-semibold text-neutral-600">{one(lang, 'អ្វីផ្សេងទៀត (ក្រូចឆ្មា ទឹកកក…)', 'Anything else (lemons, ice…)')}</p>}
       {data.lines.length === 0 && <Card><p className="text-[#414844]">{one(lang, 'មិនទាន់មានអ្វីទេ', 'Nothing yet.')}</p></Card>}
+      {open.length > 0 && !data.done_at && (
+        <div className="flex items-center justify-between gap-2 px-1">
+          <p className="text-sm text-[#414844]">{one(lang, 'ធីក = ទិញថ្ងៃនេះ។ មិនធីក = ទុកថ្ងៃក្រោយ', 'Tick = order today. Not ticked = later, it adds up.')}</p>
+          <button type="button" onClick={() => pickAll(ticked.length < open.length)} className="shrink-0 rounded-full border border-[#C1C8C2] bg-white px-3 py-1.5 text-sm font-semibold text-[#1B4332]">
+            {ticked.length < open.length ? one(lang, 'ធីកទាំងអស់', 'Tick all') : one(lang, 'ដោះធីកទាំងអស់', 'Untick all')}
+          </button>
+        </div>
+      )}
       {groups.map((g) => {
         const shut = closed.has(g.key);
         return (
@@ -300,12 +356,32 @@ export function KitchenList({ me, area, onBack, right, afterDone }: { me: Me; ar
             </button>
             {!shut && (
               <div className="divide-y divide-[#E2E3E0]">
-                {g.items.map((item) => <KitchenRow key={item.key} item={item} lang={lang} waiting={Boolean(data.done_at)} onChange={change} onMore={() => item.sentLine && more(item.sentLine)} />)}
+                {g.items.map((item) => row(item))}
               </div>
             )}
           </section>
         );
       })}
+
+      {carried.length > 0 && (
+        <section className="overflow-hidden rounded-2xl border border-amber-300 bg-amber-50">
+          <div className="border-b border-amber-200 px-4 py-2.5">
+            <h2 className="flex items-center justify-between gap-2 text-base font-bold text-amber-950">
+              {one(lang, 'មិនទាន់បានបញ្ជាទិញ', 'Not ordered yet')}
+              <span className="rounded-full bg-amber-200 px-2.5 py-0.5 text-sm font-semibold">{carried.length}</span>
+            </h2>
+            <p className="text-xs text-amber-900">{one(lang, 'មិនបានធីកលើកមុន · បូកនឹងការលក់ថ្មី', 'Not ticked last time · added up with new sales')}</p>
+          </div>
+          <div className="divide-y divide-amber-200">{carried.map((item) => row(item, true))}</div>
+        </section>
+      )}
+
+      {sentItems.length > 0 && (
+        <section className="overflow-hidden rounded-2xl border border-[#E2E3E0] bg-[#F3F4F1] opacity-80">
+          <h2 className="border-b border-[#E2E3E0] px-4 py-2 text-sm font-bold text-[#414844]">{one(lang, 'បានផ្ញើរួច', 'Sent')} · {sentItems.length}</h2>
+          <div className="divide-y divide-[#E2E3E0]">{sentItems.map((item) => row(item))}</div>
+        </section>
+      )}
 
       <MicCard compact speak={lang === 'en' ? 'en' : 'km'} prompt={one(lang, 'និយាយដើម្បីបន្ថែម', 'Say it to add more')} example="" onText={voice.addText} />
       {which && (
@@ -430,6 +506,8 @@ export function ManagerList({ me, onBack, onEdit }: { me: Me; onBack: () => void
   const [toCopy, setToCopy] = useState<OrderSummary[]>([]);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [sending, setSending] = useState<string | null>(null);
+  /** The lines the kitchen or bar kept for later: folded until tapped. */
+  const [showWaiting, setShowWaiting] = useState(false);
   /** Supplier groups opened to check (tap the heading). New words always stay open. */
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set());
   const load = useCallback(() => {
@@ -515,6 +593,26 @@ export function ManagerList({ me, onBack, onEdit }: { me: Me; onBack: () => void
           )}
         </section>
       ))}
+
+      {(data.not_ordered?.length ?? 0) > 0 && (
+        <section className="overflow-hidden rounded-2xl border border-amber-300 bg-amber-50">
+          <button type="button" aria-expanded={showWaiting} onClick={() => setShowWaiting(!showWaiting)} className={`flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left ${showWaiting ? 'border-b border-amber-200' : ''}`}>
+            <span>
+              <span className="block text-base font-bold text-amber-950">{tr(lang, 'មិនទាន់បានបញ្ជាទិញ', 'Not ordered yet')} · {data.not_ordered!.length}</span>
+              <span className="block text-xs text-amber-900">{tr(lang, 'ផ្ទះបាយ ឬបារ មិនបានធីក · ទុកថ្ងៃក្រោយ', 'Kitchen or bar did not tick these · kept for another day')}</span>
+            </span>
+            <ChevronDown className={`size-5 shrink-0 text-amber-900 transition-transform ${showWaiting ? 'rotate-180' : ''}`} />
+          </button>
+          {showWaiting && <ul className="divide-y divide-amber-200">
+            {data.not_ordered!.map((l) => (
+              <li key={l.id} className="flex items-center justify-between gap-3 px-4 py-2 text-base">
+                <span className="min-w-0 truncate">{bigName(lang, l.name, l.name_km)} <span className="text-sm text-amber-900">· {lang === 'en' ? AREA[l.area].en : AREA[l.area].km}</span></span>
+                <span className="shrink-0 font-bold">{amountText(l.quantity, l.unit)}</span>
+              </li>
+            ))}
+          </ul>}
+        </section>
+      )}
 
       {toCopy.length > 0 && (
         <>

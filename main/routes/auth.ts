@@ -17,6 +17,8 @@ import { OPERATIONAL_ROLES } from '../../shared/role-permissions';
 import { effectivePermissionRevision, resolveEffectivePermissions } from '../services/authorization';
 import { phoneLinkProblem } from '../services/phone-access';
 
+import { recordSignIn } from '../services/sign-in-log';
+
 const router = Router();
 
 const JWT_EXPIRES_IN = '24h';
@@ -234,6 +236,7 @@ router.post('/login', authRateLimit(), asyncHandler(async (req: Request, res: Re
     const ip = req.ip || req.socket.remoteAddress || 'unknown';
     const rateLimit = checkRateLimit(ip);
     if (!rateLimit.allowed) {
+      recordSignIn(req, { kind: 'email', ok: false, emailTried: normalizeEmail(req.body?.email) || null, reason: 'blocked' });
       return res.status(429).json({ error: `Too many failed attempts. Try again in ${rateLimit.waitMinutes} minutes.` });
     }
 
@@ -256,6 +259,11 @@ router.post('/login', authRateLimit(), asyncHandler(async (req: Request, res: Re
     }
 
     if (!user || !passwordMatches) {
+      const off = user ? null : db.prepare('SELECT id FROM users WHERE email = ? AND is_active = 0').get(email) as { id: string } | undefined;
+      recordSignIn(req, {
+        kind: 'email', ok: false, emailTried: email, userId: user?.id ?? off?.id ?? null,
+        reason: user ? (OPERATIONAL_ROLES.some((role) => role === user.role) ? 'pin_only' : 'wrong_password') : off ? 'inactive' : 'unknown_email',
+      });
       const attemptsRemaining = incrementFailedLogin(ip);
       return res.status(401).json({
         error: 'Invalid credentials',
@@ -265,6 +273,7 @@ router.post('/login', authRateLimit(), asyncHandler(async (req: Request, res: Re
     }
 
     resetSuccessfulLogin(ip);
+    recordSignIn(req, { kind: 'email', ok: true, userId: user.id, emailTried: email });
 
     const remember = !!rememberMe;
     const token = jwt.sign(

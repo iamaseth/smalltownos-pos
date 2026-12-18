@@ -167,6 +167,23 @@ async function main() {
   require('../main/services/authorization').clearPermissionCache?.();
   assert(payablesPhoneProblem(dev.id, 'u-ly', 'GET', '/api/staff-pay/owed')?.statusCode === 403, 'switch Staff pay off: the phone is refused at once');
 
+  console.log('\nStart date');
+  const spSvc = require('../main/services/staff-pay');
+  const startActor = { id: 'u-owner', name: 'thida/main' };
+  const startToday = '2026-12-17';
+  spSvc.savePay('u-cook', { salary: 300, payDay: 1, startDate: '2026-12-01' }, startActor, db);
+  let startPage = spSvc.owedPage(startToday, db);
+  let cook = startPage.people.find((x: any) => x.userId === 'u-cook');
+  assert(cook && cook.months.length === 0 && cook.owedCents === 0, 'started 1 Dec: nothing owed for November');
+  spSvc.savePay('u-cook', { salary: 300, payDay: 1, startDate: '2026-11-21' }, startActor, db);
+  startPage = spSvc.owedPage(startToday, db);
+  cook = startPage.people.find((x: any) => x.userId === 'u-cook');
+  const startNov = cook.months.find((m: any) => m.month === '2026-11');
+  assert(startNov && startNov.daysWorked === 10 && startNov.daysInMonth === 30 && startNov.owedCents === 10000, `started 21 Nov: 10 of 30 days = $100 owed (${startNov && startNov.owedCents})`);
+  assert(!cook.months.some((m: any) => m.month < '2026-11'), 'nothing owed before the start month');
+  assert(spSvc.getPay('u-cook', db).startDate === '2026-11-21', 'the start date is kept');
+  assert((await request(app).put('/api/staff-pay/people/u-cook').set('Authorization', owner).send({ salary: 300, startDate: '21/11' })).status === 400, 'a start date that is not a date is refused');
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed === 0 ? 0 : 1);
 }

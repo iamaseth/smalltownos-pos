@@ -89,6 +89,8 @@ function ensureTables(db: Db): void {
   const cols = (table: string) => new Set((db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
   if (!cols('staff_advances').has('for_month')) db.exec('ALTER TABLE staff_advances ADD COLUMN for_month TEXT');
   if (!cols('staff_pay').has('tracked_from')) db.exec('ALTER TABLE staff_pay ADD COLUMN tracked_from TEXT');
+  // The day the person started working (owner enters it): no wages owed before it; the first month by days worked.
+  if (!cols('staff_pay').has('start_date')) db.exec('ALTER TABLE staff_pay ADD COLUMN start_date TEXT');
   ready.add(db);
 }
 
@@ -100,6 +102,8 @@ export interface StaffPay {
   role: string;
   salaryCents: number;
   payDay: number;
+  /** First day of work (YYYY-MM-DD), or null when not entered. */
+  startDate: string | null;
   phone: string | null;
   telegram: string | null;
   hasQr: boolean;
@@ -158,6 +162,7 @@ function openAdvances(db: Db, userId: string): number {
 interface PayRow {
   user_id: string; salary_cents: number; pay_day: number; phone: string | null; telegram: string | null; qr_photo: string | null;
   qr_label: string | null; is_foreign: number; permit_expires: string | null; paper_contract: number; paper_id: number; paper_permit: number;
+  start_date?: string | null;
 }
 
 function toPay(db: Db, user: { id: string; name: string; role: string }, row: PayRow | undefined): StaffPay {
@@ -167,6 +172,7 @@ function toPay(db: Db, user: { id: string; name: string; role: string }, row: Pa
     role: user.role,
     salaryCents: Number(row?.salary_cents ?? 0),
     payDay: Number(row?.pay_day ?? 1),
+    startDate: row?.start_date ?? null,
     phone: row?.phone ?? null,
     telegram: row?.telegram ?? null,
     hasQr: Boolean(row?.qr_photo),
@@ -204,6 +210,8 @@ export function savePay(userId: string, input: Record<string, unknown>, actor: A
   if (!Number.isInteger(payDay) || payDay < 1 || payDay > 28) throw new StaffPayError(400, 'bad_pay_day', 'Pay day must be between 1 and 28.');
   const permit = text(input.permitExpires, 10);
   if (permit && !DATE.test(permit)) throw new StaffPayError(400, 'bad_date', 'Work permit expiry must be a date.');
+  const startDate = text(input.startDate, 10);
+  if (startDate && !DATE.test(startDate)) throw new StaffPayError(400, 'bad_date', 'Start date must be a date.');
   const telegram = text(input.telegram, 40);
   const phone = text(input.phone, 30);
   if (phone && !/^[+\d][\d\s-]{5,}$/.test(phone)) throw new StaffPayError(400, 'bad_phone', 'Phone should be digits only.');
@@ -235,6 +243,10 @@ export function savePay(userId: string, input: Record<string, unknown>, actor: A
       updated_at = excluded.updated_at, updated_by_name = excluded.updated_by_name
   `).run(userId, values.salary, values.payDay, values.phone, values.telegram, values.qrLabel, values.foreign, values.permit,
     values.contract, values.id, values.paperPermit, now(), actor.name);
+  if (input.startDate !== undefined) {
+    // Wages are owed from the month they started (the first month by days worked).
+    db.prepare('UPDATE staff_pay SET start_date = ?, tracked_from = COALESCE(?, tracked_from) WHERE user_id = ?').run(startDate, startDate ? startDate.slice(0, 7) : null, userId);
+  }
   return getPay(userId, db);
 }
 
@@ -460,9 +472,13 @@ export function salaryProof(userId: string, month: string, db: Db = getDatabase(
 /* ── Staff pay mini app (Ly / Thida): what is still owed to each person, paying wages in parts,
  * and advances. No limit on advances: Ly or Thida decide. ── */
 
-export interface OwedMonth { month: string; dueOn: string; daysLate: number; salaryCents: number; paidCents: number; advancesCents: number; owedCents: number }
+export interface OwedMonth {
+  month: string; dueOn: string; daysLate: number; salaryCents: number; paidCents: number; advancesCents: number; owedCents: number;
+  /** First month only: started on this day, so wages are by days worked. */
+  partFrom?: string; daysWorked?: number; daysInMonth?: number;
+}
 export interface OwedPerson {
-  userId: string; name: string; salaryCents: number; payDay: number;
+  userId: string; name: string; salaryCents: number; payDay: number; startDate: string | null;
   months: OwedMonth[]; owedCents: number; oldestDaysLate: number;
   /** Advances given this month (taken off this month's salary when it is due). */
   advancesThisMonthCents: number;
@@ -484,14 +500,27 @@ function owedMonth(db: Db, p: StaffPay, month: string, today: string): OwedMonth
   const paid = rows.filter((r) => r.for_month === month).reduce((a, r) => a + Number(r.amount_cents), 0);
   const adv = rows.filter((r) => r.for_month !== month).reduce((a, r) => a + Number(r.amount_cents), 0);
   const dueOn = nextMonthDay(month, p.payDay);
-  return { month, dueOn, daysLate: Math.max(0, daysBetween(dueOn, today)), salaryCents: p.salaryCents, paidCents: paid, advancesCents: adv, owedCents: p.salaryCents - paid - adv };
+  let salary = p.salaryCents;
+  let part: Pick<OwedMonth, 'partFrom' | 'daysWorked' | 'daysInMonth'> = {};
+  if (p.startDate && p.startDate.slice(0, 7) === month && Number(p.startDate.slice(8, 10)) > 1) {
+    const [y, m] = month.split('-').map(Number);
+    const dim = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const worked = dim - Number(p.startDate.slice(8, 10)) + 1;
+    salary = Math.round((p.salaryCents * worked) / dim);
+    part = { partFrom: p.startDate, daysWorked: worked, daysInMonth: dim };
+  }
+  return { month, dueOn, daysLate: Math.max(0, daysBetween(dueOn, today)), salaryCents: salary, paidCents: paid, advancesCents: adv, owedCents: salary - paid - adv, ...part };
 }
 
 /** Months whose wages are due (worked months before this one), from when wages are tracked. */
 function dueMonths(db: Db, userId: string, current: string): string[] {
-  const row = db.prepare('SELECT tracked_from FROM staff_pay WHERE user_id = ?').get(userId) as { tracked_from: string | null } | undefined;
+  const row = db.prepare('SELECT tracked_from, start_date FROM staff_pay WHERE user_id = ?').get(userId) as { tracked_from: string | null; start_date: string | null } | undefined;
   const firstPart = db.prepare('SELECT MIN(for_month) AS m FROM staff_advances WHERE user_id = ? AND for_month IS NOT NULL AND removed_at IS NULL').get(userId) as { m: string | null };
-  let from = [row?.tracked_from, firstPart.m].filter((x): x is string => !!x && MONTH.test(x)).sort()[0] ?? prevMonth(current);
+  // With a start date, nothing is owed before the month they started (unless a payment says otherwise).
+  const start = row?.start_date && DATE.test(row.start_date) ? row.start_date.slice(0, 7) : null;
+  let from = start
+    ? [start, firstPart.m].filter((x): x is string => !!x && MONTH.test(x)).sort()[0]
+    : [row?.tracked_from, firstPart.m].filter((x): x is string => !!x && MONTH.test(x)).sort()[0] ?? prevMonth(current);
   const out: string[] = [];
   for (let i = 0; from < current && i < 24; i++) { out.push(from); from = nextMonth(from); }
   return out;
@@ -507,7 +536,7 @@ export function owedPage(today: string = localDateInTimezone(new Date(), tenantT
     const owed = months.reduce((a, m) => a + Math.max(0, m.owedCents), 0);
     const advThis = (db.prepare(`SELECT COALESCE(SUM(amount_cents), 0) AS c FROM staff_advances WHERE user_id = ? AND removed_at IS NULL AND taken_off_month IS NULL AND for_month IS NULL AND substr(given_on, 1, 7) = ?`).get(p.userId, current) as { c: number }).c;
     people.push({
-      userId: p.userId, name: p.name, salaryCents: p.salaryCents, payDay: p.payDay, months: months.filter((m) => m.owedCents !== 0),
+      userId: p.userId, name: p.name, salaryCents: p.salaryCents, payDay: p.payDay, startDate: p.startDate, months: months.filter((m) => m.owedCents !== 0),
       owedCents: owed, oldestDaysLate: months.filter((m) => m.owedCents > 0).reduce((a, m) => Math.max(a, m.daysLate), 0),
       advancesThisMonthCents: Number(advThis), upToDate: months.every((m) => m.owedCents <= 0),
     });
@@ -533,10 +562,10 @@ export function payStaff(input: { userId: unknown; amount: unknown; source: unkn
   const due = dueMonths(db, userId, today.slice(0, 7)).filter((m) => !settled(db, userId, m)).map((m) => owedMonth(db, p, m, today)).filter((m) => m.owedCents > 0);
   const month = input.month ? String(input.month) : due[0]?.month;
   const target = due.find((m) => m.month === month);
-  if (!month || !target) throw new StaffPayError(409, 'nothing_owed', 'Nothing is owed for that month. Give an advance instead.');
+  if (!month || !target) throw new StaffPayError(409, 'nothing_owed', 'Nothing is owed for that month. Choose Staff borrows money instead.');
   const amount = cents(input.amount, 'Amount');
   if (amount > target.owedCents) {
-    throw new StaffPayError(409, 'more_than_owed', `Only $${(target.owedCents / 100).toFixed(2)} is owed for ${monthName(month)}. Pay that, and give the rest as an advance.`);
+    throw new StaffPayError(409, 'more_than_owed', `Only $${(target.owedCents / 100).toFixed(2)} is owed for ${monthName(month)}. Pay that. The rest is money the staff borrows.`);
   }
   const paid = withTxn(() => {
     const made = giveAdvance({ userId, amount: input.amount, source: input.source, note: input.note, forMonth: month, on: today }, actor, db);

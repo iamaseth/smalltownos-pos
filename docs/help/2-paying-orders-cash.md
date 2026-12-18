@@ -129,19 +129,19 @@ Who: cashier, manager · Take me there: Cash → Close shift → Paid from the d
 2. **1. Receipt photo** (take it, or **Scan with your phone** and take it there).
 3. **2. What for?** (supplier, market, ice, gas…).
 4. **3. How much?** → save.
-Tip: staff wages and advances go through **Payroll** → **Staff** (topic 39), so they're counted as paid to that person.
+Tip: staff wages and money staff borrow go through **Payroll** → **Staff** (topic 39), so they're counted as paid to that person.
 
 ### 38. Move cash to the safe
 Who: manager · Take me there: Till → Actions → Money in or out of the drawer
 1. **Actions** → **Money in or out of the drawer** → **Move cash to the safe**.
 2. Amount, then **Record movement**.
 
-### 39. Pay staff wages or an advance (Payroll)
+### 39. Pay staff wages, or staff borrows money (Payroll)
 Who: manager with Payroll: staff switched on · Take me there: Payroll app (phone)
 1. Open **Payroll** → **Staff**. Each person shows what's owed, oldest late first.
-2. Tap the person → **Wages owed** or **Advance**.
+2. Tap the person → Pay (month) wages, for work that is finished, or **Staff borrows money** (taken back from next pay).
 3. Type the amount (part payments are fine) and where the money came from (drawer, bank…). Save.
-Tip: the app won't let you pay more than is owed. There's no advance limit: Ly or Thida decide.
+Tip: the app won't let you pay more than is owed. There's no limit on borrowing: Ly or Thida decide.
 
 ### 40. Bank deposit (Deposit app)
 Who: whoever takes the envelopes to the bank · Take me there: Deposit app on the phone

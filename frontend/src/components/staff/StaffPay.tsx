@@ -35,10 +35,10 @@ const COPY = {
   papersNote: 'Keep the papers in the "staff documents" Drive folder, not here.',
   save: 'Save',
   saved: 'Saved',
-  advances: 'Advances',
-  advancesNote: 'Taken off the next salary in full.',
-  noAdvances: 'No advances.',
-  give: 'Give advance',
+  advances: 'Borrowed money',
+  advancesNote: 'Staff borrowed from the company. Taken off the next pay in full.',
+  noAdvances: 'Nothing borrowed.',
+  give: 'Staff borrows money',
   amount: 'Amount ($)',
   from: 'From',
   sources: { drawer: 'Cash drawer (shift pay-out)', aba: 'ABA', acleda: 'ACLEDA', cash: 'Owner cash' } as Record<string, string>,
@@ -50,16 +50,16 @@ const COPY = {
   salaries: 'Salaries',
   due: (d: string) => `due ${dayLabel(d)}`,
   total: 'Salaries',
-  advanceOff: 'Already paid (parts and advances)',
+  advanceOff: 'Already paid (parts and borrowed)',
   toPay: 'To pay',
   left: 'Still to pay',
   who: 'Who',
-  advance: 'Advance',
+  advance: 'Borrowed',
   showQr: 'Show QR',
   paidCash: 'Paid in cash',
   paid: (via: string, at: string) => `Paid ${dayLabel(at.slice(0, 10))} · ${via === 'cash' ? 'cash' : via === 'parts' ? 'in parts' : 'QR'}`,
   undo: 'Undo',
-  owes: (a: string) => `Advances are ${a} more than the salary`,
+  owes: (a: string) => `Borrowed money is ${a} more than the pay`,
   permitSoon: (d: string) => `Work permit ends ${dayLabel(d)}`,
   none: 'No salaries yet. Add a salary on a person under Staff → Pay.',
   payWho: (n: string, m: string) => `Pay ${n} · ${monthLabel(m)} salary`,
@@ -90,7 +90,7 @@ function thisMonth(offset = 0): string {
 }
 
 interface Pay {
-  userId: string; name: string; role: string; salaryCents: number; payDay: number; phone: string | null; telegram: string | null;
+  userId: string; name: string; role: string; salaryCents: number; payDay: number; startDate: string | null; phone: string | null; telegram: string | null;
   hasQr: boolean; qrLabel: string | null; isForeign: boolean; permitExpires: string | null;
   papers: { contract: boolean; id: boolean; permit: boolean }; openAdvancesCents: number;
 }
@@ -148,7 +148,7 @@ export function StaffPayCard() {
     if (!form) return;
     setBusy(true); setMsg(null);
     api.put(`/staff-pay/people/${form.userId}`, {
-      salary: salary === '' ? 0 : Number(salary), payDay: form.payDay, phone: form.phone, telegram: form.telegram, qrLabel: form.qrLabel,
+      salary: salary === '' ? 0 : Number(salary), payDay: form.payDay, startDate: form.startDate ?? '', phone: form.phone, telegram: form.telegram, qrLabel: form.qrLabel,
       isForeign: form.isForeign, permitExpires: form.permitExpires, papers: form.papers,
     }).then(({ data }) => { setForm(data); setMsg({ ok: true, text: COPY.saved }); loadPeople(); })
       .catch((e) => setMsg({ ok: false, text: errorText(e) }))
@@ -195,6 +195,8 @@ export function StaffPayCard() {
             <div className="grid gap-3 sm:grid-cols-2">
               <label><span className={label}>{COPY.salary}</span><input className={field} inputMode="decimal" value={salary} onChange={(e) => setSalary(e.target.value.replace(/[^\d.]/g, ''))} /></label>
               <label><span className={label}>{COPY.payDay}</span><input className={field} type="number" min={1} max={28} value={form.payDay} onChange={(e) => set({ payDay: Number(e.target.value) || 1 })} /></label>
+              <label className="sm:col-span-2"><span className={label}>Started work on</span><input className={field} type="date" value={form.startDate ?? ''} onChange={(e) => set({ startDate: e.target.value || null })} />
+                <span className="mt-1 block text-xs text-neutral-500">No wages are owed before this day. The first month is paid by the days worked.</span></label>
               <label><span className={label}>{COPY.phone}</span><input className={field} inputMode="tel" value={form.phone ?? ''} onChange={(e) => set({ phone: e.target.value })} /></label>
               <label><span className={label}>{COPY.telegram}</span><input className={field} value={form.telegram ?? ''} onChange={(e) => set({ telegram: e.target.value })} /></label>
               <label className="sm:col-span-2"><span className={label}>{COPY.qrLabel}</span><input className={field} placeholder={COPY.qrLabelHint} value={form.qrLabel ?? ''} onChange={(e) => set({ qrLabel: e.target.value })} /></label>

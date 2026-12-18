@@ -38,7 +38,7 @@ export function MarketTickets({ me, onBack }: { me: Me; onBack: () => void }) {
 
   if (making) return <TicketForm me={me} onDone={() => { setMaking(false); load(); }} onBack={() => setMaking(false)} />;
   return (
-    <Phone title={T('ផ្សារ', 'Market')} sub={T('ទិញដោយសាច់ប្រាក់', 'Bought with cash')} onBack={onBack}
+    <Phone title={T('ចំណាយពីថតលុយ', 'Paid from the drawer')} sub={T('ផ្សារ ទឹកកក និងរបស់តូចៗ ទិញដោយលុយពីថត', 'Market, ice, small buys with till cash')} onBack={onBack}
       footer={<Btn tone="black" className="w-full text-lg" onClick={() => setMaking(true)}>+ {T('សំបុត្រថ្មី', 'New ticket')}</Btn>}>
       <Label>{T('ថ្ងៃនេះ', 'Today')}</Label>
       {list === null && <p className="text-neutral-500">…</p>}
